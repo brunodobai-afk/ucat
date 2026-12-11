@@ -33,7 +33,8 @@ from typing import Dict, List, Optional, Tuple
 
 import ucat_tester as ucat
 
-ROOT_DIR = os.path.dirname(os.path.abspath(__file__))
+ROOT_DIR = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+APP_DIR = os.path.dirname(os.path.abspath(sys.executable)) if getattr(sys, "frozen", False) else ROOT_DIR
 ASSETS_DIR = os.path.join(ROOT_DIR, "assets")
 EXAMPLES_DIR = os.path.join(ROOT_DIR, "examples")
 
@@ -521,6 +522,12 @@ class UcatStudioApp:
             self.load_template("Starter Blink & Math")
 
     def _load_branding(self) -> None:
+        if sys.platform == "win32":
+            try:
+                import ctypes
+                ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("deepdev.ucat.studio.1")
+            except Exception:
+                pass
         ico = os.path.join(ASSETS_DIR, "ucat_logo.ico")
         png = os.path.join(ASSETS_DIR, "ucat_logo.png")
         png64 = os.path.join(ASSETS_DIR, "ucat_logo_64.png")
@@ -1226,6 +1233,9 @@ class UcatStudioApp:
             self.messagebox.showinfo("UCAT Studio", f"Exported precompiled C snapshot ({len(prog.code)}B bytecode) to:\n{out_p}")
 
     def launch_pc_doom(self) -> None:
+        if getattr(sys, "frozen", False):
+            subprocess.Popen([sys.executable, "--doom-pc"], cwd=APP_DIR)
+            return
         doom_py = os.path.join(ROOT_DIR, "doom_pc.py")
         if os.path.exists(doom_py):
             subprocess.Popen([sys.executable, doom_py, "--verbose"], cwd=ROOT_DIR)
@@ -1299,7 +1309,36 @@ def main() -> int:
     parser.add_argument("--asm", action="store_true", help="Print compiled bytecode disassembly")
     parser.add_argument("--export-c", metavar="FILE", help="Export precompiled C header (.h) for TI-83 CE / ESP32")
     parser.add_argument("-o", "--output", help="Output .h path for --export-c")
+    parser.add_argument("--doom-pc", action="store_true", help="Launch bundled 1080p PC Doom runtime")
+    parser.add_argument("--smoke-test", action="store_true", help="Verify bundled assets & UI initialization then exit")
     args = parser.parse_args()
+
+    if args.doom_pc:
+        import doom_pc
+        sys.argv = ["doom_pc.py", "--verbose"]
+        return doom_pc.main()
+
+    if args.smoke_test:
+        import tkinter as tk
+        import doom_pc
+        for fname in ("snake_ti83ce.ucat", "doom_ti83ce.ucat"):
+            fp = os.path.join(EXAMPLES_DIR, fname)
+            with open(fp, "r", encoding="utf-8") as f:
+                rep = verify_ucat_program(f.read())
+            assert rep.ok and rep.prog is not None
+        assert os.path.exists(os.path.join(ASSETS_DIR, "ucat_logo.ico"))
+        assert os.path.exists(os.path.join(ASSETS_DIR, "doom_hd.npz"))
+        assert os.path.exists(os.path.join(ASSETS_DIR, "freedoom", "musics", "d_e1m1.mid"))
+        _ = doom_pc.TRACK_FILES
+        root = tk.Tk()
+        root.withdraw()
+        app = UcatStudioApp(root, initial_file=os.path.join(EXAMPLES_DIR, "doom_ti83ce.ucat"))
+        app.vm = ucat.UcatVM(app.verify_now(False))
+        assert app.vm.run(100000, yield_on_frame=True) == "FRAME"
+        app.render_vm_ui()
+        root.update_idletasks()
+        app.on_close()
+        return 0
 
     if args.verify:
         with open(args.verify, "r", encoding="utf-8") as f:

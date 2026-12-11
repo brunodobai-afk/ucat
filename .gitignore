@@ -7,6 +7,9 @@
 *.map
 *.exe
 *.bin
+*.spec
+build/
+dist/
 
 ti83ce/obj/
 ti83ce_doom/obj/

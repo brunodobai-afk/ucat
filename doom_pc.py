@@ -431,7 +431,7 @@ class DoomPCSession:
         self.enable_audio = enable_audio and (winsound is not None)
         self.t_start = time.perf_counter()
         self.sfx_bank = build_sfx_bank() if self.enable_audio else {}
-        music_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "freedoom", "musics")
+        music_dir = os.path.join(getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__))), "assets", "freedoom", "musics")
         self.midi = DoomMidiPlayer(music_dir, custom_e1m1=custom_midi, enabled=enable_music)
         self.enable_music = self.midi.enabled
         self.default_track = default_track
@@ -460,7 +460,11 @@ class DoomPCSession:
         return 0
 
     def compile_summary(self) -> str:
-        rel = os.path.relpath(self.ucat_path, os.path.dirname(os.path.abspath(__file__)))
+        base_dir = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+        try:
+            rel = os.path.relpath(self.ucat_path, base_dir)
+        except ValueError:
+            rel = self.ucat_path
         res_mode = "640x360 HD (1080p-ready)" if self.vm.hd_mode else "160x120 Retro"
         return (
             f"Compiled {rel} | bytecode={len(self.prog.code)}B, "
@@ -1073,7 +1077,7 @@ def run_headless(session: DoomPCSession, frames: int) -> int:
 
 
 def main() -> int:
-    here = os.path.dirname(os.path.abspath(__file__))
+    here = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
     default_doom = os.path.join(here, "examples", "doom_ti83ce.ucat")
 
     parser = argparse.ArgumentParser(description="UCAT DOOM v3 - HD 1080p PC Runtime, Classic MIDI Jukebox & Live Logs")

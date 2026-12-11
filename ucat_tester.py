@@ -1594,13 +1594,13 @@ class UcatVM:
             import numpy as np
             self._np = np
         if self._pack is None:
-            here = os.path.dirname(os.path.abspath(__file__))
+            here = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
             if here not in sys.path:
                 sys.path.insert(0, here)
             import assets.doom_pack as dp
             self._pack = dp
         if self.hd_mode and self._hd is None:
-            here = os.path.dirname(os.path.abspath(__file__))
+            here = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
             hd_path = os.path.join(here, "assets", "doom_hd.npz")
             if os.path.exists(hd_path):
                 z = self._np.load(hd_path)
@@ -2303,7 +2303,7 @@ def run_self_tests() -> int:
             assert e.code == expected_code, f"For {bad_src!r}: got {e.code}, expected {expected_code}"
 
     # 3. Snake game automated smoke test
-    snake_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "examples", "snake_ti83ce.ucat")
+    snake_path = os.path.join(getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__))), "examples", "snake_ti83ce.ucat")
     with open(snake_path, "r", encoding="utf-8") as f:
         snake_src = f.read()
     snake_prog = compile_ucat(snake_src)
@@ -2387,7 +2387,7 @@ def run_self_tests() -> int:
             pass
 
     # 5. Doom E1M1 256-color PPU raycaster automated smoke test (UCAT v3 full integration)
-    doom_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "examples", "doom_ti83ce.ucat")
+    doom_path = os.path.join(getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__))), "examples", "doom_ti83ce.ucat")
     with open(doom_path, "r", encoding="utf-8") as f:
         doom_src = f.read()
     doom_prog = compile_ucat(doom_src)

@@ -37,7 +37,16 @@ The exact same `.ucat` codebase runs on bare-metal calculators and in full **108
 
 ## Quick Start
 
-### 1. Launch UCAT Studio IDE & Verifier (PC)
+### 1. Download Ready-to-Run Windows App (`UCATStudio.exe`)
+No Python install required! Download **`UCATStudio.exe`** (with the Big-U Pixel Cat app icon, built-in Verifier, TI-83 CE Simulator, Examples, and 1080p PC Doom) from the **[GitHub Releases](https://github.com/brunodobai-afk/ucat/releases)** page.
+
+Or build `dist/UCATStudio.exe` yourself from source:
+```powershell
+pip install pillow numpy pyinstaller
+python tools/build_exe.py
+```
+
+### 2. Launch UCAT Studio IDE & Verifier from Source (Windows / macOS / Linux)
 Requires **Python 3.10+** (optional `pillow` + `numpy` for 256-color PPU & HD DOOM):
 ```powershell
 pip install pillow numpy
@@ -52,7 +61,7 @@ python ucat_studio.py --verify examples/doom_ti83ce.ucat --asm
 python ucat_studio.py --export-c examples/snake_ti83ce.ucat -o my_app_precompiled.h
 ```
 
-### 2. Play UCAT DOOM E1M1 on PC (720p / 1080p HD + MIDI Jukebox)
+### 3. Play UCAT DOOM E1M1 on PC (720p / 1080p HD + MIDI Jukebox)
 ```powershell
 python doom_pc.py --verbose            # Windowed 1280x720 HD + live VM logs
 python doom_pc.py --1080p --track 6    # Direct 1920x1080 fullscreen + Gate of Iron metal track
@@ -61,7 +70,7 @@ python doom_pc.py --midi your.mid      # Load your own MIDI for Track 1
 ```
 **Controls:** `WASD` / `Up`/`Down` move · `Left`/`Right` or `Q`/`E` or click view to mouse-turn · `Space`/`Ctrl`/Click fire · `1`–`4` weapons · `M` automap (`#IUCAT0`) · `N` next soundtrack track · `F11` 1080p toggle · `R` restart.
 
-### 3. Build & Run C99 Engine or TI-83 Plus CE `.8xp` Programs
+### 4. Build & Run C99 Engine or TI-83 Plus CE `.8xp` Programs
 **Standard C99 Test Suite:**
 ```bash
 gcc -std=c99 -Wall -Wextra -Werror ucat.c test_ucat.c -lm -o test_ucat
