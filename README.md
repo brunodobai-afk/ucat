@@ -3,7 +3,7 @@
   <h1>UCAT Programming Language &amp; Studio</h1>
   <p>
     <strong>Ultra-fast, zero-malloc, stack/register hybrid bytecode language, IDE &amp; hardware VM</strong><br/>
-    <em>Developed by <strong>deepdev</strong></em>
+    <em>Developed by <strong>deepdev</strong></em> · <a href="GUIDE.md"><strong>Read the Complete Guide (GUIDE.md)</strong></a>
   </p>
   <p>
     <img src="https://img.shields.io/badge/Developed%20by-deepdev-38bdf8?style=for-the-badge" alt="Developed by deepdev" />
@@ -39,6 +39,8 @@ The exact same `.ucat` codebase runs on bare-metal calculators and in full **108
 
 ### 1. Download Ready-to-Run Windows App (`UCATStudio.exe`)
 No Python install required! Download **`UCATStudio.exe`** (with the Big-U Pixel Cat app icon, deep OLED dark theme, strict Verifier, TI-83 Premium CE Emulator, and built-in Snake & DOOM examples) from the **[GitHub Releases](https://github.com/brunodobai-afk/ucat/releases)** page.
+
+> **Windows SmartScreen Note:** Because `UCATStudio.exe` is an unsigned indie `.exe` build, Windows may show *"Windows protected your PC"* on first run — click **More info -> Run anyway** (or run from Python source below).
 
 Or build `dist/UCATStudio.exe` yourself from source:
 ```powershell
@@ -97,9 +99,13 @@ make -C ti83ce_doom    # Outputs ti83ce_doom/bin/UCATDOOM.8xp
 | **Hardware Bridge** | `O(#wlan)` · `O(#gpio)` · `O(#i2c)` · `O(#spi)` · `O(#uart)` · `O(#adc)` · `O(#pwm)` · `O(#ble)` · `O(#mus)` · `O(#custom)` |
 | **Comments** | `_anything inside underscores is ignored_` |
 
+> **Full Documentation:** See **[GUIDE.md](GUIDE.md)** for the complete language manual, `#screen E(...)` & `DSP`/`UH`/`UV` + `U` calculator display tutorial (no `#include` needed), PPU commands, hardware bridge hooks, and TI-83 Premium CE deployment instructions.
+
 ---
 
 ## Repository Layout
+
+- `GUIDE.md` — Complete UCAT language, calculator screen, Studio IDE & hardware manual
 
 - `ucat.h`, `ucat.c` — Zero-malloc two-pass compiler, bytecode VM, and 256-color PPU engine (`UCAT_TI_FAST` supported)
 - `ucat_studio.py`, `ucat_studio.bat` — Official UCAT Studio IDE, strict verifier, debugger & C exporter
