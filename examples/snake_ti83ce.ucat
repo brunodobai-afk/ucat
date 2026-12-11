@@ -1,0 +1,251 @@
+_ ============================================================================
+  UCAT SNAKE FOR TI-83 PREMIUM CE / TI-84 PLUS CE
+  Grid: 32 x 16 cells (4x4 px per cell on 128x64 buffer, scaled 2x on CE LCD)
+  Controls: Arrow Keys = Move | 2ND / ENTER = Restart | CLEAR = Reset
+  Hardware IRQ0 (#IUCAT0): Toggle Pause
+  ============================================================================ _
+
+#ARY(sx) X=V(128) Y=V(1)
+#ARY(sy) X=V(128) Y=V(1)
+#ARY(st) X=V(16) Y=V(1)
+
+_ st[0]=len, st[1]=dir(0:R,1:D,2:L,3:U), st[2]=foodX, st[3]=foodY
+  st[4]=score, st[5]=nextX, st[6]=nextY, st[7]=drawIdx, st[8]=prngSeed
+  st[9]=state(0:play,1:justDied,2:gameOver), st[10]=turnLock, st[11]=paused _
+
+st[V(8)] = V(37)
+
+#IUCAT0
+    st[V(11)] = V(1) A st[V(11)]
+    (st[V(11)] E V(1)) E( #screen E(PAUSED) )
+    (st[V(11)] E V(0)) E( #screen E(RESUMED) )
+@end
+
+@restart
+    CRA
+    st[V(0)]  = V(3)
+    st[V(1)]  = V(0)
+    st[V(4)]  = V(0)
+    st[V(9)]  = V(0)
+    st[V(10)] = V(0)
+    st[V(11)] = V(0)
+
+    sx[V(0)] = V(16)  sy[V(0)] = V(8)
+    sx[V(1)] = V(15)  sy[V(1)] = V(8)
+    sx[V(2)] = V(14)  sy[V(2)] = V(8)
+
+    J(spawn_food)
+    #screen E(TI-83 CE SNAKE - GO!)
+
+((
+    _ Instant reset with Clear key _
+    IUC(Clear) E J(restart)
+
+    _ Waiting on Game Over screen _
+    (st[V(9)] Bt V(0)) E(
+        (st[V(9)] E V(1)) E(
+            #screen E(GAME OVER! SCORE:)
+            X = st[V(4)]
+            #screen E(X)
+            #screen E(PRESS ENTER OR 2ND)
+            st[V(9)] = V(2)
+        )
+        IUC(Enter) E J(restart)
+        IUC(2nd)   E J(restart)
+        U
+        UCW(60)
+        J(tick_done)
+    )
+
+    _ Paused via #IUCAT0 _
+    (st[V(11)] E V(1)) E(
+        U
+        UCW(60)
+        J(tick_done)
+    )
+
+    _ Read TI-83 CE directional keys (block 180-deg reverse and multi-turn per tick) _
+    st[V(10)] = V(0)
+    IUC(Right) E(
+        (st[V(10)] E V(0)) E(
+            ((st[V(1)] A V(2)) M (st[V(1)] A V(2)) Bt V(0)) E(
+                st[V(1)]  = V(0)
+                st[V(10)] = V(1)
+            )
+        )
+    )
+    IUC(Down) E(
+        (st[V(10)] E V(0)) E(
+            ((st[V(1)] A V(3)) M (st[V(1)] A V(3)) Bt V(0)) E(
+                st[V(1)]  = V(1)
+                st[V(10)] = V(1)
+            )
+        )
+    )
+    IUC(Left) E(
+        (st[V(10)] E V(0)) E(
+            ((st[V(1)] A V(0)) M (st[V(1)] A V(0)) Bt V(0)) E(
+                st[V(1)]  = V(2)
+                st[V(10)] = V(1)
+            )
+        )
+    )
+    IUC(Up) E(
+        (st[V(10)] E V(0)) E(
+            ((st[V(1)] A V(1)) M (st[V(1)] A V(1)) Bt V(0)) E(
+                st[V(1)]  = V(3)
+                st[V(10)] = V(1)
+            )
+        )
+    )
+
+    _ Compute candidate next head coordinate (nextX, nextY) _
+    st[V(5)] = sx[V(0)]
+    st[V(6)] = sy[V(0)]
+    (st[V(1)] E V(0)) E( st[V(5)] = st[V(5)] W V(1) )
+    (st[V(1)] E V(1)) E( st[V(6)] = st[V(6)] W V(1) )
+    (st[V(1)] E V(2)) E( st[V(5)] = st[V(5)] A V(1) )
+    (st[V(1)] E V(3)) E( st[V(6)] = st[V(6)] A V(1) )
+
+    _ Arena wall collision check (valid playfield: X in 1..30, Y in 1..14) _
+    (st[V(5)] St V(1))  E( st[V(9)] = V(1) )
+    (st[V(5)] Bt V(30)) E( st[V(9)] = V(1) )
+    (st[V(6)] St V(1))  E( st[V(9)] = V(1) )
+    (st[V(6)] Bt V(14)) E( st[V(9)] = V(1) )
+
+    _ Self collision check (if not already dead) _
+    (st[V(9)] E V(0)) E J(check_self)
+
+    (st[V(9)] E V(0)) E(
+        _ Check food pickup _
+        (st[V(5)] E st[V(2)]) E(
+            (st[V(6)] E st[V(3)]) E J(eat_food)
+        )
+        J(shift_body)
+        sx[V(0)] = st[V(5)]
+        sy[V(0)] = st[V(6)]
+    )
+
+    _ Advance PRNG seed subtly every frame _
+    N = st[V(8)] W V(3)
+    (N Bt V(250)) E( N = N A V(251) )
+    st[V(8)] = N
+
+    J(render_frame)
+    UCW(95)
+
+    @tick_done
+))
+
+_ ----------------------------------------------------------------------------
+  Subroutines
+  ---------------------------------------------------------------------------- _
+
+@check_self
+    Z = V(0)
+    X = st[V(0)] A V(1)
+    @self_loop
+    (Z St X) E(
+        (sx[Z] E st[V(5)]) E(
+            (sy[Z] E st[V(6)]) E( st[V(9)] = V(1) )
+        )
+        Z = Z W V(1)
+        J(self_loop)
+    )
+@end
+
+@eat_food
+    (st[V(0)] St V(120)) E( st[V(0)] = st[V(0)] W V(1) )
+    st[V(4)] = st[V(4)] W V(1)
+    #screen E(SCORE:)
+    X = st[V(4)]
+    #screen E(X)
+    J(spawn_food)
+@end
+
+@shift_body
+    Z = st[V(0)] A V(1)
+    @shift_loop
+    (Z Bt V(0)) E(
+        X = Z A V(1)
+        sx[Z] = sx[X]
+        sy[Z] = sy[X]
+        Z = Z A V(1)
+        J(shift_loop)
+    )
+@end
+
+@spawn_food
+    @food_retry
+    N = st[V(8)] M V(13) W V(7)
+    @seed_mod1
+    (N Bt V(250)) E( N = N A V(251) J(seed_mod1) )
+    st[V(8)] = N
+    X = N
+    @mod_fx
+    (X Bt V(29)) E( X = X A V(30) J(mod_fx) )
+    st[V(2)] = X W V(1)
+
+    N = st[V(8)] M V(17) W V(11)
+    @seed_mod2
+    (N Bt V(250)) E( N = N A V(251) J(seed_mod2) )
+    st[V(8)] = N
+    Y = N
+    @mod_fy
+    (Y Bt V(13)) E( Y = Y A V(14) J(mod_fy) )
+    st[V(3)] = Y W V(1)
+
+    _ Reject spawn on top of snake body _
+    Z = V(0)
+    @food_chk
+    (Z St st[V(0)]) E(
+        (sx[Z] E st[V(2)]) E(
+            (sy[Z] E st[V(3)]) E(
+                st[V(8)] = st[V(8)] W V(5)
+                J(food_retry)
+            )
+        )
+        Z = Z W V(1)
+        J(food_chk)
+    )
+@end
+
+@render_frame
+    CRA
+
+    _ Draw outer 128x64 arena border using DSP / UH / UV _
+    DSP(X=0 Y=0)
+    UH(X=127 Y=0)
+    UV(X=127 Y=63)
+    UH(X=0 Y=63)
+    UV(X=0 Y=0)
+
+    _ Draw food cross at (foodX*4, foodY*4) _
+    X = st[V(2)] M V(4)
+    Y = st[V(3)] M V(4)
+    DSP(X=X W V(1) Y=Y)
+    DSP(X=X W V(1) Y=Y W V(2))
+    DSP(X=X Y=Y W V(1))
+    UH(X=X W V(2) Y=Y W V(1))
+
+    _ Draw snake segments as 3x3 blocks _
+    st[V(7)] = V(0)
+    @draw_loop
+    (st[V(7)] St st[V(0)]) E(
+        N = st[V(7)]
+        X = sx[N] M V(4)
+        Y = sy[N] M V(4)
+        DSP(X=X Y=Y)
+        UH(X=X W V(2) Y=Y)
+        Y = Y W V(1)
+        DSP(X=X Y=Y)
+        UH(X=X W V(2) Y=Y)
+        Y = Y W V(1)
+        DSP(X=X Y=Y)
+        UH(X=X W V(2) Y=Y)
+        st[V(7)] = st[V(7)] W V(1)
+        J(draw_loop)
+    )
+
+    U
+@end

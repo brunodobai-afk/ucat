@@ -1,0 +1,25 @@
+# Build & intermediate outputs
+*.o
+*.bc
+*.d
+*.s
+*.obj
+*.map
+*.exe
+*.bin
+
+ti83ce/obj/
+ti83ce_doom/obj/
+
+# Python caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Local scratch / IDE noise
+.vscode/
+.idea/
+scratch/
+*.tmp
+*.log

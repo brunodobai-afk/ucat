@@ -1,0 +1,1005 @@
+_ ========================================================================= _
+_ UCAT DOOM v3 (256-Color) - E1M1 Hangar Full Port for TI-83 CE & PC VM     _
+_ Features: PLAYPAL Textures, Visplane Floors/Sky/Nukage, Sliding Doors,    _
+_ 4 Weapons (Fist/Pistol/Shotgun/Chaingun), 3 Monsters + Fireballs,         _
+_ Explosive Barrels, Pickups, Blue Keycard, STBAR + Live Doomguy Mugshots   _
+_ ========================================================================= _
+
+#ARY(map)  X=V(22) Y=V(22)
+#ARY(zb)   X=V(160) Y=V(1)
+#ARY(v)    X=V(44) Y=V(1)
+
+_ Entities (16 slots): x, y, type, hp, timer, dist2, vx, vy, order _
+#ARY(ex)   X=V(16) Y=V(1)
+#ARY(ey)   X=V(16) Y=V(1)
+#ARY(et)   X=V(16) Y=V(1)
+#ARY(eh)   X=V(16) Y=V(1)
+#ARY(ec)   X=V(16) Y=V(1)
+#ARY(ed)   X=V(16) Y=V(1)
+#ARY(evx)  X=V(16) Y=V(1)
+#ARY(evy)  X=V(16) Y=V(1)
+#ARY(eord) X=V(16) Y=V(1)
+
+_ Tracked Sliding Doors (4 doors): tileX, tileY, kind(9/10), opentimer _
+#ARY(drx)  X=V(4) Y=V(1)
+#ARY(dry)  X=V(4) Y=V(1)
+#ARY(drk)  X=V(4) Y=V(1)
+#ARY(drt)  X=V(4) Y=V(1)
+
+_ --- #De Aliases for Player, HUD & Scratch State --- _
+#De(px,    v[0])
+#De(py,    v[1])
+#De(pa,    v[2])
+#De(hp,    v[3])
+#De(ar,    v[4])
+#De(wp,    v[5])
+#De(hasg,  v[6])
+#De(hasc,  v[7])
+#De(bul,   v[8])
+#De(shl,   v[9])
+#De(kl,    v[10])
+#De(bk,    v[11])
+#De(mu,    v[12])
+#De(dm,    v[13])
+#De(gt,    v[14])
+#De(gr,    v[15])
+#De(pm,    v[16])
+#De(rd,    v[17])
+#De(tk,    v[18])
+#De(gm,    v[19])
+#De(wb,    v[20])
+#De(cool,  v[21])
+#De(dirx,  v[22])
+#De(diry,  v[23])
+#De(rx,    v[24])
+#De(ry,    v[25])
+#De(nx,    v[26])
+#De(ny,    v[27])
+#De(gx,    v[28])
+#De(gy,    v[29])
+#De(dist,  v[30])
+#De(ei,    v[31])
+#De(ej,    v[32])
+#De(dd,    v[33])
+#De(bi,    v[34])
+#De(bd,    v[35])
+#De(nuk,   v[36])
+#De(bobs,  v[37])
+#De(spid,  v[38])
+#De(shd,   v[39])
+#De(am,    v[40])
+
+_ --- Boot Sequence --- _
+J(init_game)
+#screen E(UCAT DOOM E1M1: THE HANGAR)
+#screen E(ARROWS/WASD=MOVE SPACE=FIRE 1-4=GUNS M=MAP)
+O(#wlan)
+
+_ --- Real-Time Game Loop --- _
+((
+    tk = tk W V(1)
+    (mu Bt V(0))   If( mu = mu A V(1) )
+    (dm Bt V(0))   If( dm = dm A V(1) )
+    (gt Bt V(0))   If( gt = gt A V(1) )
+    (gr Bt V(0))   If( gr = gr A V(1) )
+    (pm Bt V(0))   If( pm = pm A V(1) )
+    (cool Bt V(0)) If( cool = cool A V(1) )
+    (nuk Bt V(0))  If( nuk = nuk A V(1) )
+
+    IUC(Clear) If(
+        J(init_game)
+        #screen E(E1M1 HANGAR RESTARTED!)
+    )
+
+    (gm E V(0)) If(
+        J(handle_input)
+        J(update_doors)
+        J(update_entities)
+    )
+
+    dirx = Co(pa)
+    diry = Si(pa)
+
+    J(render_frame)
+    U
+    UCW(24)
+))
+
+_ --- Hardware Interrupt 0: Automap Toggle (#IUCAT0) --- _
+#IUCAT0
+    rd = V(1) A rd
+    O(#gpio)
+    (rd E V(1)) If( #screen E(AUTOMAP ON [IRQ0]) )
+    (rd E V(0)) If( #screen E(AUTOMAP OFF [IRQ0]) )
+@end
+
+_ --- Initialize Full E1M1 Hangar Level --- _
+@init_game
+    px = V(2.5)
+    py = V(3.5)
+    pa = V(0.0)
+    hp = V(100)
+    ar = V(0)
+    wp = V(2)
+    hasg = V(1)
+    hasc = V(0)
+    bul = V(50)
+    shl = V(8)
+    kl = V(0)
+    bk = V(0)
+    mu = V(0)
+    dm = V(0)
+    gt = V(0)
+    gr = V(0)
+    pm = V(0)
+    rd = V(0)
+    tk = V(0)
+    gm = V(0)
+    wb = V(0)
+    cool = V(0)
+    nuk = V(0)
+    dirx = V(1)
+    diry = V(0)
+
+    _ 1. Fill base map perimeter brown walls (1) and interior floor (0) _
+    gy = V(0)
+@m_y
+    gx = V(0)
+@m_x
+    nx = V(0)
+    (gx E V(0) Or gx E V(21) Or gy E V(0) Or gy E V(21)) If( nx = V(1) )
+    map[gx, gy] = nx
+    gx = gx W V(1)
+    (gx St V(22)) If J(m_x)
+    gy = gy W V(1)
+    (gy St V(22)) If J(m_y)
+
+    _ 2. Outdoor Courtyard (-1) & Nukage Slime Acid Pit (-2) _
+    gy = V(1)
+@oy
+    gx = V(9)
+@ox
+    map[gx, gy] = -V(1)
+    (gx Bt V(10) An gx St V(15) An gy Bt V(3) An gy St V(8)) If(
+        map[gx, gy] = -V(2)
+    )
+    gx = gx W V(1)
+    (gx St V(16)) If J(ox)
+    gy = gy W V(1)
+    (gy St V(10)) If J(oy)
+
+    _ 3. Hangar Room Dividers, Pillars, Computer Consoles & Brick Courtyard Walls _
+    map[3, 2] = V(8)   map[3, 5] = V(8)
+    map[5, 2] = V(3)   map[5, 5] = V(3)
+
+    _ Start Hall East Wall (x=8, door at y=3) & South Wall (y=7, door at x=4) _
+    gy = V(1)
+@w8
+    map[8, gy] = V(1)
+    (gy Bt V(9)) If( map[8, gy] = V(4) )
+    gy = gy W V(1)
+    (gy St V(15)) If J(w8)
+    map[8, 3] = V(9)
+    map[8, 11] = V(9)
+
+    gx = V(1)
+@w7
+    map[gx, 7] = V(2)
+    gx = gx W V(1)
+    (gx St V(9)) If J(w7)
+    map[4, 7] = V(9)
+
+    _ Armor alcove divider _
+    map[2, 2] = V(2)   map[1, 3] = V(8)
+
+    _ Computer Room (x=1..7, y=8..14) Pillars & Wall _
+    map[3, 10] = V(2)  map[6, 10] = V(2)
+    map[3, 13] = V(8)  map[6, 13] = V(8)
+    gx = V(1)
+@w15
+    map[gx, 15] = V(4)
+    gx = gx W V(1)
+    (gx St V(16)) If J(w15)
+    map[12, 15] = V(0) map[13, 15] = V(0)
+
+    _ Courtyard South Partition (y=10) & East Wall (x=16) _
+    gx = V(9)
+@w10
+    map[gx, 10] = V(4)
+    gx = gx W V(1)
+    (gx St V(17)) If J(w10)
+    map[12, 10] = V(0) map[13, 10] = V(0)
+
+    gy = V(1)
+@w16
+    map[16, gy] = V(4)
+    gy = gy W V(1)
+    (gy St V(21)) If J(w16)
+    map[16, 13] = V(10)
+
+    _ Courtyard Pillars _
+    map[11, 2] = V(3)  map[14, 7] = V(3)
+    map[18, 14] = V(8) map[18, 17] = V(8)
+
+    _ E1M1 Exit Sign Chamber _
+    map[19, 19] = V(7)
+    map[18, 19] = V(3)
+    map[19, 18] = V(3)
+
+    _ Register 4 Sliding Doors _
+    drx[0] = V(8)  dry[0] = V(3)  drk[0] = V(9)  drt[0] = V(0)
+    drx[1] = V(4)  dry[1] = V(7)  drk[1] = V(9)  drt[1] = V(0)
+    drx[2] = V(8)  dry[2] = V(11) drk[2] = V(9)  drt[2] = V(0)
+    drx[3] = V(16) dry[3] = V(13) drk[3] = V(10) drt[3] = V(0)
+
+    _ 4. Clear Entities & Spawn Monsters, Barrels, Pickups, Blue Keycard _
+    ei = V(0)
+@clr_ent
+    et[ei] = V(0) eh[ei] = V(0) ec[ei] = V(0) evx[ei] = V(0) evy[ei] = V(0)
+    eord[ei] = ei
+    ei = ei W V(1)
+    (ei St V(16)) If J(clr_ent)
+
+    _ Barrels (type 4) _
+    ex[0] = V(6.2)  ey[0] = V(3.0)  et[0] = V(4)  eh[0] = V(2)
+    ex[1] = V(10.5) ey[1] = V(2.5)  et[1] = V(4)  eh[1] = V(2)
+    ex[2] = V(17.5) ey[2] = V(15.5) et[2] = V(4)  eh[2] = V(2)
+
+    _ Enemies: 1=Trooper, 2=Imp, 3=Pinky Demon _
+    ex[3] = V(6.8)  ey[3] = V(3.8)  et[3] = V(1)  eh[3] = V(3)  ec[3] = V(20)
+    ex[4] = V(4.5)  ey[4] = V(11.5) et[4] = V(1)  eh[4] = V(3)  ec[4] = V(25)
+    ex[5] = V(13.5) ey[5] = V(2.5)  et[5] = V(2)  eh[5] = V(5)  ec[5] = V(20)
+    ex[6] = V(11.5) ey[6] = V(12.5) et[6] = V(2)  eh[6] = V(5)  ec[6] = V(30)
+    ex[7] = V(18.0) ey[7] = V(13.5) et[7] = V(3)  eh[7] = V(8)  ec[7] = V(15)
+    ex[8] = V(18.5) ey[8] = V(17.5) et[8] = V(2)  eh[8] = V(5)  ec[8] = V(25)
+
+    _ Pickups: 5=Stim, 6=Medi, 7=Armor, 8=Clip, 9=Shells, 10=Chaingun(or Shotgun), 11=BlueKey _
+    ex[9]  = V(1.6)  ey[9]  = V(1.6)  et[9]  = V(7)  eh[9]  = V(1)
+    ex[10] = V(14.5) ey[10] = V(2.5)  et[10] = V(11) eh[10] = V(1)
+    ex[11] = V(5.5)  ey[11] = V(9.0)  et[11] = V(10) eh[11] = V(1)
+    ex[12] = V(5.0)  ey[12] = V(12.0) et[12] = V(9)  eh[12] = V(1)
+    ex[13] = V(13.5) ey[13] = V(8.5)  et[13] = V(6)  eh[13] = V(1)
+    ex[14] = V(17.2) ey[14] = V(12.0) et[14] = V(5)  eh[14] = V(1)
+    _ Slot 15 reserved for live Imp Fireball projectile (type 12) _
+
+    O(#gpio)
+    N = V(1)
+    O(#mus)
+@end
+
+_ --- Player Input, Weapons, Doors, Collision & Acid Pit --- _
+@handle_input
+    IUC(Left)  If( pa = pa A V(0.085) )
+    IUC(Right) If( pa = pa W V(0.085) )
+
+    _ Weapon selection shortcuts (1-4 / Del=cycle) _
+    IUC(1) If( wp = V(1) #screen E(FIST SELECTED) )
+    IUC(2) If( wp = V(2) #screen E(PISTOL SELECTED) )
+    (IUC(3) An hasg E V(1)) If( wp = V(3) #screen E(SHOTGUN SELECTED) )
+    (IUC(4) An hasc E V(1)) If( wp = V(4) #screen E(CHAINGUN SELECTED) )
+    (IUC(Del) An cool St V(1)) If(
+        wp = (wp Mo V(4)) W V(1)
+        (wp E V(4) An hasc E V(0)) If( wp = V(1) )
+        cool = V(6)
+    )
+
+    rx = V(0)
+    ry = V(0)
+
+    (IUC(Up) Or IUC(W)) If(
+        rx = rx W (dirx M V(0.115))
+        ry = ry W (diry M V(0.115))
+        wb = wb W V(0.38)
+    )
+    (IUC(Down) Or IUC(S)) If(
+        rx = rx A (dirx M V(0.10))
+        ry = ry A (diry M V(0.10))
+        wb = wb W V(0.35)
+    )
+    IUC(A) If(
+        rx = rx W (diry M V(0.09))
+        ry = ry A (dirx M V(0.09))
+        wb = wb W V(0.30)
+    )
+    IUC(D) If(
+        rx = rx A (diry M V(0.09))
+        ry = ry W (dirx M V(0.09))
+        wb = wb W V(0.30)
+    )
+
+    _ Collision helper vs solid walls & closed sliding doors (tile >= 1 unless door open >= 0.72) _
+    (rx Ne V(0)) If(
+        nx = px W rx
+        rx = V(0.24)
+        (nx St px) If( rx = -V(0.24) )
+        gx = Fl(nx W rx)
+        dd = V(1)
+        (gx Bt V(0) An gx St V(21)) If(
+            dd = map[gx, Fl(py A V(0.19))]
+            (dd St V(0.5) Or (dd Bt V(8.9) An (dd A Fl(dd)) Bt V(0.72))) If(
+                dd = map[gx, Fl(py W V(0.19))]
+                (dd St V(0.5) Or (dd Bt V(8.9) An (dd A Fl(dd)) Bt V(0.72))) If(
+                    px = nx
+                )
+            )
+        )
+    )
+
+    (ry Ne V(0)) If(
+        ny = py W ry
+        ry = V(0.24)
+        (ny St py) If( ry = -V(0.24) )
+        gy = Fl(ny W ry)
+        (gy Bt V(0) An gy St V(21)) If(
+            dd = map[Fl(px A V(0.19)), gy]
+            (dd St V(0.5) Or (dd Bt V(8.9) An (dd A Fl(dd)) Bt V(0.72))) If(
+                dd = map[Fl(px W V(0.19)), gy]
+                (dd St V(0.5) Or (dd Bt V(8.9) An (dd A Fl(dd)) Bt V(0.72))) If(
+                    py = ny
+                )
+            )
+        )
+    )
+
+    _ Toxic Nukage Pit (-2) Hazard _
+    dd = Fl(map[Fl(px), Fl(py)])
+    (dd E -V(2)) If(
+        (nuk St V(1)) If(
+            nuk = V(14)
+            J(hurt_player)
+            (nuk E V(14)) If( #screen E(NUKAGE BURNS!) )
+        )
+    )
+
+    _ Trigger Exit Switch (tile 7 near 19,19) -> E1M1 Cleared! _
+    (Ab(px A V(19.0)) St V(1.6) An Ab(py A V(18.6)) St V(1.6)) If(
+        gm = V(1)
+        N = V(2)
+        O(#mus)
+        N = V(10)
+        O(#pwm)
+        #screen E(E1M1 HANGAR COMPLETE! WELL PLAYED!)
+        O(#wlan)
+    )
+
+    _ Fire active weapon (Space / 2nd / Ctrl) _
+    (IUC(Space) Or IUC(2nd)) If(
+        (cool St V(1)) If( J(fire_weapon) )
+    )
+@end
+
+_ --- Apply Player Damage (absorbs 50% with Armor) --- _
+@hurt_player
+    dd = V(8)
+    (ar Bt V(0)) If(
+        dd = V(4)
+        ar = ar A V(4)
+        (ar St V(0)) If( ar = V(0) )
+    )
+    hp = hp A dd
+    dm = V(5)
+    N = V(8)
+    O(#pwm)
+    (hp St V(1)) If(
+        hp = V(0)
+        gm = V(2)
+        N = V(3)
+        O(#mus)
+        N = V(10)
+        O(#pwm)
+        #screen E(YOU DIED! PRESS CLEAR OR R TO RETRY)
+        O(#wlan)
+    )
+@end
+
+_ --- Sliding Doors: Proximity / Enter Use & Auto-Close --- _
+@update_doors
+    X = V(0)
+@dr_loop
+    gx = drx[X]
+    gy = dry[X]
+    dd = ((gx W V(0.5) A px) M (gx W V(0.5) A px)) W ((gy W V(0.5) A py) M (gy W V(0.5) A py))
+    (dd St V(2.7225) An (drt[X] St V(1))) If(
+        ((drk[X] E V(9)) Or (drk[X] E V(10) An bk E V(1))) If(
+            drt[X] = V(95)
+            N = V(7)
+            O(#pwm)
+            #screen E(DOOR OPENING...)
+        )
+        (drk[X] E V(10) An bk E V(0) An (tk Mo V(24)) E V(0)) If(
+            #screen E(LOCKED! YOU NEED A BLUE KEYCARD!)
+        )
+    )
+    (drt[X] Bt V(0)) If(
+        nx = map[gx, gy] A Fl(map[gx, gy])
+        (drt[X] Bt V(75)) If(
+            nx = nx W V(0.12)
+            (nx Bt V(0.92)) If( nx = V(0.92) )
+        )
+        (drt[X] St V(20) An dd Bt V(1.21)) If(
+            nx = nx A V(0.10)
+            (nx St V(0.0)) If( nx = V(0.0) )
+        )
+        drt[X] = drt[X] A V(1)
+        (drt[X] St V(1) An nx Bt V(0.01)) If( drt[X] = V(1) )
+        map[gx, gy] = drk[X] W nx
+    )
+    X = X W V(1)
+    (X St V(4)) If J(dr_loop)
+@end
+
+_ --- Weapon Firing Logic (Fist / Pistol / Shotgun / Chaingun) --- _
+@fire_weapon
+    _ Select ammo check & fire cadence _
+    (wp E V(2) An bul St V(1)) If( wp = V(1) )
+    (wp E V(3) An shl St V(1)) If( wp = V(1) )
+    (wp E V(4) An bul St V(1)) If( wp = V(1) )
+
+    (wp E V(1)) If(
+        cool = V(8) mu = V(2) N = V(3) O(#pwm)
+        J(melee_hit)
+        J(fw_done)
+    )
+    (wp E V(2)) If(
+        bul = bul A V(1) cool = V(7) mu = V(3) N = V(1) O(#pwm)
+        J(hitscan_shot)
+        J(fw_done)
+    )
+    (wp E V(3)) If(
+        shl = shl A V(1) cool = V(15) pm = V(12) mu = V(4) N = V(2) O(#pwm)
+        J(hitscan_shot)
+        J(hitscan_shot)
+        J(fw_done)
+    )
+    (wp E V(4)) If(
+        bul = bul A V(1) cool = V(3) mu = V(2) N = V(3) O(#pwm)
+        J(hitscan_shot)
+    )
+@fw_done
+@end
+
+@melee_hit
+    ei = V(0)
+@mh_loop
+    (et[ei] Bt V(0) An et[ei] St V(5) An eh[ei] Bt V(0)) If(
+        nx = ex[ei] A px
+        ny = ey[ei] A py
+        dist = (dirx M nx) W (diry M ny)
+        rx = (dirx M ny) A (diry M nx)
+        (dist Bt V(0.2) An dist St V(1.45) An Ab(rx) St V(0.55)) If(
+            ej = ei
+            dd = V(2)
+            J(damage_entity)
+        )
+    )
+    ei = ei W V(1)
+    (ei St V(15)) If J(mh_loop)
+@end
+
+@hitscan_shot
+    bi = -V(1)
+    bd = V(99.0)
+    ei = V(0)
+@hs_loop
+    (et[ei] Bt V(0) An et[ei] St V(5) An eh[ei] Bt V(0)) If(
+        nx = ex[ei] A px
+        ny = ey[ei] A py
+        dist = (dirx M nx) W (diry M ny)
+        rx = (dirx M ny) A (diry M nx)
+        (dist Bt V(0.25) An dist St (zb[80] W V(0.45))) If(
+            ry = V(0.28) W (dist M V(0.06))
+            (wp E V(3)) If( ry = ry W V(0.14) )
+            (Ab(rx) St ry An dist St bd) If(
+                bd = dist
+                bi = ei
+            )
+        )
+    )
+    ei = ei W V(1)
+    (ei St V(15)) If J(hs_loop)
+
+    (bi Bt -V(1)) If(
+        ej = bi
+        dd = V(2)
+        (wp E V(3)) If( dd = V(3) )
+        J(damage_entity)
+    )
+@end
+
+_ --- Apply dd damage to entity ej (Handles Barrel Explosions + Kill Frags!) --- _
+@damage_entity
+    eh[ej] = eh[ej] A dd
+    ec[ej] = V(10)
+    (eh[ej] Bt V(0)) If(
+        N = V(4) O(#pwm)
+        J(dmg_end)
+    )
+
+    _ Barrel Blast (et == 4)! _
+    (et[ej] E V(4)) If(
+        eh[ej] = -V(1)
+        ec[ej] = V(12)
+        N = V(9) O(#pwm)
+        #screen E(KABOOM! BARREL EXPLODED!)
+        gx = ex[ej]
+        gy = ey[ej]
+        _ Radial blast damage to monsters & player _
+        spid = V(0)
+    @exp_loop
+        (spid Ne ej An et[spid] Bt V(0) An et[spid] St V(4) An eh[spid] Bt V(0)) If(
+            dd = Sq(((ex[spid] A gx) M (ex[spid] A gx)) W ((ey[spid] A gy) M (ey[spid] A gy)))
+            (dd St V(2.8)) If(
+                eh[spid] = eh[spid] A V(5)
+                ec[spid] = V(10)
+                (eh[spid] St V(1)) If(
+                    eh[spid] = -V(1)
+                    kl = kl W V(1)
+                    gr = V(15)
+                )
+            )
+        )
+        spid = spid W V(1)
+        (spid St V(15)) If J(exp_loop)
+        dd = Sq(((px A gx) M (px A gx)) W ((py A gy) M (py A gy)))
+        (dd St V(2.4)) If( J(hurt_player) )
+        J(dmg_end)
+    )
+
+    _ Monster Death -> Leave Corpse (eh = -1), Frag++, Evil Grin, Drop Clip! _
+    eh[ej] = -V(1)
+    kl = kl W V(1)
+    gr = V(16)
+    bul = bul W V(5)
+    N = V(5) O(#pwm)
+    O(#wlan)
+    #screen E(DEMON FRAGGED! +5 BULLETS)
+@dmg_end
+@end
+
+_ --- Update Monsters, Fireballs, Barrels & Pickups --- _
+@update_entities
+    X = V(0)
+@ent_loop
+    Z = et[X]
+    (Z E V(0)) If J(ent_next)
+
+    _ Distance squared for both pickup check and painter's sort _
+    nx = ex[X] A px
+    ny = ey[X] A py
+    ed[X] = (nx M nx) W (ny M ny)
+
+    _ Pickups (et 5..11) _
+    (Z Bt V(4) An Z St V(12)) If(
+        (ed[X] St V(0.55)) If(
+            ei = X
+            spid = Z
+            J(collect_pickup)
+        )
+        J(ent_next)
+    )
+
+    _ Alive Enemies (et 1..3, eh > 0) _
+    (Z St V(4) An eh[X] Bt V(0)) If(
+        (ec[X] Bt V(0)) If( ec[X] = ec[X] A V(1) )
+        (ed[X] St V(90.25)) If(
+            dist = Sq(ed[X])
+            (dist Bt V(0.85)) If(
+                _ Move toward player (Pinky Demon moves faster!) _
+                dd = V(0.024)
+                (Z E V(3)) If( dd = V(0.044) )
+                rx = ((px A ex[X]) R dist) M dd
+                ry = ((py A ey[X]) R dist) M dd
+                gx = Fl(ex[X] W (rx M V(10)))
+                gy = Fl(ey[X])
+                (gx Bt V(0) An gx St V(21)) If(
+                    (map[gx, gy] St V(0.5)) If( ex[X] = ex[X] W rx )
+                )
+                gx = Fl(ex[X])
+                gy = Fl(ey[X] W (ry M V(10)))
+                (gy Bt V(0) An gy St V(21)) If(
+                    (map[gx, gy] St V(0.5)) If( ey[X] = ey[X] W ry )
+                )
+            )
+
+            _ Melee Bite / Claw (< 1.15) _
+            (dist St V(1.15) An ec[X] St V(1)) If(
+                ec[X] = V(28)
+                J(hurt_player)
+                #screen E(DEMON CLAWED YOU!)
+                J(ent_next)
+            )
+
+            _ Imp Ranged Fireball & Trooper Hitscan (< 7.5, when line of sight open!) _
+            (dist Bt V(1.8) An dist St V(7.5) An ec[X] St V(1)) If(
+                (Z E V(2) An et[15] E V(0)) If(
+                    et[15] = V(12)
+                    eh[15] = V(1)
+                    ex[15] = ex[X]
+                    ey[15] = ey[X]
+                    evx[15] = ((px A ex[X]) R dist) M V(0.11)
+                    evy[15] = ((py A ey[X]) R dist) M V(0.11)
+                    ec[X] = V(45)
+                    N = V(4) O(#pwm)
+                )
+                (Z E V(1)) If(
+                    ec[X] = V(50)
+                    N = V(1) O(#pwm)
+                    ((tk Mo V(3)) E V(0)) If(
+                        J(hurt_player)
+                        #screen E(TROOPER SHOT YOU!)
+                    )
+                )
+            )
+        )
+        J(ent_next)
+    )
+
+    _ Barrels exploding countdown (dead barrel eh == -1 with ec > 0) _
+    (Z E V(4) An eh[X] St V(0)) If(
+        (ec[X] Bt V(0)) If( ec[X] = ec[X] A V(1) )
+        (ec[X] St V(1)) If( et[X] = V(0) )
+        J(ent_next)
+    )
+
+    _ Imp Fireball Projectile (et == 12, slot 15) _
+    (Z E V(12)) If(
+        ex[X] = ex[X] W evx[X]
+        ey[X] = ey[X] W evy[X]
+        gx = Fl(ex[X]) gy = Fl(ey[X])
+        (gx St V(0) Or gx Bt V(21) Or gy St V(0) Or gy Bt V(21)) If( et[X] = V(0) J(ent_next) )
+        (map[gx, gy] Bt V(0.5)) If( et[X] = V(0) J(ent_next) )
+        ((ex[X] A px) M (ex[X] A px) W ((ey[X] A py) M (ey[X] A py)) St V(0.32)) If(
+            et[X] = V(0)
+            J(hurt_player)
+            #screen E(SCORCHED BY IMP FIREBALL!)
+        )
+    )
+
+@ent_next
+    X = X W V(1)
+    (X St V(16)) If J(ent_loop)
+@end
+
+_ --- Collect Pickup Entity ei --- _
+@collect_pickup
+    (spid E V(5) An hp Bt V(99)) If( J(pick_end) )
+    (spid E V(6) An hp Bt V(99)) If( J(pick_end) )
+
+    et[ei] = V(0)
+    gt = V(4)
+    gr = V(14)
+    N = V(6) O(#pwm)
+
+    (spid E V(5)) If(
+        hp = hp W V(10)
+        (hp Bt V(100)) If( hp = V(100) )
+        #screen E(PICKED UP A STIMPACK! +10 HP)
+    )
+    (spid E V(6)) If(
+        hp = hp W V(25)
+        (hp Bt V(100)) If( hp = V(100) )
+        #screen E(PICKED UP A MEDIKIT! +25 HP)
+    )
+    (spid E V(7)) If(
+        ar = V(100)
+        #screen E(PICKED UP GREEN ARMOR! 100%)
+    )
+    (spid E V(8)) If(
+        bul = bul W V(10)
+        #screen E(PICKED UP AN AMMO CLIP! +10)
+    )
+    (spid E V(9)) If(
+        shl = shl W V(12)
+        #screen E(PICKED UP A BOX OF SHELLS! +12)
+    )
+    (spid E V(10)) If(
+        hasc = V(1)
+        bul = bul W V(30)
+        wp = V(4)
+        #screen E(YOU GOT THE CHAINGUN!! +30 BULLETS)
+    )
+    (spid E V(11)) If(
+        bk = V(1)
+        #screen E(PICKED UP A BLUE KEYCARD!)
+    )
+@pick_end
+@end
+
+_ --- Master 256-Color PPU Renderer --- _
+@render_frame
+    _ 1. Parallax Mountain Sky + Textured Floor/Ceiling/Nukage + 160-Col Walls _
+    Bg(pa, V(0), V(0))
+    Rc(map, zb, px, py, pa, tk)
+
+    _ 2. Back-to-Front Depth Sort Active Entities (Full on Frame 1 / every 16f, Fast 1-pass otherwise) _
+    ((tk E V(1)) Or ((tk Mo V(16)) E V(0))) If(
+        X = V(0)
+    @sort_i
+        Y = X W V(1)
+        (Y Bt V(15)) If J(sort_done)
+    @sort_j
+        Z = eord[X]
+        N = eord[Y]
+        (ed[Z] St ed[N]) If(
+            eord[X] = N
+            eord[Y] = Z
+        )
+        Y = Y W V(1)
+        (Y St V(16)) If J(sort_j)
+        X = X W V(1)
+        J(sort_i)
+    )
+    ((tk Bt V(1)) An ((tk Mo V(16)) Ne V(0))) If(
+        X = V(0)
+    @sort_pass
+        Z = eord[X]
+        N = eord[X W V(1)]
+        (ed[Z] St ed[N]) If(
+            eord[X] = N
+            eord[X W V(1)] = Z
+        )
+        X = X W V(1)
+        (X St V(15)) If J(sort_pass)
+    )
+@sort_done
+
+    X = V(0)
+@spr_pass
+    Y = eord[X]
+    Z = et[Y]
+    (Z Bt V(0)) If(
+        J(select_sprite)
+        (ny Bt -V(1)) If(
+            Sp(ny, ex[Y], ey[Y], shd)
+        )
+    )
+    X = X W V(1)
+    (X St V(16)) If J(spr_pass)
+
+    _ 3. Pain Red / Gold Pickup Full-Screen LUT Tint _
+    (dm Bt V(0)) If( Bg(pa, V(0), V(1)) )
+    (dm E V(0) An gt Bt V(0)) If( Bg(pa, V(0), V(2)) )
+
+    _ 4. Center Crosshair & Optional Color Automap (#IUCAT0) _
+    Cl(V(117))
+    DSP(X=V(78) Y=V(50)) DSP(X=V(82) Y=V(50))
+    DSP(X=V(80) Y=V(48)) DSP(X=V(80) Y=V(52))
+    (rd E V(1)) If( J(draw_automap) )
+
+    _ 5. First-Person Weapon Sprite (drawn BEFORE STBAR so bob clips cleanly!) _
+    J(draw_hud_weapon)
+
+    _ 6. Classic Doom STBAR + Live Doomguy Mugshot + Red Bitmap Digits _
+    J(draw_stbar)
+
+    _ 7. Title Banner on Boot (first 30 frames if automap closed) & End Plaque _
+    (tk St V(30) An gm E V(0) An rd E V(0)) If( Bl(V(19), V(40), V(6), V(0)) )
+    (gm Ne V(0)) If( J(draw_end_overlay) )
+@end
+
+_ --- Map Entity Slot Y + Type Z -> Freedoom Sprite ID ny & Light shd --- _
+@select_sprite
+    ny = -V(1)
+    shd = -V(1)
+
+    (Z Bt V(4) An Z St V(12)) If(
+        ny = Z W V(15)
+        (Z E V(11)) If( shd = V(0) )
+        J(ss_done)
+    )
+
+    N = eh[Y]
+    gx = ec[Y]
+
+    (Z E V(1)) If(
+        ny = V(0)
+        ((tk Mo V(8)) Bt V(3)) If( ny = V(1) )
+        (gx Bt V(40)) If( ny = V(2) )
+        (gx Bt V(5) An gx St V(11)) If( ny = V(3) )
+        (N St V(0)) If( ny = V(4) )
+        J(ss_done)
+    )
+    (Z E V(2)) If(
+        ny = V(5)
+        ((tk Mo V(8)) Bt V(3)) If( ny = V(6) )
+        (gx Bt V(35)) If( ny = V(7) )
+        (gx Bt V(5) An gx St V(11)) If( ny = V(8) )
+        (N St V(0)) If( ny = V(9) )
+        J(ss_done)
+    )
+    (Z E V(3)) If(
+        ny = V(11)
+        ((tk Mo V(6)) Bt V(2)) If( ny = V(12) )
+        (gx Bt V(20)) If( ny = V(13) )
+        (gx Bt V(5) An gx St V(11)) If( ny = V(14) )
+        (N St V(0)) If( ny = V(15) )
+        J(ss_done)
+    )
+    (Z E V(4)) If(
+        ny = V(16)
+        (N St V(0)) If(
+            ny = V(19)
+            shd = V(0)
+            (gx Bt V(4)) If( ny = V(18) )
+            (gx Bt V(8)) If( ny = V(17) )
+        )
+        J(ss_done)
+    )
+    (Z E V(12)) If(
+        ny = V(10)
+        shd = V(0)
+    )
+@ss_done
+@end
+
+_ --- First-Person Viewmodel Selection (Fist/Pistol/Shotgun+Pump/Chaingun) --- _
+@draw_hud_weapon
+    bobs = Fl(Si(wb) M V(2))
+    gy = Fl(Ab(Co(wb)) M V(2))
+
+    (wp E V(1)) If(
+        ny = V(0)
+        (mu Bt V(0)) If( ny = V(1) )
+        Bl(ny, V(60) W bobs, V(70) W gy, V(0))
+        J(dw_done)
+    )
+    (wp E V(2)) If(
+        ny = V(2)
+        (mu Bt V(0)) If( ny = V(3) )
+        Bl(ny, V(62) W bobs, V(66) W gy, V(0))
+        J(dw_done)
+    )
+    (wp E V(3)) If(
+        ny = V(4)
+        (pm Bt V(0)) If( ny = V(6) )
+        (pm Bt V(6)) If( ny = V(7) )
+        (mu Bt V(0)) If( ny = V(5) )
+        Bl(ny, V(60) W bobs, V(64) W gy, V(0))
+        J(dw_done)
+    )
+    (wp E V(4)) If(
+        ny = V(8)
+        (mu Bt V(0)) If( ny = V(9) )
+        Bl(ny, V(58) W bobs, V(68) W gy, V(0))
+    )
+@dw_done
+@end
+
+_ --- Doom STBAR + Mugshot + Big Red Numeric Readouts --- _
+@draw_stbar
+    Bl(V(10), V(0), V(100), V(0))
+
+    am = bul
+    (wp E V(3)) If( am = shl )
+    (wp Bt V(1)) If(
+        Bl(-V(1), V(22), V(105), am)
+    )
+
+    Bl(-V(1), V(44), V(105), hp)
+    Bl(V(18), V(44), V(105), V(0))
+
+    _ ARMS Weapon Slots 1-4 inside x=54..69 _
+    Cl(V(117))
+    (wp E V(1)) If( Cl(V(231)) )
+    DSP(X=V(56) Y=V(105)) UH(X=V(57) Y=V(105))
+    Cl(V(117))
+    (wp E V(2)) If( Cl(V(231)) )
+    DSP(X=V(62) Y=V(105)) UH(X=V(63) Y=V(105))
+    (hasg E V(1)) If(
+        Cl(V(117))
+        (wp E V(3)) If( Cl(V(231)) )
+        DSP(X=V(67) Y=V(105)) UH(X=V(68) Y=V(105))
+    )
+    (hasc E V(1)) If(
+        Cl(V(117))
+        (wp E V(4)) If( Cl(V(231)) )
+        DSP(X=V(56) Y=V(111)) UH(X=V(57) Y=V(111))
+    )
+
+    _ Live Mugshot State (11=Calm, 12=Mid, 13=Low, 14=Grin, 15=Ouch, 16=Dead) _
+    ny = V(11)
+    (hp St V(66)) If( ny = V(12) )
+    (hp St V(31)) If( ny = V(13) )
+    (gr Bt V(0))  If( ny = V(14) )
+    (dm Bt V(0))  If( ny = V(15) )
+    (hp St V(1))  If( ny = V(16) )
+    Bl(ny, V(72), V(101), V(0))
+
+    Bl(-V(1), V(108), V(105), ar)
+    Bl(V(18), V(108), V(105), V(0))
+
+    _ Blue Keycard Icon & Kill Counter _
+    (bk E V(1)) If( Bl(V(17), V(120), V(104), V(0)) )
+    Bl(-V(1), V(154), V(105), kl)
+@end
+
+_ --- Vector Color Automap Overlay (#IUCAT0 Toggle) --- _
+@draw_automap
+    Cl(V(97))
+    DSP(X=V(2) Y=V(2))   UH(X=V(48) Y=V(2))
+    DSP(X=V(2) Y=V(48))  UH(X=V(48) Y=V(48))
+    DSP(X=V(2) Y=V(2))   UV(X=V(2) Y=V(48))
+    DSP(X=V(48) Y=V(2))  UV(X=V(48) Y=V(48))
+
+    gy = V(0)
+@am_y
+    gx = V(0)
+@am_x
+    dd = Fl(map[gx, gy])
+    (dd Bt V(0)) If(
+        Cl(V(64))
+        (dd Bt V(8.5)) If( Cl(V(200)) )
+        (dd E V(7))    If( Cl(V(176)) )
+        DSP(X=V(4) W (gx M V(2)) Y=V(4) W (gy M V(2)))
+    )
+    gx = gx W V(1)
+    (gx St V(22)) If J(am_x)
+    gy = gy W V(1)
+    (gy St V(22)) If J(am_y)
+
+    _ Enemies (red) & Items (gold) _
+    ei = V(0)
+@am_e
+    (et[ei] Bt V(0) An eh[ei] Bt V(0)) If(
+        Cl(V(176))
+        (et[ei] Bt V(4)) If( Cl(V(231)) )
+        DSP(X=V(4) W Fl(ex[ei] M V(2)) Y=V(4) W Fl(ey[ei] M V(2)))
+    )
+    ei = ei W V(1)
+    (ei St V(16)) If J(am_e)
+
+    _ Player Cursor (bright green) _
+    Cl(V(117))
+    nx = V(4) W Fl(px M V(2))
+    ny = V(4) W Fl(py M V(2))
+    DSP(X=nx Y=ny)
+    DSP(X=Fl(nx W (dirx M V(3))) Y=Fl(ny W (diry M V(3))))
+@end
+
+_ --- Victory / Game Over Screen Plaque --- _
+@draw_end_overlay
+    Bl(V(19), V(40), V(10), V(0))
+    Cl(V(176))
+    (gm E V(1)) If( Cl(V(117)) )
+    DSP(X=V(44) Y=V(38)) UH(X=V(116) Y=V(38))
+    DSP(X=V(44) Y=V(58)) UH(X=V(116) Y=V(58))
+    DSP(X=V(44) Y=V(38)) UV(X=V(44) Y=V(58))
+    DSP(X=V(116) Y=V(38)) UV(X=V(116) Y=V(58))
+    (gm E V(1)) If(
+        _ "WIN" _
+        DSP(X=V(58) Y=V(43)) UV(X=V(58) Y=V(53))
+        DSP(X=V(62) Y=V(47)) UV(X=V(62) Y=V(53))
+        DSP(X=V(66) Y=V(43)) UV(X=V(66) Y=V(53))
+        DSP(X=V(58) Y=V(53)) UH(X=V(66) Y=V(53))
+
+        DSP(X=V(75) Y=V(43)) UH(X=V(81) Y=V(43))
+        DSP(X=V(78) Y=V(43)) UV(X=V(78) Y=V(53))
+        DSP(X=V(75) Y=V(53)) UH(X=V(81) Y=V(53))
+
+        DSP(X=V(89) Y=V(43)) UV(X=V(89) Y=V(53))
+        DSP(X=V(89) Y=V(43)) UH(X=V(98) Y=V(43))
+        DSP(X=V(98) Y=V(43)) UV(X=V(98) Y=V(53))
+    )
+    (gm E V(2)) If(
+        _ "DEAD" _
+        DSP(X=V(54) Y=V(43)) UV(X=V(54) Y=V(53))
+        DSP(X=V(54) Y=V(43)) UH(X=V(61) Y=V(43))
+        DSP(X=V(61) Y=V(44)) UV(X=V(61) Y=V(52))
+        DSP(X=V(54) Y=V(53)) UH(X=V(61) Y=V(53))
+
+        DSP(X=V(68) Y=V(43)) UV(X=V(68) Y=V(53))
+        DSP(X=V(68) Y=V(43)) UH(X=V(75) Y=V(43))
+        DSP(X=V(68) Y=V(48)) UH(X=V(73) Y=V(48))
+        DSP(X=V(68) Y=V(53)) UH(X=V(75) Y=V(53))
+
+        DSP(X=V(81) Y=V(43)) UV(X=V(81) Y=V(53))
+        DSP(X=V(81) Y=V(43)) UH(X=V(89) Y=V(43))
+        DSP(X=V(81) Y=V(48)) UH(X=V(89) Y=V(48))
+        DSP(X=V(89) Y=V(43)) UV(X=V(89) Y=V(53))
+
+        DSP(X=V(95) Y=V(43)) UV(X=V(95) Y=V(53))
+        DSP(X=V(95) Y=V(43)) UH(X=V(102) Y=V(43))
+        DSP(X=V(102) Y=V(44)) UV(X=V(102) Y=V(52))
+        DSP(X=V(95) Y=V(53)) UH(X=V(102) Y=V(53))
+    )
+@end

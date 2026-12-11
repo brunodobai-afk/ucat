@@ -1,0 +1,11 @@
+# ----------------------------
+# UCAT Runner for TI-83 Premium CE / TI-84 Plus CE (CEdev)
+# ----------------------------
+
+NAME = UCATSNAK
+DESCRIPTION = "UCAT Snake CE"
+COMPRESSED = NO
+
+CFLAGS = -Wall -Wextra -Oz -I.. -DUCAT_NO_STDIO -DUCAT_NO_TIME -DUCAT_MAX_CODE_SIZE=2048 -DUCAT_MAX_STRINGS_SIZE=512 -DUCAT_MAX_LABELS=32 -DUCAT_MAX_ARRAYS=8 -DUCAT_MAX_ARRAY_POOL=512 -DUCAT_MAX_ALIASES=4 -DUCAT_MAX_ALIAS_LEN=32 -DUCAT_MAX_PATCHES=64
+
+include $(shell cedev-config --makefile)

@@ -1,0 +1,487 @@
+/**
+ * @file ucat.h
+ * @brief Bytecode opcodes, compiler diagnostics, and VM definitions for UCAT.
+ *
+ * UCAT is an ultra-fast, low-memory stack/register hybrid language designed
+ * for microcontrollers (ESP32, TI-83 / eZ80) and lightweight servers.
+ */
+
+#ifndef UCAT_H
+#define UCAT_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* --------------------------------------------------------------------------
+ * Tunable Static Memory Limits (override via compiler -D flags if desired)
+ * -------------------------------------------------------------------------- */
+
+#ifndef UCAT_MAX_CODE_SIZE
+#define UCAT_MAX_CODE_SIZE 8192U
+#endif
+
+#ifndef UCAT_MAX_STRINGS_SIZE
+#define UCAT_MAX_STRINGS_SIZE 2048U
+#endif
+
+#ifndef UCAT_MAX_LABELS
+#define UCAT_MAX_LABELS 128U
+#endif
+
+#ifndef UCAT_MAX_NAME_LEN
+#define UCAT_MAX_NAME_LEN 24U
+#endif
+
+#ifndef UCAT_MAX_ARRAYS
+#define UCAT_MAX_ARRAYS 24U
+#endif
+
+#ifndef UCAT_MAX_ARRAY_POOL
+#define UCAT_MAX_ARRAY_POOL 2048U
+#endif
+
+#ifndef UCAT_MAX_ALIASES
+#define UCAT_MAX_ALIASES 64U
+#endif
+
+#ifndef UCAT_MAX_ALIAS_LEN
+#define UCAT_MAX_ALIAS_LEN 64U
+#endif
+
+#ifndef UCAT_STACK_SIZE
+#define UCAT_STACK_SIZE 64U
+#endif
+
+#ifndef UCAT_CALL_STACK_SIZE
+#define UCAT_CALL_STACK_SIZE 32U
+#endif
+
+#ifndef UCAT_MAX_TIMERS
+#define UCAT_MAX_TIMERS 8U
+#endif
+
+#ifndef UCAT_MAX_PATCHES
+#define UCAT_MAX_PATCHES 256U
+#endif
+
+#ifndef UCAT_MAX_NESTING
+#define UCAT_MAX_NESTING 16U
+#endif
+
+#ifndef UCAT_DISP_W
+#define UCAT_DISP_W 128U
+#endif
+
+#ifndef UCAT_DISP_H
+#define UCAT_DISP_H 64U
+#endif
+
+#ifndef UCAT_ENABLE_COLOR
+#define UCAT_ENABLE_COLOR 0
+#endif
+
+#ifndef UCAT_DISP_CW
+#define UCAT_DISP_CW 160U
+#endif
+
+#ifndef UCAT_DISP_CH
+#define UCAT_DISP_CH 120U
+#endif
+
+#define UCAT_FB_BYTES   (((uint32_t)UCAT_DISP_W * (uint32_t)UCAT_DISP_H + 7U) / 8U)
+#define UCAT_CFB_BYTES  ((uint32_t)UCAT_DISP_CW * (uint32_t)UCAT_DISP_CH)
+#define UCAT_INVALID_PC 0xFFFFU
+
+#ifndef UCAT_NUM_T
+typedef float ucat_num_t;
+#else
+typedef UCAT_NUM_T ucat_num_t;
+#endif
+
+/* --------------------------------------------------------------------------
+ * Bytecode Opcodes (1 byte each; 0x00 is NOP so wiped blocks are valid NOPs)
+ * -------------------------------------------------------------------------- */
+
+typedef enum ucat_opcode {
+    OP_NOP           = 0x00, /* No-op (CR() fills cleared RAM blocks with 0x00) */
+    OP_HALT          = 0x01, /* Clean program termination */
+    OP_CLEARED       = 0x02, /* Trap: jump into CR()-cleared function block */
+
+    /* Values & Operand Stack */
+    OP_PUSH_0        = 0x03, /* Push 0.0 */
+    OP_PUSH_1        = 0x04, /* Push 1.0 */
+    OP_PUSH_I8       = 0x05, /* [int8_t imm] Push signed 8-bit integer */
+    OP_PUSH_F32      = 0x06, /* [float f32]  Push 32-bit IEEE-754 float */
+    OP_POP           = 0x07, /* Discard top stack item */
+
+    /* 4 Fast Register Variables: N, X, Y, Z */
+    OP_LOAD_N        = 0x08, /* Push N */
+    OP_LOAD_X        = 0x09, /* Push X */
+    OP_LOAD_Y        = 0x0A, /* Push Y */
+    OP_LOAD_Z        = 0x0B, /* Push Z */
+    OP_STORE_N       = 0x0C, /* Pop -> N */
+    OP_STORE_X       = 0x0D, /* Pop -> X */
+    OP_STORE_Y       = 0x0E, /* Pop -> Y */
+    OP_STORE_Z       = 0x0F, /* Pop -> Z */
+
+    /* Arrays & Memory Clear */
+    OP_ARY_LOAD      = 0x10, /* [uint8_t ary_id]             [idx] -> [val] */
+    OP_ARY_STORE     = 0x11, /* [uint8_t ary_id]        [idx, val] -> []    */
+    OP_ARY_LOAD2D    = 0x12, /* [uint8_t ary_id]          [ix, iy] -> [val] */
+    OP_ARY_STORE2D   = 0x13, /* [uint8_t ary_id]     [ix, iy, val] -> []    */
+    OP_CRA           = 0x14, /* Clear All: N,X,Y,Z = 0 + clear display buffer */
+    OP_CR_BLOCK      = 0x15, /* [uint8_t block_id] Wipe function block memory */
+
+    /* Math Commands */
+    OP_ADD           = 0x16, /* W:  [a, b] -> [a + b] */
+    OP_SUB           = 0x17, /* A:  [a, b] -> [a - b] */
+    OP_MUL           = 0x18, /* M:  [a, b] -> [a * b] */
+    OP_DIV           = 0x19, /* R:  [a, b] -> [a / b] */
+    OP_NEG           = 0x1A, /* -x: [a]    -> [-a]    */
+    OP_SQRT          = 0x1B, /* R(x): [a]  -> [sqrt(a)] */
+    OP_SIN           = 0x1C, /* Si: [a]    -> [sin(a)]  */
+    OP_COS           = 0x1D, /* Co: [a]    -> [cos(a)]  */
+    OP_TAN           = 0x1E, /* Ta: [a]    -> [tan(a)]  */
+
+    /* Logic & Comparisons */
+    OP_EQ            = 0x1F, /* E:  [a, b] -> [a == b ? 1 : 0] */
+    OP_LT            = 0x20, /* St: [a, b] -> [a <  b ? 1 : 0] */
+    OP_GT            = 0x21, /* Bt: [a, b] -> [a >  b ? 1 : 0] */
+
+    /* Output & Graphics */
+    OP_PRINT_STR     = 0x22, /* [uint16_t str_off]          #screen E(text) */
+    OP_PRINT_VAR     = 0x23, /* [uint8_t reg_id]            #screen E(X)    */
+    OP_PRINT_VAL     = 0x24, /* [val] -> []                 #screen E(expr) */
+    OP_DSP           = 0x25, /* [x, y] -> []                Draw pixel      */
+    OP_UH            = 0x26, /* [x, y] -> []                Horiz line      */
+    OP_UV            = 0x27, /* [x, y] -> []                Vert line       */
+    OP_DISPLAY_UNTIL = 0x28, /* U: Flush & hold graphics buffer */
+
+    /* Timing & Input */
+    OP_UCW           = 0x29, /* [ms] -> []                  Pause execution */
+    OP_UWC_JMP       = 0x2A, /* [uint16_t pc]  [ms] -> []   Timed jump      */
+    OP_UWC_CALL      = 0x2B, /* [uint16_t pc]  [ms] -> []   Timed call      */
+    OP_KEY           = 0x2C, /* [uint8_t key_id]            Push 1 if pressed */
+
+    /* Control Flow */
+    OP_JMP           = 0x2D, /* [uint16_t pc] Unconditional jump */
+    OP_JZ            = 0x2E, /* [uint16_t pc] Jump if popped value == 0 */
+    OP_CALL          = 0x2F, /* [uint16_t pc] Subroutine call */
+    OP_RET           = 0x30, /* @end: Return from subroutine/ISR, or halt */
+
+    /* System Calls & Hardware Bridge */
+    OP_SYSCALL       = 0x31, /* [uint8_t sys_id, uint16_t str_off] O(#cmd) */
+
+    /* UCAT v2 Extensions (first+second letter commands) */
+    OP_MOD           = 0x32, /* Mo: [a, b] -> [fmod(a, b)] */
+    OP_NEQ           = 0x33, /* Ne: [a, b] -> [a != b ? 1 : 0] */
+    OP_AND           = 0x34, /* An: [a, b] -> [(a && b) ? 1 : 0] */
+    OP_OR            = 0x35, /* Or: [a, b] -> [(a || b) ? 1 : 0] */
+    OP_FLOOR         = 0x36, /* Fl: [a]    -> [floor(a)] */
+    OP_ABS           = 0x37, /* Ab: [a]    -> [fabs(a)] */
+
+    /* UCAT v3 Color & PPU Graphics */
+    OP_CLR_COLOR     = 0x38, /* Cf(c): clear 160x120 color buffer to palette index c */
+    OP_SET_COLOR     = 0x39, /* Cl(c): set active 8-bit draw color index (0..254) */
+    OP_BG            = 0x3A, /* Bg(pa, mode, tint): sky/horizon fill or red/gold LUT tint */
+    OP_RAYCAST       = 0x3B, /* Rc(map, zb, px, py, pa, tick): textured 160x100 Doom cast */
+    OP_SPRITE3D      = 0x3C, /* Sp(id, wx, wy, shade): Z-buffered 3D sprite projection */
+    OP_BLIT2D        = 0x3D  /* Bl(id, sx, sy, opt): 2D HUD/weapon blit or red digits (id=-1) */
+} ucat_opcode_t;
+
+/* --------------------------------------------------------------------------
+ * Registers, Input Keys, Hardware Syscalls, Error Codes
+ * -------------------------------------------------------------------------- */
+
+typedef enum ucat_reg {
+    UCAT_REG_N = 0,
+    UCAT_REG_X = 1,
+    UCAT_REG_Y = 2,
+    UCAT_REG_Z = 3
+} ucat_reg_t;
+
+typedef enum ucat_key {
+    UCAT_KEY_NONE  = 0,
+    UCAT_KEY_UP    = 1,
+    UCAT_KEY_DOWN  = 2,
+    UCAT_KEY_LEFT  = 3,
+    UCAT_KEY_RIGHT = 4,
+    UCAT_KEY_ENTER = 5,
+    UCAT_KEY_SPACE = 6,
+    UCAT_KEY_ESC   = 7,
+    UCAT_KEY_BACK  = 8,
+    UCAT_KEY_CLEAR = 9,
+    UCAT_KEY_2ND   = 10,
+    UCAT_KEY_ALPHA = 11,
+    UCAT_KEY_MODE  = 12,
+    UCAT_KEY_DEL   = 13,
+    UCAT_KEY_F1    = 14,
+    UCAT_KEY_F2    = 15,
+    UCAT_KEY_F3    = 16,
+    UCAT_KEY_F4    = 17
+    /* ASCII '0'..'9' (48..57) and 'A'..'Z' (65..90) are also valid ucat_key_t */
+} ucat_key_t;
+
+typedef enum ucat_syscall {
+    UCAT_SYS_CUSTOM = 0,
+    UCAT_SYS_WLAN   = 1, /* #wlan */
+    UCAT_SYS_GPIO   = 2, /* #gpio */
+    UCAT_SYS_I2C    = 3, /* #i2c  */
+    UCAT_SYS_SPI    = 4, /* #spi  */
+    UCAT_SYS_UART   = 5, /* #uart */
+    UCAT_SYS_ADC    = 6, /* #adc  */
+    UCAT_SYS_PWM    = 7, /* #pwm  */
+    UCAT_SYS_BLE    = 8, /* #ble  */
+    UCAT_SYS_MUS    = 9  /* #mus  (Music/Soundtrack MIDI & synth driver) */
+} ucat_syscall_t;
+
+typedef enum ucat_err {
+    UCAT_OK = 0,
+    UCAT_ERR_INVALID_ARG,
+    UCAT_ERR_SYNTAX,
+    UCAT_ERR_UNCLOSED_PAREN,
+    UCAT_ERR_UNMATCHED_PAREN,
+    UCAT_ERR_UNCLOSED_LOOP,
+    UCAT_ERR_UNMATCHED_LOOP,
+    UCAT_ERR_UNCLOSED_COMMENT,
+    UCAT_ERR_UNCLOSED_STRING,
+    UCAT_ERR_UNCLOSED_BLOCK,
+    UCAT_ERR_UNDEFINED_LABEL,
+    UCAT_ERR_DUPLICATE_LABEL,
+    UCAT_ERR_UNEXPECTED_END,
+    UCAT_ERR_UNDEFINED_ARRAY,
+    UCAT_ERR_DUPLICATE_ARRAY,
+    UCAT_ERR_BAD_ARRAY_DIM,
+    UCAT_ERR_CAPACITY,
+    UCAT_ERR_STACK_OVERFLOW,
+    UCAT_ERR_STACK_UNDERFLOW,
+    UCAT_ERR_CALL_OVERFLOW,
+    UCAT_ERR_DIV_ZERO,
+    UCAT_ERR_DOMAIN,
+    UCAT_ERR_ARRAY_OOB,
+    UCAT_ERR_CLEARED_FUNC,
+    UCAT_ERR_STEP_LIMIT,
+    UCAT_ERR_INVALID_PROGRAM
+} ucat_err_t;
+
+/* --------------------------------------------------------------------------
+ * Tokenizer Types
+ * -------------------------------------------------------------------------- */
+
+typedef enum ucat_tok_type {
+    TOK_EOF = 0,
+    TOK_ERR,
+    TOK_NUM,
+    TOK_STRING,
+    TOK_IDENT,
+    TOK_REG,          /* sub: ucat_reg_t */
+    TOK_LPAREN,
+    TOK_RPAREN,
+    TOK_LBRACK,
+    TOK_RBRACK,
+    TOK_EQ_ASSIGN,    /* '=' */
+    TOK_COMMA,
+    TOK_MINUS,        /* '-' unary */
+    TOK_HASH,
+    TOK_AT,
+
+    /* Math & Logic Keywords */
+    TOK_KW_V,
+    TOK_KW_W,
+    TOK_KW_A,
+    TOK_KW_M,
+    TOK_KW_R,
+    TOK_KW_MO,        /* Mo (Modulo) */
+    TOK_KW_SI,
+    TOK_KW_CO,
+    TOK_KW_TA,
+    TOK_KW_SQ,        /* Sq (Square root) */
+    TOK_KW_FL,        /* Fl (Floor) */
+    TOK_KW_AB,        /* Ab (Absolute value) */
+    TOK_KW_E,
+    TOK_KW_NE,        /* Ne (Not equal) */
+    TOK_KW_ST,
+    TOK_KW_BT,
+    TOK_KW_AN,        /* An (Logical AND) */
+    TOK_KW_OR,        /* Or (Logical OR) */
+    TOK_KW_IF,        /* If (Conditional branch) */
+
+    /* Memory, Graphics, Timing, Flow, Syscall */
+    TOK_KW_CRA,
+    TOK_KW_CR,
+    TOK_KW_DSP,
+    TOK_KW_UH,
+    TOK_KW_UV,
+    TOK_KW_CF,        /* Cf (Clear 256-color frame) */
+    TOK_KW_CL,        /* Cl (Set 256-color ink) */
+    TOK_KW_BG,        /* Bg (Background sky/tint) */
+    TOK_KW_RC,        /* Rc (Textured 3D raycast) */
+    TOK_KW_SP,        /* Sp (Z-buffered 3D sprite) */
+    TOK_KW_BL,        /* Bl (2D HUD/weapon blit) */
+    TOK_KW_U,
+    TOK_KW_UCW,
+    TOK_KW_UWC,
+    TOK_KW_IUC,
+    TOK_KW_J,
+    TOK_KW_O,
+
+    /* Directives & Labels */
+    TOK_DIR_ARY,      /* #ARY */
+    TOK_DIR_DE,       /* #De (alias) */
+    TOK_DIR_SCREEN,   /* #screen */
+    TOK_DIR_IUCAT0,   /* #IUCAT0 */
+    TOK_DIR_IUCAT1,   /* #IUCAT1 */
+    TOK_AT_END,       /* @end */
+    TOK_AT_LABEL      /* @name */
+} ucat_tok_type_t;
+
+typedef struct ucat_token {
+    ucat_tok_type_t type;
+    const char     *ptr;      /* Pointer to token text (main source or #De alias) */
+    uint16_t        offset;   /* Byte offset in current buffer */
+    uint16_t        len;      /* Token byte length */
+    uint16_t        line;     /* 1-based line number */
+    uint16_t        col;      /* 1-based column number */
+    uint8_t         sub;      /* Sub-code (e.g. ucat_reg_t) */
+    ucat_num_t      num_val;  /* Parsed numeric value for TOK_NUM */
+    ucat_err_t      err_code; /* Error detail when type == TOK_ERR */
+} ucat_token_t;
+
+typedef struct ucat_diag {
+    ucat_err_t err;
+    uint16_t   line;
+    uint16_t   col;
+    char       message[96];
+} ucat_diag_t;
+
+/* --------------------------------------------------------------------------
+ * Compiled Program & VM State
+ * -------------------------------------------------------------------------- */
+
+typedef struct ucat_label_info {
+    char     name[UCAT_MAX_NAME_LEN];
+    uint16_t start_pc; /* Bytecode offset of label / block start */
+    uint16_t end_pc;   /* Bytecode offset right after @end (for function blocks) */
+    uint8_t  is_func;  /* 1 if closed by @end (subroutine), 0 if plain label */
+} ucat_label_info_t;
+
+typedef struct ucat_array_info {
+    char     name[UCAT_MAX_NAME_LEN];
+    uint16_t base;     /* Offset in vm->ary_pool */
+    uint16_t dim_x;
+    uint16_t dim_y;
+    uint16_t size;     /* dim_x * dim_y */
+} ucat_array_info_t;
+
+typedef struct ucat_program {
+    uint8_t           code[UCAT_MAX_CODE_SIZE];
+    uint16_t          code_len;
+    char              strings[UCAT_MAX_STRINGS_SIZE];
+    uint16_t          strings_len;
+    ucat_label_info_t labels[UCAT_MAX_LABELS];
+    uint8_t           label_count;
+    ucat_array_info_t arrays[UCAT_MAX_ARRAYS];
+    uint8_t           array_count;
+    uint16_t          array_pool_used;
+    uint16_t          isr_pc[2]; /* #IUCAT0 and #IUCAT1 entry PCs, or UCAT_INVALID_PC */
+    uint8_t           valid;     /* 1 only if full syntax & semantic pass succeeded */
+} ucat_program_t;
+
+typedef struct ucat_hal {
+    void     (*print_str)(void *ctx, const char *str);
+    void     (*print_num)(void *ctx, ucat_num_t val);
+    void     (*flush_display)(void *ctx, const uint8_t *fb, uint16_t w, uint16_t h);
+    void     (*clear_display)(void *ctx);
+    uint32_t (*millis)(void *ctx);
+    void     (*delay_ms)(void *ctx, uint32_t ms);
+    uint8_t  (*key_pressed)(void *ctx, ucat_key_t key);
+    int      (*syscall)(void *ctx, uint8_t sys_id, const char *cmd_name, ucat_num_t regs[4]);
+} ucat_hal_t;
+
+typedef struct ucat_timer {
+    uint32_t fire_ms;
+    uint16_t target_pc;
+    uint8_t  active;
+    uint8_t  is_call;
+} ucat_timer_t;
+
+typedef struct ucat_vm {
+    ucat_program_t   *prog;
+    const ucat_hal_t *hal;
+    void             *user_ctx;
+
+    ucat_num_t        regs[4]; /* Backed up N, X, Y, Z; kept in CPU registers in ucat_vm_run */
+    ucat_num_t        stack[UCAT_STACK_SIZE];
+    uint16_t          call_stack[UCAT_CALL_STACK_SIZE];
+    uint8_t           irq_stack[UCAT_CALL_STACK_SIZE];
+
+    uint16_t          pc;
+    uint16_t          sp;
+    uint16_t          csp;
+
+    int16_t           last_x;
+    int16_t           last_y;
+    uint8_t           fb[UCAT_FB_BYTES];
+    ucat_num_t        ary_pool[UCAT_MAX_ARRAY_POOL];
+#if UCAT_ENABLE_COLOR
+    uint8_t           cfb[UCAT_CFB_BYTES];
+    uint8_t           color_mode;
+    uint8_t           draw_color;
+    uint8_t           cam_zb_ary;
+    ucat_num_t        cam_px;
+    ucat_num_t        cam_py;
+    ucat_num_t        cam_pa;
+    float             cam_dx;
+    float             cam_dy;
+#endif
+
+    ucat_timer_t      timers[UCAT_MAX_TIMERS];
+    uint8_t           active_timers;
+    uint32_t          cleared_bits[(UCAT_MAX_LABELS + 31U) / 32U];
+
+    volatile uint8_t  irq_req[2];
+    uint8_t           irq_active;
+    uint8_t           halted;
+    ucat_err_t        last_err;
+} ucat_vm_t;
+
+/* --------------------------------------------------------------------------
+ * Public API
+ * -------------------------------------------------------------------------- */
+
+/**
+ * Compile UCAT source code into bytecode after a full syntax validation pass.
+ * Sets out_prog->valid = 1 on success, or 0 and populates out_diag on error.
+ */
+ucat_err_t ucat_compile(const char *source, ucat_program_t *out_prog, ucat_diag_t *out_diag);
+
+/**
+ * Initialize a VM instance for a compiled program and optional HAL callbacks.
+ */
+void ucat_vm_init(ucat_vm_t *vm, ucat_program_t *prog, const ucat_hal_t *hal, void *user_ctx);
+
+/**
+ * Execute bytecode in the VM switch loop.
+ * @param max_steps Maximum instructions to execute (0 = run until HALT or error).
+ */
+ucat_err_t ucat_vm_run(ucat_vm_t *vm, uint32_t max_steps);
+
+/**
+ * Trigger hardware interrupt vector 0 (#IUCAT0) or 1 (#IUCAT1). Safe from ISR.
+ */
+void ucat_vm_trigger_irq(ucat_vm_t *vm, uint8_t irq_num);
+
+/**
+ * Return human-readable description for an error code.
+ */
+const char *ucat_err_str(ucat_err_t err);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* UCAT_H */

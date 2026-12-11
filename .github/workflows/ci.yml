@@ -1,0 +1,46 @@
+name: UCAT CI & Verification
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python test dependencies
+        run: python -m pip install pillow numpy
+
+      - name: Compile & test C99 UCAT VM (Monochrome & Color PPU + TI Fast Mode)
+        run: |
+          gcc -std=c99 -Wall -Wextra -Werror ucat.c test_ucat.c -lm -o test_ucat_mono
+          ./test_ucat_mono
+          gcc -std=c99 -Wall -Wextra -Werror -DUCAT_ENABLE_COLOR=1 -Iti83ce_doom/src ucat.c test_ucat.c -lm -o test_ucat_color
+          ./test_ucat_color
+          gcc -std=c99 -Wall -Wextra -Werror -DUCAT_ENABLE_COLOR=1 -DUCAT_TI_FAST=1 -Iti83ce_doom/src ucat.c test_ucat.c -lm -o test_ucat_ti_fast
+          ./test_ucat_ti_fast
+
+      - name: Run Python Compiler, Snake & Doom E1M1 VM Self-Tests
+        run: python ucat_tester.py --self-test
+
+      - name: Run Strict UCAT Studio Verifier on Examples
+        run: |
+          python ucat_studio.py --verify examples/snake_ti83ce.ucat --strict
+          python ucat_studio.py --verify examples/doom_ti83ce.ucat --strict
+
+      - name: Verify C Snapshot Header Exporter
+        run: |
+          python ucat_studio.py --export-c examples/snake_ti83ce.ucat -o /tmp/snake_snap.h
+          head -n 20 /tmp/snake_snap.h
+
+      - name: Run Headless PC Doom Smoke Tests (HD & Retro)
+        run: |
+          python doom_pc.py --headless 35
+          python doom_pc.py --retro --headless 20
