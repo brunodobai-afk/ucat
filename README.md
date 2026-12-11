@@ -38,7 +38,7 @@ The exact same `.ucat` codebase runs on bare-metal calculators and in full **108
 ## Quick Start
 
 ### 1. Download Ready-to-Run Windows App (`UCATStudio.exe`)
-No Python install required! Download **`UCATStudio.exe`** (with the Big-U Pixel Cat app icon, built-in Verifier, TI-83 CE Simulator, Examples, and 1080p PC Doom) from the **[GitHub Releases](https://github.com/brunodobai-afk/ucat/releases)** page.
+No Python install required! Download **`UCATStudio.exe`** (with the Big-U Pixel Cat app icon, deep OLED dark theme, strict Verifier, TI-83 Premium CE Emulator, and built-in Snake & DOOM examples) from the **[GitHub Releases](https://github.com/brunodobai-afk/ucat/releases)** page.
 
 Or build `dist/UCATStudio.exe` yourself from source:
 ```powershell

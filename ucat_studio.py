@@ -26,7 +26,6 @@ from dataclasses import dataclass, field
 import json
 import os
 import re
-import subprocess
 import sys
 import time
 from typing import Dict, List, Optional, Tuple
@@ -34,7 +33,6 @@ from typing import Dict, List, Optional, Tuple
 import ucat_tester as ucat
 
 ROOT_DIR = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
-APP_DIR = os.path.dirname(os.path.abspath(sys.executable)) if getattr(sys, "frozen", False) else ROOT_DIR
 ASSETS_DIR = os.path.join(ROOT_DIR, "assets")
 EXAMPLES_DIR = os.path.join(ROOT_DIR, "examples")
 
@@ -483,10 +481,10 @@ class UcatStudioApp:
         self.messagebox = messagebox
         self.root = root
 
-        self.root.title("UCAT Studio — Compiler, Verifier & TI-83 CE Simulator | developed by deepdev")
+        self.root.title("UCAT Studio — Compiler, Verifier & TI-83 Premium CE Emulator | developed by deepdev")
         self.root.geometry("1340x840")
         self.root.minsize(1100, 700)
-        self.root.configure(bg="#0d1117")
+        self.root.configure(bg="#040608")
 
         self.file_path: Optional[str] = initial_file
         self.vm: Optional[ucat.UcatVM] = None
@@ -557,18 +555,18 @@ class UcatStudioApp:
             style.theme_use("clam")
         except Exception:
             pass
-        style.configure("TNotebook", background="#0d1117", borderwidth=0)
-        style.configure("TNotebook.Tab", background="#161b22", foreground="#8b949e", padding=[10, 5], font=("Segoe UI", 9, "bold"))
-        style.map("TNotebook.Tab", background=[("selected", "#21262d")], foreground=[("selected", "#f0f6fc")])
-        style.configure("Green.Horizontal.TProgressbar", troughcolor="#161b22", background="#3fb950", bordercolor="#30363d")
-        style.configure("Amber.Horizontal.TProgressbar", troughcolor="#161b22", background="#d29922", bordercolor="#30363d")
-        style.configure("Red.Horizontal.TProgressbar", troughcolor="#161b22", background="#f85149", bordercolor="#30363d")
+        style.configure("TNotebook", background="#040608", borderwidth=0)
+        style.configure("TNotebook.Tab", background="#080b10", foreground="#7d8590", padding=[10, 5], font=("Segoe UI", 9, "bold"))
+        style.map("TNotebook.Tab", background=[("selected", "#0f151e")], foreground=[("selected", "#f0f6fc")])
+        style.configure("Green.Horizontal.TProgressbar", troughcolor="#080b10", background="#2ea043", bordercolor="#161e29")
+        style.configure("Amber.Horizontal.TProgressbar", troughcolor="#080b10", background="#d29922", bordercolor="#161e29")
+        style.configure("Red.Horizontal.TProgressbar", troughcolor="#080b10", background="#da3633", bordercolor="#161e29")
 
     def _build_menu(self) -> None:
         tk = self.tk
-        mb = tk.Menu(self.root, bg="#161b22", fg="#c9d1d9")
+        mb = tk.Menu(self.root, bg="#080b10", fg="#c9d1d9", activebackground="#141b26", activeforeground="#ffffff")
 
-        m_file = tk.Menu(mb, tearoff=0, bg="#161b22", fg="#c9d1d9")
+        m_file = tk.Menu(mb, tearoff=0, bg="#080b10", fg="#c9d1d9", activebackground="#141b26", activeforeground="#ffffff")
         for tname in TEMPLATES:
             m_file.add_command(label=f"New: {tname}", command=lambda n=tname: self.load_template(n))
         m_file.add_separator()
@@ -581,25 +579,23 @@ class UcatStudioApp:
         m_file.add_command(label="Exit", command=self.on_close)
         mb.add_cascade(label="File", menu=m_file)
 
-        m_ex = tk.Menu(mb, tearoff=0, bg="#161b22", fg="#c9d1d9")
+        m_ex = tk.Menu(mb, tearoff=0, bg="#080b10", fg="#c9d1d9", activebackground="#141b26", activeforeground="#ffffff")
         snake_p = os.path.join(EXAMPLES_DIR, "snake_ti83ce.ucat")
         doom_p = os.path.join(EXAMPLES_DIR, "doom_ti83ce.ucat")
         if os.path.exists(snake_p):
             m_ex.add_command(label="TI-83 CE Snake (128x64)", command=lambda: self.load_file(snake_p))
         if os.path.exists(doom_p):
             m_ex.add_command(label="TI-83 CE DOOM E1M1 (256-Color PPU)", command=lambda: self.load_file(doom_p))
-        m_ex.add_separator()
-        m_ex.add_command(label="Launch Standalone 1080p PC Doom", command=self.launch_pc_doom)
         mb.add_cascade(label="Examples", menu=m_ex)
 
-        m_run = tk.Menu(mb, tearoff=0, bg="#161b22", fg="#c9d1d9")
+        m_run = tk.Menu(mb, tearoff=0, bg="#080b10", fg="#c9d1d9", activebackground="#141b26", activeforeground="#ffffff")
         m_run.add_command(label="Verify Code        (F7)", command=lambda: self.verify_now(True))
         m_run.add_command(label="Compile & Run      (F5)", command=self.compile_and_run)
         m_run.add_command(label="Pause / Resume     (F6)", command=self.toggle_pause)
         m_run.add_command(label="Step 1 Instruction (F10)", command=self.step_vm)
         mb.add_cascade(label="Run", menu=m_run)
 
-        m_help = tk.Menu(mb, tearoff=0, bg="#161b22", fg="#c9d1d9")
+        m_help = tk.Menu(mb, tearoff=0, bg="#080b10", fg="#c9d1d9", activebackground="#141b26", activeforeground="#ffffff")
         m_help.add_command(label="Open Language Quick Reference", command=lambda: self.nb.select(self.tab_docs))
         m_help.add_command(label="About UCAT Studio (deepdev)", command=self.show_about)
         mb.add_cascade(label="Help", menu=m_help)
@@ -608,32 +604,32 @@ class UcatStudioApp:
 
     def _build_header(self) -> None:
         tk = self.tk
-        hdr = tk.Frame(self.root, bg="#161b22", padx=12, pady=7)
+        hdr = tk.Frame(self.root, bg="#070a0f", padx=12, pady=7)
         hdr.pack(fill=tk.X)
 
         if self._logo_photo is not None:
-            tk.Label(hdr, image=self._logo_photo, bg="#161b22").pack(side=tk.LEFT, padx=(0, 10))
+            tk.Label(hdr, image=self._logo_photo, bg="#070a0f").pack(side=tk.LEFT, padx=(0, 10))
 
-        title_col = tk.Frame(hdr, bg="#161b22")
+        title_col = tk.Frame(hdr, bg="#070a0f")
         title_col.pack(side=tk.LEFT)
         tk.Label(
-            title_col, text="UCAT STUDIO", fg="#58a6ff", bg="#161b22",
+            title_col, text="UCAT STUDIO", fg="#58a6ff", bg="#070a0f",
             font=("Consolas", 14, "bold"),
         ).pack(anchor="w")
         tk.Label(
-            title_col, text="IDE, Strict Verifier, Disassembler & TI-83 CE Simulator",
-            fg="#8b949e", bg="#161b22", font=("Segoe UI", 9),
+            title_col, text="IDE, Strict Verifier, Disassembler & TI-83 Premium CE Emulator",
+            fg="#7d8590", bg="#070a0f", font=("Segoe UI", 9),
         ).pack(anchor="w")
 
         self.brand_lbl = tk.Label(
-            hdr, text="  developed by deepdev  ", fg="#0d1117", bg="#38bdf8",
+            hdr, text="  developed by deepdev  ", fg="#040608", bg="#38bdf8",
             font=("Consolas", 9, "bold"), padx=6, pady=3,
         )
         self.brand_lbl.pack(side=tk.RIGHT, padx=(8, 0))
 
         self.file_badge_var = tk.StringVar(value="Untitled.ucat")
         tk.Label(
-            hdr, textvariable=self.file_badge_var, fg="#f0f6fc", bg="#21262d",
+            hdr, textvariable=self.file_badge_var, fg="#e6edf3", bg="#0e131b",
             font=("Consolas", 9), padx=10, pady=4,
         ).pack(side=tk.RIGHT, padx=6)
 
@@ -641,52 +637,53 @@ class UcatStudioApp:
         tk = self.tk
         ttk = self.ttk
 
-        paned = tk.PanedWindow(self.root, orient=tk.HORIZONTAL, bg="#0d1117", sashwidth=6, relief=tk.FLAT)
+        paned = tk.PanedWindow(self.root, orient=tk.HORIZONTAL, bg="#040608", sashwidth=6, relief=tk.FLAT)
         paned.pack(fill=tk.BOTH, expand=True, padx=8, pady=(4, 8))
 
-        left = tk.Frame(paned, bg="#161b22")
-        right = tk.Frame(paned, bg="#161b22")
+        left = tk.Frame(paned, bg="#080b10")
+        right = tk.Frame(paned, bg="#080b10")
         paned.add(left, minsize=560)
         paned.add(right, minsize=560)
 
         # ---- Left Toolbar & Code Editor ----
-        tb = tk.Frame(left, bg="#21262d", padx=6, pady=5)
+        tb = tk.Frame(left, bg="#0b1017", padx=6, pady=5)
         tb.pack(fill=tk.X)
 
         buttons = [
-            ("Open", self.open_file, "#30363d", "#f0f6fc"),
-            ("Save", self.save_file, "#30363d", "#f0f6fc"),
-            ("Verify (F7)", lambda: self.verify_now(True), "#1f6feb", "#ffffff"),
-            ("Run (F5)", self.compile_and_run, "#238636", "#ffffff"),
-            ("Pause (F6)", self.toggle_pause, "#9e6a03", "#ffffff"),
-            ("Step (F10)", self.step_vm, "#30363d", "#79c0ff"),
-            ("Export .h", self.export_c_dialog, "#6e40c9", "#ffffff"),
+            ("Open", self.open_file, "#141b26", "#e6edf3"),
+            ("Save", self.save_file, "#141b26", "#e6edf3"),
+            ("Verify (F7)", lambda: self.verify_now(True), "#12386b", "#ffffff"),
+            ("Run (F5)", self.compile_and_run, "#164e27", "#ffffff"),
+            ("Pause (F6)", self.toggle_pause, "#4d3308", "#ffffff"),
+            ("Step (F10)", self.step_vm, "#141b26", "#79c0ff"),
+            ("Export .h", self.export_c_dialog, "#3b2069", "#ffffff"),
         ]
         for lbl, cmd, bg, fg in buttons:
             tk.Button(
                 tb, text=lbl, command=cmd, bg=bg, fg=fg, relief=tk.FLAT,
+                activebackground="#1e293b", activeforeground="#ffffff",
                 padx=8, pady=3, font=("Segoe UI", 9, "bold"), takefocus=0,
             ).pack(side=tk.LEFT, padx=2)
 
         self.cursor_var = tk.StringVar(value="Ln 1, Col 1")
-        tk.Label(tb, textvariable=self.cursor_var, bg="#21262d", fg="#8b949e", font=("Consolas", 9)).pack(side=tk.RIGHT, padx=6)
+        tk.Label(tb, textvariable=self.cursor_var, bg="#0b1017", fg="#7d8590", font=("Consolas", 9)).pack(side=tk.RIGHT, padx=6)
 
-        ed_wrap = tk.Frame(left, bg="#0d1117")
+        ed_wrap = tk.Frame(left, bg="#040608")
         ed_wrap.pack(fill=tk.BOTH, expand=True)
 
         self.line_nums = tk.Text(
             ed_wrap, width=5, padx=6, pady=6, takefocus=0, border=0,
-            bg="#161b22", fg="#6e7681", state=tk.DISABLED, font=("Consolas", 11),
+            bg="#070a0f", fg="#4d5562", state=tk.DISABLED, font=("Consolas", 11),
         )
         self.line_nums.pack(side=tk.LEFT, fill=tk.Y)
 
         self.editor = tk.Text(
             ed_wrap, wrap=tk.NONE, undo=True, border=0, padx=8, pady=6,
-            bg="#0d1117", fg="#e6edf3", insertbackground="#58a6ff",
-            selectbackground="#264f78", font=("Consolas", 11),
+            bg="#040608", fg="#e6edf3", insertbackground="#58a6ff",
+            selectbackground="#1c3b5e", font=("Consolas", 11),
         )
-        sc_y = tk.Scrollbar(ed_wrap, orient=tk.VERTICAL, command=lambda *a: (self.editor.yview(*a), self.line_nums.yview(*a)))
-        sc_x = tk.Scrollbar(left, orient=tk.HORIZONTAL, command=self.editor.xview)
+        sc_y = tk.Scrollbar(ed_wrap, orient=tk.VERTICAL, bg="#080b10", troughcolor="#040608", command=lambda *a: (self.editor.yview(*a), self.line_nums.yview(*a)))
+        sc_x = tk.Scrollbar(left, orient=tk.HORIZONTAL, bg="#080b10", troughcolor="#040608", command=self.editor.xview)
         self.editor.configure(
             yscrollcommand=lambda *a: (sc_y.set(*a), self.line_nums.yview_moveto(a[0])),
             xscrollcommand=sc_x.set,
@@ -696,7 +693,7 @@ class UcatStudioApp:
         sc_x.pack(fill=tk.X)
 
         # Syntax highlight tags
-        self.editor.tag_configure("syn_comment", foreground="#6e7681")
+        self.editor.tag_configure("syn_comment", foreground="#545d68")
         self.editor.tag_configure("syn_string", foreground="#a5d6ff")
         self.editor.tag_configure("syn_dir", foreground="#d2a8ff", font=("Consolas", 11, "bold"))
         self.editor.tag_configure("syn_label", foreground="#f2cc60", font=("Consolas", 11, "bold"))
@@ -705,41 +702,46 @@ class UcatStudioApp:
         self.editor.tag_configure("syn_num", foreground="#7ee787")
         self.editor.tag_configure("syn_loop", foreground="#ffa657", font=("Consolas", 11, "bold"))
         self.editor.tag_configure("syn_sys", foreground="#f778ba", font=("Consolas", 11, "bold"))
-        self.editor.tag_configure("err_line", background="#491d22")
+        self.editor.tag_configure("err_line", background="#361116")
 
         self.status_var = tk.StringVar(value="Ready")
         self.status_lbl = tk.Label(
             left, textvariable=self.status_var, anchor="w", padx=10, pady=6,
-            bg="#161b22", fg="#3fb950", font=("Consolas", 10, "bold"),
+            bg="#080b10", fg="#3fb950", font=("Consolas", 10, "bold"),
         )
         self.status_lbl.pack(fill=tk.X)
 
         # ---- Right Pane: Virtual Calculator LCD + Keypad + Notebook ----
-        bezel = tk.Frame(right, bg="#090c10", bd=3, relief=tk.RIDGE, padx=10, pady=8)
+        bezel = tk.Frame(right, bg="#020305", bd=3, relief=tk.RIDGE, padx=10, pady=8)
         bezel.pack(fill=tk.X, padx=6, pady=(4, 2))
 
-        lcd_top = tk.Frame(bezel, bg="#090c10")
+        lcd_top = tk.Frame(bezel, bg="#020305")
         lcd_top.pack(fill=tk.X)
         self.lcd_title_var = tk.StringVar(value="UCAT VIRTUAL LCD (128x64 MONO)")
-        tk.Label(lcd_top, textvariable=self.lcd_title_var, bg="#090c10", fg="#8b949e", font=("Consolas", 9, "bold")).pack(side=tk.LEFT)
+        tk.Label(lcd_top, textvariable=self.lcd_title_var, bg="#020305", fg="#7d8590", font=("Consolas", 9, "bold")).pack(side=tk.LEFT)
         self.fps_var = tk.StringVar(value="FRAMES: 0")
-        tk.Label(lcd_top, textvariable=self.fps_var, bg="#090c10", fg="#3fb950", font=("Consolas", 9, "bold")).pack(side=tk.RIGHT)
+        tk.Label(lcd_top, textvariable=self.fps_var, bg="#020305", fg="#3fb950", font=("Consolas", 9, "bold")).pack(side=tk.RIGHT)
 
         self.SCALE = 3
-        self.LCD_BG = "#c7d6b5"
+        self.LCD_BG = "#97ad86"
         self.canvas = tk.Canvas(
             bezel, width=ucat.UCAT_DISP_W * self.SCALE, height=ucat.UCAT_DISP_H * self.SCALE,
-            bg=self.LCD_BG, highlightthickness=2, highlightbackground="#30363d",
+            bg=self.LCD_BG, highlightthickness=2, highlightbackground="#161f2c",
         )
-        self.canvas.pack(pady=4)
+        self.canvas.pack(pady=(4, 2))
         self.canvas_img_id = self.canvas.create_image(0, 0, anchor=tk.NW)
         self.img_ref = None
 
+        tk.Label(
+            bezel, text="(TI-83 Premium CE Emulator)",
+            bg="#020305", fg="#79c0ff", font=("Consolas", 9, "bold"),
+        ).pack(pady=(0, 2))
+
         self.mode_var = tk.StringVar(value="Editor Focus (Press F5 or click LCD to send keys)")
-        tk.Label(bezel, textvariable=self.mode_var, bg="#090c10", fg="#58a6ff", font=("Segoe UI", 9)).pack(anchor="w")
+        tk.Label(bezel, textvariable=self.mode_var, bg="#020305", fg="#58a6ff", font=("Segoe UI", 9)).pack(anchor="w")
 
         # Keypad & Hardware Interrupt Strip
-        kpad = tk.Frame(right, bg="#21262d", padx=6, pady=5)
+        kpad = tk.Frame(right, bg="#0b1017", padx=6, pady=5)
         kpad.pack(fill=tk.X, padx=6, pady=2)
 
         def bind_btn(btn, kid: int) -> None:
@@ -756,7 +758,7 @@ class UcatStudioApp:
             btn.bind("<ButtonPress-1>", down)
             btn.bind("<ButtonRelease-1>", up)
 
-        dpad = tk.Frame(kpad, bg="#21262d")
+        dpad = tk.Frame(kpad, bg="#0b1017")
         dpad.pack(side=tk.LEFT, padx=(2, 10))
         for txt, r_i, c_i, kid in [
             ("▲", 0, 1, ucat.KEYS["up"]),
@@ -764,45 +766,46 @@ class UcatStudioApp:
             ("▼", 1, 1, ucat.KEYS["down"]),
             ("▶", 1, 2, ucat.KEYS["right"]),
         ]:
-            b = tk.Button(dpad, text=txt, width=3, bg="#30363d", fg="#ffffff", relief=tk.FLAT, takefocus=0)
+            b = tk.Button(dpad, text=txt, width=3, bg="#161e2b", fg="#ffffff", relief=tk.FLAT, takefocus=0)
             b.grid(row=r_i, column=c_i, padx=1, pady=1)
             bind_btn(b, kid)
 
-        fn = tk.Frame(kpad, bg="#21262d")
+        fn = tk.Frame(kpad, bg="#0b1017")
         fn.pack(side=tk.LEFT, padx=4)
         for col_i, (lbl, kid, col_bg) in enumerate([
-            ("2nd", ucat.KEYS["2nd"], "#1f6feb"),
-            ("Enter", ucat.KEYS["enter"], "#238636"),
-            ("Space", ucat.KEYS["space"], "#30363d"),
-            ("Clear", ucat.KEYS["clear"], "#da3633"),
+            ("2nd", ucat.KEYS["2nd"], "#12386b"),
+            ("Enter", ucat.KEYS["enter"], "#164e27"),
+            ("Space", ucat.KEYS["space"], "#161e2b"),
+            ("Clear", ucat.KEYS["clear"], "#631b21"),
         ]):
             b = tk.Button(fn, text=lbl, width=6, bg=col_bg, fg="#ffffff", relief=tk.FLAT, takefocus=0)
             b.grid(row=0, column=col_i, padx=2, pady=2)
             bind_btn(b, kid)
 
         tk.Button(
-            fn, text="IRQ0 (#IUCAT0)", bg="#6e40c9", fg="#ffffff", relief=tk.FLAT, takefocus=0,
+            fn, text="IRQ0 (#IUCAT0)", bg="#3b2069", fg="#ffffff", relief=tk.FLAT, takefocus=0,
             command=lambda: self.vm and self.vm.trigger_irq(0),
         ).grid(row=1, column=0, columnspan=2, padx=2, pady=2, sticky="ew")
         tk.Button(
-            fn, text="IRQ1 (#IUCAT1)", bg="#6e40c9", fg="#ffffff", relief=tk.FLAT, takefocus=0,
+            fn, text="IRQ1 (#IUCAT1)", bg="#3b2069", fg="#ffffff", relief=tk.FLAT, takefocus=0,
             command=lambda: self.vm and self.vm.trigger_irq(1),
         ).grid(row=1, column=2, columnspan=2, padx=2, pady=2, sticky="ew")
 
         tk.Button(
-            kpad, text="Launch\n1080p Doom", bg="#da3633", fg="#ffffff", relief=tk.FLAT,
-            font=("Consolas", 8, "bold"), takefocus=0, command=self.launch_pc_doom,
+            kpad, text="Run", bg="#164e27", fg="#ffffff", relief=tk.FLAT,
+            activebackground="#1f6f37", activeforeground="#ffffff",
+            font=("Consolas", 10, "bold"), padx=16, pady=10, takefocus=0, command=self.compile_and_run,
         ).pack(side=tk.RIGHT, padx=4)
 
         # ---- Inspector Notebook Tabs ----
         self.nb = ttk.Notebook(right)
         self.nb.pack(fill=tk.BOTH, expand=True, padx=6, pady=4)
 
-        self.tab_verify = tk.Frame(self.nb, bg="#0d1117")
-        self.tab_console = tk.Frame(self.nb, bg="#0d1117")
-        self.tab_regs = tk.Frame(self.nb, bg="#0d1117")
-        self.tab_disasm = tk.Frame(self.nb, bg="#0d1117")
-        self.tab_docs = tk.Frame(self.nb, bg="#0d1117")
+        self.tab_verify = tk.Frame(self.nb, bg="#040608")
+        self.tab_console = tk.Frame(self.nb, bg="#040608")
+        self.tab_regs = tk.Frame(self.nb, bg="#040608")
+        self.tab_disasm = tk.Frame(self.nb, bg="#040608")
+        self.tab_docs = tk.Frame(self.nb, bg="#040608")
 
         self.nb.add(self.tab_verify, text="Verifier & Audit")
         self.nb.add(self.tab_console, text="#screen & HAL")
@@ -811,19 +814,19 @@ class UcatStudioApp:
         self.nb.add(self.tab_docs, text="UCAT Docs")
 
         # Tab 1: Verifier Meters & Report
-        meters = tk.Frame(self.tab_verify, bg="#161b22", padx=8, pady=6)
+        meters = tk.Frame(self.tab_verify, bg="#080b10", padx=8, pady=6)
         meters.pack(fill=tk.X, padx=4, pady=4)
         self.code_bar = ttk.Progressbar(meters, maximum=ucat.UCAT_MAX_CODE_SIZE, style="Green.Horizontal.TProgressbar")
         self.pool_bar = ttk.Progressbar(meters, maximum=ucat.UCAT_MAX_ARRAY_POOL, style="Green.Horizontal.TProgressbar")
         self.code_lbl = tk.StringVar(value="Code: 0 / 8192 B")
         self.pool_lbl = tk.StringVar(value="Pool: 0 / 2048 floats")
-        tk.Label(meters, textvariable=self.code_lbl, bg="#161b22", fg="#c9d1d9", font=("Consolas", 9)).grid(row=0, column=0, sticky="w")
+        tk.Label(meters, textvariable=self.code_lbl, bg="#080b10", fg="#c9d1d9", font=("Consolas", 9)).grid(row=0, column=0, sticky="w")
         self.code_bar.grid(row=0, column=1, sticky="ew", padx=8)
-        tk.Label(meters, textvariable=self.pool_lbl, bg="#161b22", fg="#c9d1d9", font=("Consolas", 9)).grid(row=1, column=0, sticky="w", pady=(4, 0))
+        tk.Label(meters, textvariable=self.pool_lbl, bg="#080b10", fg="#c9d1d9", font=("Consolas", 9)).grid(row=1, column=0, sticky="w", pady=(4, 0))
         self.pool_bar.grid(row=1, column=1, sticky="ew", padx=8, pady=(4, 0))
         meters.columnconfigure(1, weight=1)
 
-        self.verify_txt = tk.Text(self.tab_verify, bg="#0d1117", fg="#c9d1d9", font=("Consolas", 10), state=tk.DISABLED, border=0, padx=8, pady=6)
+        self.verify_txt = tk.Text(self.tab_verify, bg="#040608", fg="#c9d1d9", font=("Consolas", 10), state=tk.DISABLED, border=0, padx=8, pady=6)
         self.verify_txt.pack(fill=tk.BOTH, expand=True)
         self.verify_txt.tag_configure("PASS", foreground="#3fb950", font=("Consolas", 10, "bold"))
         self.verify_txt.tag_configure("ERROR", foreground="#ff7b72", font=("Consolas", 10, "bold"))
@@ -831,43 +834,43 @@ class UcatStudioApp:
         self.verify_txt.tag_configure("INFO", foreground="#79c0ff")
 
         # Tab 2: Console & Simulated HAL Controls
-        hal_bar = tk.Frame(self.tab_console, bg="#161b22", padx=8, pady=4)
+        hal_bar = tk.Frame(self.tab_console, bg="#080b10", padx=8, pady=4)
         hal_bar.pack(fill=tk.X)
-        tk.Label(hal_bar, text="Mock ADC (#adc):", bg="#161b22", fg="#8b949e", font=("Consolas", 9)).pack(side=tk.LEFT)
+        tk.Label(hal_bar, text="Mock ADC (#adc):", bg="#080b10", fg="#7d8590", font=("Consolas", 9)).pack(side=tk.LEFT)
         tk.Scale(
             hal_bar, from_=0, to=4095, orient=tk.HORIZONTAL, variable=self.adc_value,
-            bg="#161b22", fg="#7ee787", highlightthickness=0, length=120,
+            bg="#080b10", fg="#7ee787", troughcolor="#040608", highlightthickness=0, length=120,
         ).pack(side=tk.LEFT, padx=(4, 12))
         tk.Checkbutton(
             hal_bar, text="Mock GPIO IN=1 (#gpio)", variable=self.gpio_in,
-            bg="#161b22", fg="#d2a8ff", selectcolor="#0d1117", font=("Consolas", 9),
+            bg="#080b10", fg="#d2a8ff", selectcolor="#040608", activebackground="#080b10", font=("Consolas", 9),
         ).pack(side=tk.LEFT)
 
-        self.console_txt = tk.Text(self.tab_console, bg="#0d1117", fg="#e6edf3", font=("Consolas", 10), state=tk.DISABLED, border=0, padx=8, pady=6)
+        self.console_txt = tk.Text(self.tab_console, bg="#040608", fg="#e6edf3", font=("Consolas", 10), state=tk.DISABLED, border=0, padx=8, pady=6)
         self.console_txt.pack(fill=tk.BOTH, expand=True)
         self.console_txt.tag_configure("SCREEN", foreground="#7ee787")
         self.console_txt.tag_configure("SYS", foreground="#d2a8ff")
         self.console_txt.tag_configure("ERR", foreground="#ff7b72")
 
         # Tab 3: Registers & Debugger
-        self.regs_txt = tk.Text(self.tab_regs, bg="#0d1117", fg="#79c0ff", font=("Consolas", 10), state=tk.DISABLED, border=0, padx=8, pady=6)
+        self.regs_txt = tk.Text(self.tab_regs, bg="#040608", fg="#79c0ff", font=("Consolas", 10), state=tk.DISABLED, border=0, padx=8, pady=6)
         self.regs_txt.pack(fill=tk.BOTH, expand=True)
 
         # Tab 4: Disassembler
-        self.disasm_txt = tk.Text(self.tab_disasm, bg="#0d1117", fg="#c9d1d9", font=("Consolas", 10), state=tk.DISABLED, border=0, padx=8, pady=6)
+        self.disasm_txt = tk.Text(self.tab_disasm, bg="#040608", fg="#c9d1d9", font=("Consolas", 10), state=tk.DISABLED, border=0, padx=8, pady=6)
         self.disasm_txt.pack(fill=tk.BOTH, expand=True)
-        self.disasm_txt.tag_configure("cur_pc", background="#1f3b5c", foreground="#ffffff")
+        self.disasm_txt.tag_configure("cur_pc", background="#152b44", foreground="#ffffff")
 
         # Tab 5: Reference Docs
-        self.docs_txt = tk.Text(self.tab_docs, bg="#0d1117", fg="#c9d1d9", font=("Consolas", 10), border=0, padx=8, pady=6)
+        self.docs_txt = tk.Text(self.tab_docs, bg="#040608", fg="#c9d1d9", font=("Consolas", 10), border=0, padx=8, pady=6)
         self.docs_txt.insert("1.0", QUICK_REF_TEXT)
         self.docs_txt.configure(state=tk.DISABLED)
         self.docs_txt.pack(fill=tk.BOTH, expand=True)
 
         # Lookup LUT for monochrome LCD rendering
         self.PPM_MONO_HDR = f"P6\n{ucat.UCAT_DISP_W} {ucat.UCAT_DISP_H}\n255\n".encode("ascii")
-        bg_rgb = bytes((199, 214, 181))
-        fg_rgb = bytes((24, 36, 22))
+        bg_rgb = bytes((151, 173, 134))
+        fg_rgb = bytes((14, 22, 16))
         self.MONO_LUT = []
         for bv in range(256):
             row = bytearray()
@@ -904,7 +907,7 @@ class UcatStudioApp:
             self.canvas.configure(highlightbackground="#58a6ff")
             self.mode_var.set("LCD Keys ACTIVE (Arrows/WASD/Enter/Space/2nd | Click code editor to type)")
         else:
-            self.canvas.configure(highlightbackground="#30363d")
+            self.canvas.configure(highlightbackground="#161f2c")
             self.mode_var.set("Editor Focus (Press F5 or click LCD to play)")
 
     def _update_cursor_pos(self) -> None:
@@ -960,7 +963,7 @@ class UcatStudioApp:
 
         if not rep.ok and rep.error is not None:
             e = rep.error
-            self.status_lbl.configure(fg="#ff7b72", bg="#34191e")
+            self.status_lbl.configure(fg="#ff7b72", bg="#1f0b0e")
             self.status_var.set(f"FAIL [Line {e.line}, Col {e.col}] {e.code}: {e.message}")
             self.editor.tag_add("err_line", f"{e.line}.0", f"{e.line}.end+1c")
             self.verify_txt.insert(tk.END, f"FAIL  [{e.code}]\n", "ERROR")
@@ -981,13 +984,13 @@ class UcatStudioApp:
         st = rep.stats
         wcount = int(st.get("warnings", 0))
         if wcount > 0:
-            self.status_lbl.configure(fg="#d29922", bg="#2c2414")
+            self.status_lbl.configure(fg="#d29922", bg="#1a1407")
             self.status_var.set(
                 f"PASS ({wcount} warning{'s' if wcount != 1 else ''}) | "
                 f"{st['code_bytes']}/{st['max_code_bytes']} B | Labels: {st['labels']} | Pool: {st['array_pool_used']}"
             )
         else:
-            self.status_lbl.configure(fg="#3fb950", bg="#13291b")
+            self.status_lbl.configure(fg="#3fb950", bg="#09170e")
             self.status_var.set(
                 f"PERFECT PASS | Code: {st['code_bytes']}/{st['max_code_bytes']} B | "
                 f"Labels: {st['labels']} ({st['funcs']} funcs) | Arrays: {st['arrays']} ({st['array_pool_used']} vals)"
@@ -1047,7 +1050,7 @@ class UcatStudioApp:
                 raw = tk.PhotoImage(data=ppm)
                 ph = raw.zoom(3)
                 self.img_ref = (raw, ph)
-            self.canvas.configure(width=480, height=360, bg="#080a0c")
+            self.canvas.configure(width=480, height=360, bg="#020305")
             self.canvas.itemconfigure(self.canvas_img_id, image=ph)
         else:
             self.lcd_title_var.set("UCAT VIRTUAL LCD (128x64 MONO)")
@@ -1144,7 +1147,7 @@ class UcatStudioApp:
         else:
             self.running = False
             if res != "OK":
-                self.status_lbl.configure(fg="#ff7b72", bg="#34191e")
+                self.status_lbl.configure(fg="#ff7b72", bg="#1f0b0e")
                 self.status_var.set(f"RUNTIME ERROR: {res} at PC=0x{self.vm.pc:04X}")
 
     def compile_and_run(self) -> None:
@@ -1232,16 +1235,6 @@ class UcatStudioApp:
                 f.write(hdr)
             self.messagebox.showinfo("UCAT Studio", f"Exported precompiled C snapshot ({len(prog.code)}B bytecode) to:\n{out_p}")
 
-    def launch_pc_doom(self) -> None:
-        if getattr(sys, "frozen", False):
-            subprocess.Popen([sys.executable, "--doom-pc"], cwd=APP_DIR)
-            return
-        doom_py = os.path.join(ROOT_DIR, "doom_pc.py")
-        if os.path.exists(doom_py):
-            subprocess.Popen([sys.executable, doom_py, "--verbose"], cwd=ROOT_DIR)
-        else:
-            self.messagebox.showinfo("UCAT Studio", "doom_pc.py was not found next to ucat_studio.py.")
-
     def show_about(self) -> None:
         self.messagebox.showinfo(
             "About UCAT Studio",
@@ -1309,27 +1302,17 @@ def main() -> int:
     parser.add_argument("--asm", action="store_true", help="Print compiled bytecode disassembly")
     parser.add_argument("--export-c", metavar="FILE", help="Export precompiled C header (.h) for TI-83 CE / ESP32")
     parser.add_argument("-o", "--output", help="Output .h path for --export-c")
-    parser.add_argument("--doom-pc", action="store_true", help="Launch bundled 1080p PC Doom runtime")
     parser.add_argument("--smoke-test", action="store_true", help="Verify bundled assets & UI initialization then exit")
     args = parser.parse_args()
 
-    if args.doom_pc:
-        import doom_pc
-        sys.argv = ["doom_pc.py", "--verbose"]
-        return doom_pc.main()
-
     if args.smoke_test:
         import tkinter as tk
-        import doom_pc
         for fname in ("snake_ti83ce.ucat", "doom_ti83ce.ucat"):
             fp = os.path.join(EXAMPLES_DIR, fname)
             with open(fp, "r", encoding="utf-8") as f:
                 rep = verify_ucat_program(f.read())
             assert rep.ok and rep.prog is not None
         assert os.path.exists(os.path.join(ASSETS_DIR, "ucat_logo.ico"))
-        assert os.path.exists(os.path.join(ASSETS_DIR, "doom_hd.npz"))
-        assert os.path.exists(os.path.join(ASSETS_DIR, "freedoom", "musics", "d_e1m1.mid"))
-        _ = doom_pc.TRACK_FILES
         root = tk.Tk()
         root.withdraw()
         app = UcatStudioApp(root, initial_file=os.path.join(EXAMPLES_DIR, "doom_ti83ce.ucat"))
