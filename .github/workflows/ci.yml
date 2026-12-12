@@ -35,11 +35,17 @@ jobs:
           python ucat_studio.py --verify examples/snake_ti83ce.ucat --strict
           python ucat_studio.py --verify examples/doom_ti83ce.ucat --strict
           python ucat_studio.py --verify examples/spooky_mansion.ucat --strict
+          python ucat_studio.py --verify examples/platformer_v6.ucat --strict
+          python -c "import ucat_tester as ut; p = ut.compile_ucat(open('examples/platformer_v6.ucat', encoding='utf-8').read()); vm = ut.UcatVM(p); vm.sleep_ms_fn = lambda ms: None; vm.run(25000); assert vm.last_err == 'OK' and vm.fixed_mode and vm.mml_active and vm.frames >= 1 and (vm.display_rgb_fb > 0).any(); vm.close(); print('platformer_v6 VM check OK:', vm.frames, 'frames')"
 
       - name: Verify C Snapshot Header Exporter & Game Studio Headless Logic
         run: |
           python ucat_studio.py --export-c examples/snake_ti83ce.ucat -o /tmp/snake_snap.h
-          head -n 20 /tmp/snake_snap.h
+          python ucat_studio.py --export-c examples/platformer_v6.ucat -o /tmp/plat_snap.h
+          head -n 20 /tmp/plat_snap.h
+          printf '#include "/tmp/plat_snap.h"\nint main(void){ucat_program_t p;platformer_v6_load_precompiled(&p);return p.init_data_used == 0U ? 1 : 0;}\n' > /tmp/test_plat_snap.c
+          gcc -std=c99 -Wall -Wextra -Werror -I. ucat.c /tmp/test_plat_snap.c -lm -o /tmp/test_plat_snap
+          /tmp/test_plat_snap
           python -c "import ucat_studio as s, ucat_game_studio as g, ucat_tester as u; assert any(x[0]=='screenti83' for x in s.suggest_corrector_items('#screen')[1]); assert s.compute_autofix('#screen(HI)', u.UcatError('UCAT_ERR_SYNTAX',1,8,'E')); assert all(s.verify_ucat_program(src).ok for src in g.GAME_TEMPLATES.values()); assert len(u.UcatAudioEngine(enabled=False).build_sfx(1)) > 44"
 
       - name: Run Headless PC Doom & Spooky's Mansion Smoke Tests (HD & Retro)
@@ -56,3 +62,4 @@ jobs:
           python ucat_silicon.py asm examples/snake_ti83ce.ucat --target c-aot -o /tmp/snake_aot.c
           gcc -std=c99 -O3 -Wall -Wextra -Werror /tmp/snake_aot.c -lm -o /tmp/snake_aot_bin
           python -c "import ucat_silicon as s, tempfile, subprocess; p = '_ t _\nN = V(12) W V(30)\nX = Sq(V(81))\n#screen E(N)\n#screen E(X)\n#halt\n'; c = s.compile_to_silicon(p, 'c-aot').source_text; open('/tmp/math_aot.c','w').write(c); subprocess.check_call(['gcc','-std=c99','-O3','-Wall','-Wextra','-Werror','/tmp/math_aot.c','-lm','-o','/tmp/math_aot']); out = subprocess.check_output(['/tmp/math_aot'], text=True).strip().splitlines(); assert out == ['42', '9'], out; print('GCC C-AOT Native Binary Output:', out)"
+          python -c "import ucat_silicon as s, subprocess; v6 = '#DATA(t) X=V(3) Y=V(1) { 10, 20, 30 }\n@mul2(a, b)\nN = #imul(a, b)\n@end\nJ(mul2(I(V(3.9)), t[1]))\n#screen E(N)\n#halt\n'; c = s.compile_to_silicon(v6, 'c-aot').source_text; open('/tmp/v6_aot.c','w').write(c); subprocess.check_call(['gcc','-std=c99','-O3','-Wall','-Wextra','-Werror','/tmp/v6_aot.c','-lm','-o','/tmp/v6_aot']); out = subprocess.check_output(['/tmp/v6_aot'], text=True).strip().splitlines(); assert out == ['60'], out; print('GCC C-AOT v6 Output:', out)"

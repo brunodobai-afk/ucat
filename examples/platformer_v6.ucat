@@ -1,0 +1,206 @@
+_ UCAT v6 Showcase: Tilemap Platformer, #DATA, @fn(args), Q16 Fixed-Point, MML & #net _
+_ Controls: A/D or Left/Right Move | W/Up/Space Jump | Enter Restart | developed by deepdev _
+#fixed(on)
+
+_ 24x8 tilemap in ROM via #DATA: 0 bytes of init bytecode! _
+_ 0=Sky 1=Brick 2=Grass 3=Stone 4=GoldBlock 5=Pipe 6=Lava 7=Crystal 8=Portal _
+#DATA(lvl) X=V(24) Y=V(8) {
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,4,0,0,0,0,0,0,4,4,0,0,0,0,0,0,7,0,0,
+    0,0,0,4,0,0,0,0,0,2,2,2,0,0,0,0,2,2,2,0,3,3,3,0,
+    0,0,0,0,0,2,2,2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,5,5,0,0,3,3,0,0,0,0,0,0,8,0,
+    2,2,2,2,2,0,0,0,2,2,5,5,2,2,0,0,0,2,2,2,2,2,2,2,
+    1,1,1,1,1,6,6,6,1,1,1,1,1,1,6,6,6,1,1,1,1,1,1,1,
+    1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1
+}
+
+#DATA(coins) X=V(5) Y=V(1) { 104, 152, 220, 290, 344 }
+#DATA(coin_y) X=V(5) Y=V(1) { 28, 64, 18, 64, 18 }
+#DATA(got)   X=V(5) Y=V(1) { 0, 0, 0, 0, 0 }
+#ARY(st)     X=V(16) Y=V(1)
+#ARY(pkt)    X=V(4) Y=V(1)
+
+#De(px,     st[0])
+#De(py,     st[1])
+#De(vx,     st[2])
+#De(vy,     st[3])
+#De(ongnd,  st[4])
+#De(facing, st[5])
+#De(camx,   st[6])
+#De(score,  st[7])
+#De(hp,     st[8])
+#De(tick,   st[9])
+#De(ex,     st[10])
+#De(edir,   st[11])
+#De(won,    st[12])
+#De(inv,    st[13])
+
+@init_run
+    px = V(24)   py = V(64)
+    vx = V(0)    vy = V(0)
+    ongnd = V(1) facing = V(0)
+    camx = V(0)  score = V(0)
+    hp = V(3)    tick = V(0)
+    ex = V(168)  edir = V(1)
+    won = V(0)   inv = V(0)
+    X = V(0)
+    @rst_coins
+        got[X] = V(0)
+        X = X W V(1)
+        (X St V(5)) If J(rst_coins)
+@end
+
+@draw_pickup(gx, gy, bob)
+    N = gx A camx
+    (N Bt -V(16) An N St V(164)) If(
+        #sprite2d(lvl, V(3), N, gy W bob, V(12), V(16))
+    )
+@end
+
+@hurt_hero(dmg)
+    (inv E V(0)) If(
+        hp = hp A dmg
+        inv = V(30)
+        #sfx(5)
+        (hp St V(1)) If( hp = V(0) )
+    )
+@end
+
+J(init_run)
+#net(0, pkt, V(17777), V(0))
+#mml("t146 @0 l8 o4 c e g > c < g e c r @2 l4 o2 c g a f")
+#screen E(UCAT V6 PLATFORMER READY! PORT 17777 LIVE)
+
+((
+    IUC(Enter) If( J(init_run) )
+    tick = tick W V(1)
+    (inv Bt V(0)) If( inv = inv A V(1) )
+
+    (hp Bt V(0) An won E V(0)) If(
+        _ Horizontal Movement & Sprite Facing _
+        vx = V(0)
+        (IUC(Left) Or IUC(A)) If( vx = -V(2.5) facing = V(1) )
+        (IUC(Right) Or IUC(D)) If( vx = V(2.5) facing = V(0) )
+        px = px W vx
+        (px St V(2)) If( px = V(2) )
+        (px Bt V(364)) If( px = V(364) )
+
+        _ Jump + Fixed-Point Gravity _
+        (IUC(Up) Or IUC(W) Or IUC(Space)) If(
+            (ongnd E V(1)) If( vy = -V(5.2) ongnd = V(0) #sfx(3) )
+        )
+        vy = #qmul(vy, V(1.0)) W V(0.36)
+        (vy Bt V(5.5)) If( vy = V(5.5) )
+        py = py W vy
+
+        _ Tile Collision Using Integer Truncation I() _
+        X = I((px W V(8)) R V(16))
+        Y = I((py W V(15)) R V(16))
+        (X Bt V(23)) If( X = V(23) )
+        (Y Bt V(7)) If( Y = V(7) )
+        Z = lvl[X, Y]
+        ongnd = V(0)
+        (Z Bt V(0) An Z St V(6) An vy Bt V(0)) If(
+            py = I(Y M V(16)) A V(15)
+            vy = V(0)
+            ongnd = V(1)
+        )
+        (Z E V(6)) If(
+            J(hurt_hero(V(1)))
+            px = V(24) py = V(64) vy = V(0)
+        )
+        (Z E V(8)) If(
+            won = V(1)
+            score = score W V(500)
+            #sfx(7)
+            #screenpc E(STAGE CLEAR! PORTAL REACHED!)
+        )
+
+        _ Enemy Slime Patrol & Stomp/Hit Check _
+        ex = ex W edir
+        (ex St V(130) Or ex Bt V(215)) If( edir = -edir )
+        (Ab(px A ex) St V(12) An Ab(py A V(64)) St V(12)) If(
+            J(hurt_hero(V(1)))
+        )
+
+        _ Collect Coins via Indexed Distance _
+        X = V(0)
+        @coin_chk
+            (got[X] E V(0)) If(
+                N = Ab(px A coins[X]) W Ab(py A coin_y[X])
+                (N St V(14)) If(
+                    got[X] = V(1)
+                    score = score W V(100)
+                    #sfx(2)
+                )
+            )
+            X = X W V(1)
+            (X St V(5)) If J(coin_chk)
+
+        _ Smooth Camera Follow Using Fixed-Point Multiply _
+        camx = I(#qmul(px A V(72), V(1)))
+        (camx St V(0)) If( camx = V(0) )
+        (camx Bt V(224)) If( camx = V(224) )
+    )
+
+    _ Render Sky Backdrop, Scrolling Tilemap, Pickups, Enemy & Hero _
+    #cls
+    #rgb(14, 22, 46)
+    #rect(0, 0, 160, 120)
+    #tilemap(lvl, lvl, camx, V(0), V(16), V(0))
+
+    Z = Fl(Si(tick M V(0.2)) M V(2.2))
+    X = V(0)
+    @draw_all_coins
+        (got[X] E V(0)) If(
+            J(draw_pickup(coins[X], coin_y[X], Z))
+        )
+        X = X W V(1)
+        (X St V(5)) If J(draw_all_coins)
+
+    _ Slime Enemy (Spr 2) with Auto Flip _
+    N = V(16)
+    (edir St V(0)) If( N = V(17) )
+    #sprite2d(lvl, V(2), ex A camx, V(64), V(16), N)
+
+    _ Pixel Cat Companion (Spr 6) Following Player _
+    #sprite2d(lvl, V(6), (px A camx) A V(14), py, V(12), facing W V(16))
+
+    _ Hero (Spr 0 / Spr 1 Walking) _
+    Z = V(0)
+    (vx Ne V(0) An ((tick R V(6)) Mo V(2)) Bt V(0.9)) If( Z = V(1) )
+    (inv Mo V(4) St V(2)) If(
+        #sprite2d(lvl, Z, px A camx, py, V(16), facing W V(16))
+    )
+
+    _ HUD _
+    #color(white)
+    #w(4, 4, "SCORE")
+    #color(gold)
+    #w(38, 4, score)
+    #color(pink)
+    #w(118, 4, "HP")
+    #w(134, 4, hp)
+    (hp E V(0)) If(
+        #color(red)
+        #rect(24, 46, 112, 24)
+        #color(white)
+        #w(42, 54, "GAME OVER")
+    )
+    (won E V(1)) If(
+        #color(lime)
+        #rect(22, 46, 116, 24)
+        #color(black)
+        #w(34, 54, "STAGE CLEAR!")
+    )
+
+    _ Stream Telemetry Packet Every 15 Frames Over #net _
+    (tick Mo V(15) E V(0)) If(
+        pkt[0] = I(px)  pkt[1] = I(py)  pkt[2] = score  pkt[3] = hp
+        #net(1, pkt, V(4), V(17777))
+    )
+
+    U
+    UCW(24)
+))

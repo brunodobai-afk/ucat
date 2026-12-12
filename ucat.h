@@ -72,6 +72,16 @@ extern "C" {
 #define UCAT_MAX_NESTING 16U
 #endif
 
+#ifndef UCAT_MAX_FUNC_ARGS
+#define UCAT_MAX_FUNC_ARGS 8U
+#endif
+
+#define UCAT_MAX_LOCAL_SLOTS ((uint32_t)UCAT_CALL_STACK_SIZE * (uint32_t)UCAT_MAX_FUNC_ARGS)
+
+#ifndef UCAT_MAX_INIT_DATA
+#define UCAT_MAX_INIT_DATA UCAT_MAX_ARRAY_POOL
+#endif
+
 #ifndef UCAT_DISP_W
 #define UCAT_DISP_W 128U
 #endif
@@ -208,7 +218,22 @@ typedef enum ucat_opcode {
     OP_INPUT_VAL     = 0x4A, /* [uint8_t kind]: 0=#time, 1=#mousex, 2=#mousey, 3=#lastkey */
     OP_SET_PACK      = 0x4B, /* #pack(id): select PPU asset pack (0=DOOM, 1=Spooky Mansion) */
     OP_SET_FOG       = 0x4C, /* #fog(dist, r, g, b): atmospheric depth fog / flashlight */
-    OP_SCARE         = 0x4D  /* #scare(id, x, y, opt): fullscreen scare / HUD / FX overlay */
+    OP_SCARE         = 0x4D, /* #scare(id, x, y, opt): fullscreen scare / HUD / FX overlay */
+
+    /* UCAT v6 Extensions: Fixed-Point ALU, Locals, 2D Tile/Sprite, MML, Comm Buffers */
+    OP_SET_FIXED     = 0x4E, /* #fixed(mode): toggle Q16.16 fixed-point fast mode */
+    OP_TO_INT        = 0x4F, /* I(x): fast signed 32-bit integer truncation */
+    OP_QMUL          = 0x50, /* #qmul(a, b): Q16.16 fixed-point multiply */
+    OP_QDIV          = 0x51, /* #qdiv(a, b): Q16.16 fixed-point divide */
+    OP_IMUL          = 0x52, /* #imul(a, b): fast 32-bit integer multiply */
+    OP_IDIV          = 0x53, /* #idiv(a, b): fast 32-bit integer divide */
+    OP_ENTER_ARGS    = 0x54, /* [uint8_t argc]: pop call args into current frame locals */
+    OP_LOAD_LOCAL    = 0x55, /* [uint8_t slot]: push frame local parameter */
+    OP_STORE_LOCAL   = 0x56, /* [uint8_t slot]: pop into frame local parameter */
+    OP_TILEMAP       = 0x57, /* [uint8_t map_id, uint8_t tiles_id]: 2D scrolling tilemap */
+    OP_SPRITE2D      = 0x58, /* [uint8_t sheet_id]: 2D flipped/scaled sprite blitter */
+    OP_MML           = 0x59, /* [uint16_t str_off]: MML music tracker string */
+    OP_COMM_BUF      = 0x5A  /* [uint8_t bus, uint8_t ary_id]: #net / #ser buffer IO */
 } ucat_opcode_t;
 
 /* --------------------------------------------------------------------------
@@ -322,6 +347,8 @@ typedef enum ucat_tok_type {
     TOK_RPAREN,
     TOK_LBRACK,
     TOK_RBRACK,
+    TOK_LBRACE,
+    TOK_RBRACE,
     TOK_EQ_ASSIGN,    /* '=' */
     TOK_COMMA,
     TOK_MINUS,        /* '-' unary */
@@ -341,6 +368,7 @@ typedef enum ucat_tok_type {
     TOK_KW_SQ,        /* Sq (Square root) */
     TOK_KW_FL,        /* Fl (Floor) */
     TOK_KW_AB,        /* Ab (Absolute value) */
+    TOK_KW_I,         /* I (Integer truncation) */
     TOK_KW_E,
     TOK_KW_NE,        /* Ne (Not equal) */
     TOK_KW_ST,
@@ -399,6 +427,17 @@ typedef enum ucat_tok_type {
     TOK_DIR_WAIT,        /* #wait */
     TOK_DIR_IUCAT0,      /* #IUCAT0 */
     TOK_DIR_IUCAT1,      /* #IUCAT1 */
+    TOK_DIR_FIXED,       /* #fixed */
+    TOK_DIR_QMUL,        /* #qmul */
+    TOK_DIR_QDIV,        /* #qdiv */
+    TOK_DIR_IMUL,        /* #imul */
+    TOK_DIR_IDIV,        /* #idiv */
+    TOK_DIR_DATA,        /* #DATA */
+    TOK_DIR_TILEMAP,     /* #tilemap */
+    TOK_DIR_SPRITE2D,    /* #sprite2d */
+    TOK_DIR_MML,         /* #mml */
+    TOK_DIR_NET,         /* #net */
+    TOK_DIR_SER,         /* #ser */
     TOK_AT_END,          /* @end */
     TOK_AT_LABEL         /* @name */
 } ucat_tok_type_t;
@@ -431,14 +470,17 @@ typedef struct ucat_label_info {
     uint16_t start_pc; /* Bytecode offset of label / block start */
     uint16_t end_pc;   /* Bytecode offset right after @end (for function blocks) */
     uint8_t  is_func;  /* 1 if closed by @end (subroutine), 0 if plain label */
+    uint8_t  argc;     /* Number of formal parameters declared on @name(a, b) */
 } ucat_label_info_t;
 
 typedef struct ucat_array_info {
     char     name[UCAT_MAX_NAME_LEN];
-    uint16_t base;     /* Offset in vm->ary_pool */
+    uint16_t base;       /* Offset in vm->ary_pool */
     uint16_t dim_x;
     uint16_t dim_y;
-    uint16_t size;     /* dim_x * dim_y */
+    uint16_t size;       /* dim_x * dim_y */
+    uint16_t init_off;   /* Offset in prog->init_data for #DATA tables */
+    uint16_t init_count; /* Number of packed ROM floats in init_data */
 } ucat_array_info_t;
 
 typedef struct ucat_program {
@@ -451,6 +493,8 @@ typedef struct ucat_program {
     ucat_array_info_t arrays[UCAT_MAX_ARRAYS];
     uint8_t           array_count;
     uint16_t          array_pool_used;
+    ucat_num_t        init_data[UCAT_MAX_INIT_DATA];
+    uint16_t          init_data_used;
     uint16_t          isr_pc[2]; /* #IUCAT0 and #IUCAT1 entry PCs, or UCAT_INVALID_PC */
     uint8_t           valid;     /* 1 only if full syntax & semantic pass succeeded */
 } ucat_program_t;
@@ -499,12 +543,15 @@ typedef struct ucat_vm {
     uint8_t           draw_g;
     uint8_t           draw_b;
     uint8_t           ppu_pack;
+    uint8_t           fixed_mode;
+    uint8_t           mml_active;
     ucat_num_t        fog_dist;
     uint8_t           fog_rgb[3];
     uint32_t          rng_state;
     uint32_t          start_ms;
     uint8_t           fb[UCAT_FB_BYTES];
     ucat_num_t        ary_pool[UCAT_MAX_ARRAY_POOL];
+    ucat_num_t        locals[UCAT_MAX_LOCAL_SLOTS];
 #if UCAT_ENABLE_COLOR
     uint8_t           cfb[UCAT_CFB_BYTES];
     uint8_t           color_mode;

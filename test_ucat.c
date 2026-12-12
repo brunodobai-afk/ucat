@@ -295,6 +295,54 @@ int main(void) {
         return 20;
     }
 
+    /* Test 7: v6 Fixed-point, Parameterized Recursion, #DATA ROM, 2D Tile/Sprite, MML & #net/#ser */
+    const char *v6_src =
+        "#fixed(on)\n"
+        "#DATA(lvl) X=V(4) Y=V(2) { 1, 2, 3, 4, 0, 5, 0, 1 }\n"
+        "#DATA(tx) { 42, -7, 99, 12 }\n"
+        "#ARY(rx) X=V(4) Y=V(1)\n"
+        "X = #qmul(V(1.5), V(2.0)) W #qdiv(V(9), V(2))\n"
+        "Y = I(V(3.9)) W #imul(V(4), V(5)) W #idiv(V(17), V(3))\n"
+        "Z = V(0)\n"
+        "J(accum(V(4), V(10)))\n"
+        "#tilemap(lvl, lvl, V(0), V(0), V(8), V(0))\n"
+        "#sprite2d(lvl, V(0), V(16), V(16), V(8), V(17))\n"
+        "#mml(\"t140 o4 l8 c e g\")\n"
+        "#net(1, tx, V(4), V(7777))\n"
+        "#net(2, rx, V(4), V(7777))\n"
+        "U\n"
+        "#halt\n"
+        "@accum(cnt, step)\n"
+        "    (cnt Bt V(0)) If(\n"
+        "        Z = Z W step\n"
+        "        J(accum(cnt A V(1), step))\n"
+        "    )\n"
+        "@end\n";
+    if (ucat_compile(v6_src, &prog, &diag) != UCAT_OK) {
+        printf("v6 compile failed: %s at %u:%u\n", diag.message, diag.line, diag.col);
+        return 21;
+    }
+    memset(&ctx, 0, sizeof(ctx));
+    ucat_vm_init(&vm, &prog, &g_mock_hal, &ctx);
+    if (ucat_vm_run(&vm, 4000U) != UCAT_OK) {
+        printf("v6 runtime err=%d\n", (int)vm.last_err);
+        return 22;
+    }
+    if (!vm.fixed_mode || !vm.mml_active ||
+        fabsf((float)vm.regs[UCAT_REG_X] - 7.5f) > 1e-3f ||
+        fabsf((float)vm.regs[UCAT_REG_Y] - 28.0f) > 1e-3f ||
+        fabsf((float)vm.regs[UCAT_REG_Z] - 40.0f) > 1e-3f ||
+        fabsf((float)vm.regs[UCAT_REG_N] - 4.0f) > 1e-3f ||
+        fabsf((float)vm.ary_pool[prog.arrays[0].base + 5] - 5.0f) > 1e-3f ||
+        fabsf((float)vm.ary_pool[prog.arrays[2].base + 1] + 7.0f) > 1e-3f ||
+        ctx.flushes != 1U) {
+        printf("v6 mismatch: X=%g Y=%g Z=%g N=%g fixed=%u mml=%u\n",
+               (double)vm.regs[UCAT_REG_X], (double)vm.regs[UCAT_REG_Y],
+               (double)vm.regs[UCAT_REG_Z], (double)vm.regs[UCAT_REG_N],
+               (unsigned)vm.fixed_mode, (unsigned)vm.mml_active);
+        return 23;
+    }
+
     printf("All compile & structural checks passed!\n");
     return 0;
 }

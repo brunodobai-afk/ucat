@@ -21,6 +21,7 @@ import argparse
 import io
 import math
 import os
+import socket
 import struct
 import sys
 import threading
@@ -50,6 +51,8 @@ UCAT_STACK_SIZE = 64
 UCAT_CALL_STACK_SIZE = 32
 UCAT_MAX_TIMERS = 8
 UCAT_MAX_NESTING = 16
+UCAT_MAX_FUNC_ARGS = 8
+UCAT_MAX_LOCAL_SLOTS = UCAT_CALL_STACK_SIZE * UCAT_MAX_FUNC_ARGS
 UCAT_DISP_W = 128
 UCAT_DISP_H = 64
 UCAT_DISP_CW = 160
@@ -135,6 +138,19 @@ OP_INPUT_VAL = 0x4A
 OP_SET_PACK = 0x4B
 OP_SET_FOG = 0x4C
 OP_SCARE = 0x4D
+OP_SET_FIXED = 0x4E
+OP_TO_INT = 0x4F
+OP_QMUL = 0x50
+OP_QDIV = 0x51
+OP_IMUL = 0x52
+OP_IDIV = 0x53
+OP_ENTER_ARGS = 0x54
+OP_LOAD_LOCAL = 0x55
+OP_STORE_LOCAL = 0x56
+OP_TILEMAP = 0x57
+OP_SPRITE2D = 0x58
+OP_MML = 0x59
+OP_COMM_BUF = 0x5A
 
 OP_NAMES = {
     OP_NOP: "OP_NOP", OP_HALT: "OP_HALT", OP_CLEARED: "OP_CLEARED",
@@ -163,6 +179,11 @@ OP_NAMES = {
     OP_LINE: "OP_LINE", OP_RECT: "OP_RECT", OP_BOX: "OP_BOX", OP_CIRCLE: "OP_CIRCLE",
     OP_SOUND: "OP_SOUND", OP_MUSIC: "OP_MUSIC", OP_RAND: "OP_RAND", OP_INPUT_VAL: "OP_INPUT_VAL",
     OP_SET_PACK: "OP_SET_PACK", OP_SET_FOG: "OP_SET_FOG", OP_SCARE: "OP_SCARE",
+    OP_SET_FIXED: "OP_SET_FIXED", OP_TO_INT: "OP_TO_INT",
+    OP_QMUL: "OP_QMUL", OP_QDIV: "OP_QDIV", OP_IMUL: "OP_IMUL", OP_IDIV: "OP_IDIV",
+    OP_ENTER_ARGS: "OP_ENTER_ARGS", OP_LOAD_LOCAL: "OP_LOAD_LOCAL", OP_STORE_LOCAL: "OP_STORE_LOCAL",
+    OP_TILEMAP: "OP_TILEMAP", OP_SPRITE2D: "OP_SPRITE2D",
+    OP_MML: "OP_MML", OP_COMM_BUF: "OP_COMM_BUF",
 }
 
 REG_N, REG_X, REG_Y, REG_Z = 0, 1, 2, 3
@@ -262,6 +283,17 @@ HASH_DIRECTIVES = {
     "halt": "DIR_HALT",
     "stop": "DIR_HALT",
     "wait": "DIR_WAIT",
+    "fixed": "DIR_FIXED",
+    "qmul": "DIR_QMUL",
+    "qdiv": "DIR_QDIV",
+    "imul": "DIR_IMUL",
+    "idiv": "DIR_IDIV",
+    "DATA": "DIR_DATA",
+    "tilemap": "DIR_TILEMAP",
+    "sprite2d": "DIR_SPRITE2D",
+    "mml": "DIR_MML",
+    "net": "DIR_NET",
+    "ser": "DIR_SER",
 }
 
 STMT_TOKS = {
@@ -269,6 +301,7 @@ STMT_TOKS = {
     "DIR_ARY", "DIR_DE", "DIR_W", "DIR_CLS", "DIR_RGB", "DIR_COLOR",
     "DIR_RECT", "DIR_BOX", "DIR_LINE", "DIR_CIRCLE", "DIR_DISC",
     "DIR_SFX", "OP_BEEP_KW", "DIR_TONE", "DIR_MUS", "DIR_PACK", "DIR_FOG", "DIR_SCARE", "DIR_HALT", "DIR_WAIT",
+    "DIR_FIXED", "DIR_DATA", "DIR_TILEMAP", "DIR_SPRITE2D", "DIR_MML", "DIR_NET", "DIR_SER",
     "KW_CRA", "KW_CR", "KW_DSP", "KW_UH", "KW_UV", "KW_CF", "KW_CL",
     "KW_BG", "KW_RC", "KW_SP", "KW_BL", "KW_U", "KW_UCW", "KW_UWC",
     "KW_J", "KW_O", "KW_IF", "AT_LABEL",
@@ -313,7 +346,7 @@ KEYWORDS = {
     "V": ("KW_V", 0), "W": ("KW_W", 0), "A": ("KW_A", 0), "M": ("KW_M", 0), "R": ("KW_R", 0),
     "Mo": ("KW_MO", 0),
     "Si": ("KW_SI", 0), "Co": ("KW_CO", 0), "Ta": ("KW_TA", 0),
-    "Sq": ("KW_SQ", 0), "Fl": ("KW_FL", 0), "Ab": ("KW_AB", 0),
+    "Sq": ("KW_SQ", 0), "Fl": ("KW_FL", 0), "Ab": ("KW_AB", 0), "I": ("KW_I", 0),
     "E": ("KW_E", 0), "Ne": ("KW_NE", 0), "St": ("KW_ST", 0), "Bt": ("KW_BT", 0),
     "An": ("KW_AN", 0), "Or": ("KW_OR", 0), "If": ("KW_IF", 0),
     "CRA": ("KW_CRA", 0), "CR": ("KW_CR", 0),
@@ -415,6 +448,7 @@ class Lexer:
             c = self.peek()
             single = {
                 "(": "LPAREN", ")": "RPAREN", "[": "LBRACK", "]": "RBRACK",
+                "{": "LBRACE", "}": "RBRACE",
                 "=": "EQ_ASSIGN", ",": "COMMA", "-": "MINUS",
             }
             if c in single:
@@ -530,6 +564,8 @@ class LabelInfo:
     start_pc: int = UCAT_INVALID_PC
     end_pc: int = UCAT_INVALID_PC
     is_func: bool = False
+    argc: int = 0
+    params: List[str] = field(default_factory=list)
 
 
 @dataclass
@@ -539,6 +575,7 @@ class ArrayInfo:
     dim_x: int
     dim_y: int
     size: int
+    init_data: List[float] = field(default_factory=list)
 
 
 @dataclass
@@ -664,6 +701,14 @@ class Compiler:
         for i, a in enumerate(self.prog.arrays):
             if a.name == name:
                 return i
+        return -1
+
+    def find_active_local(self, name: str) -> int:
+        if 0 <= self.active_func_id < len(self.prog.labels):
+            params = self.prog.labels[self.active_func_id].params
+            for idx, pname in enumerate(params):
+                if pname == name:
+                    return idx
         return -1
 
     def is_loop_scope_open(self) -> bool:
@@ -819,6 +864,11 @@ class Compiler:
             nl, nc, name = self.cur.line, self.cur.col, self.cur.text
             self.advance()
             if self.cur.type != "LBRACK":
+                loc_id = self.find_active_local(name)
+                if loc_id >= 0:
+                    self.emit_u8(OP_LOAD_LOCAL)
+                    self.emit_u8(loc_id)
+                    return
                 raise UcatError("UCAT_ERR_SYNTAX", nl, nc, f"Unknown identifier {name!r}")
             aid = self.find_array(name)
             if aid < 0:
@@ -860,7 +910,7 @@ class Compiler:
                 self.expect("RPAREN", "UCAT_ERR_SYNTAX", "Expected ')'")
             self.emit_u8(OP_INPUT_VAL)
             self.emit_u8(kind)
-        elif t in ("KW_SI", "KW_CO", "KW_TA", "KW_SQ", "KW_FL", "KW_AB", "KW_R"):
+        elif t in ("KW_SI", "KW_CO", "KW_TA", "KW_SQ", "KW_FL", "KW_AB", "KW_I", "KW_R"):
             self.advance()
             if self.cur.type == "LPAREN":
                 lp = self.cur
@@ -874,7 +924,22 @@ class Compiler:
             op = {
                 "KW_SI": OP_SIN, "KW_CO": OP_COS, "KW_TA": OP_TAN,
                 "KW_SQ": OP_SQRT, "KW_R": OP_SQRT, "KW_FL": OP_FLOOR, "KW_AB": OP_ABS,
+                "KW_I": OP_TO_INT,
             }[t]
+            self.emit_u8(op)
+        elif t in ("DIR_QMUL", "DIR_QDIV", "DIR_IMUL", "DIR_IDIV"):
+            op = {"DIR_QMUL": OP_QMUL, "DIR_QDIV": OP_QDIV, "DIR_IMUL": OP_IMUL, "DIR_IDIV": OP_IDIV}[t]
+            self.advance()
+            lp = self.cur
+            self.expect("LPAREN", "UCAT_ERR_SYNTAX", "Expected '(' after fixed/int op")
+            self.parse_expr(False, depth + 1)
+            if self.cur.type == "EOF":
+                raise UcatError("UCAT_ERR_UNCLOSED_PAREN", lp.line, lp.col, "Unclosed '(' in fixed/int op")
+            self.expect("COMMA", "UCAT_ERR_SYNTAX", "Expected ',' between arguments")
+            self.parse_expr(False, depth + 1)
+            if self.cur.type == "EOF":
+                raise UcatError("UCAT_ERR_UNCLOSED_PAREN", lp.line, lp.col, "Unclosed '(' in fixed/int op")
+            self.expect("RPAREN", "UCAT_ERR_SYNTAX", "Expected ')' after arguments")
             self.emit_u8(op)
         elif t == "MINUS":
             self.advance()
@@ -951,13 +1016,64 @@ class Compiler:
 
     def parse_jump_target(self, is_uwc: bool) -> None:
         self.expect("KW_J", "UCAT_ERR_SYNTAX", "Expected 'J'")
-        name, nl, nc = self.parse_paren_ident()
+        if self.cur.type != "LPAREN":
+            raise UcatError("UCAT_ERR_SYNTAX", self.cur.line, self.cur.col, "Expected '(' after 'J'")
+        sp, sl, sc = self.cur.offset + self.cur.length, self.cur.line, self.cur.col + self.cur.length
+        self.rewind(sp, sl, sc)
+        while self.lex.pos < self.lex.n and is_space(self.lex.peek()):
+            self.lex.advance()
+        if self.lex.pos < self.lex.n and self.lex.peek() == "@":
+            self.lex.advance()
+        nl, nc = self.lex.line, self.lex.col
+        ns = self.lex.pos
+        while self.lex.pos < self.lex.n and is_ident_cont(self.lex.peek()):
+            self.lex.advance()
+        name = self.src[ns:self.lex.pos]
+        if not name:
+            raise UcatError("UCAT_ERR_SYNTAX", nl, nc, "Expected target label in J()")
+        if len(name) >= UCAT_MAX_NAME_LEN:
+            raise UcatError("UCAT_ERR_CAPACITY", nl, nc, "Label name too long in J()")
+        while self.lex.pos < self.lex.n and is_space(self.lex.peek()):
+            self.lex.advance()
+        if self.lex.pos >= self.lex.n:
+            raise UcatError("UCAT_ERR_UNCLOSED_PAREN", sl, sc, "Unclosed '(' in J()")
+        argc = 0
+        if self.lex.peek() == "(":
+            al, ac = self.lex.line, self.lex.col
+            self.lex.advance()
+            self.advance()
+            if self.cur.type != "RPAREN":
+                while True:
+                    if argc >= UCAT_MAX_FUNC_ARGS:
+                        raise UcatError("UCAT_ERR_CAPACITY", self.cur.line, self.cur.col, "Too many arguments in J(func(...))")
+                    self.parse_expr(False, 0)
+                    argc += 1
+                    if self.cur.type == "COMMA":
+                        self.advance()
+                    else:
+                        break
+            if self.cur.type == "EOF":
+                raise UcatError("UCAT_ERR_UNCLOSED_PAREN", al, ac, "Unclosed '(' in J(func(...))")
+            self.expect("RPAREN", "UCAT_ERR_SYNTAX", "Expected ')' after call arguments")
+            if self.cur.type == "EOF":
+                raise UcatError("UCAT_ERR_UNCLOSED_PAREN", sl, sc, "Unclosed '(' in J()")
+            self.expect("RPAREN", "UCAT_ERR_SYNTAX", "Expected closing ')' of J()")
+        elif self.lex.peek() == ")":
+            self.lex.advance()
+            self.advance()
+        else:
+            raise UcatError("UCAT_ERR_SYNTAX", self.lex.line, self.lex.col, "Expected '(' or ')' in J()")
+
         if not self.emit:
             return
         lid = self.find_label(name)
         if lid < 0:
             raise UcatError("UCAT_ERR_UNDEFINED_LABEL", nl, nc, f"Undefined label @{name} in J()")
         lbl = self.prog.labels[lid]
+        if argc != lbl.argc:
+            raise UcatError("UCAT_ERR_SYNTAX", nl, nc, f"Expected {lbl.argc} args for @{name}, got {argc}")
+        if argc > 0 and (not lbl.is_func or is_uwc):
+            raise UcatError("UCAT_ERR_SYNTAX", nl, nc, f"Parameterized call J({name}(...)) requires @name(...) ... @end")
         if is_uwc:
             op = OP_UWC_CALL if lbl.is_func else OP_UWC_JMP
         else:
@@ -1052,6 +1168,15 @@ class Compiler:
                 raise UcatError("UCAT_ERR_SYNTAX", self.cur.line, self.cur.col, "Bad alias expression in print")
             self.lex = saved
             self.next_tok = None
+            self.emit_u8(OP_WPRINT_VAL if is_w else OP_PRINT_VAL)
+            if is_w:
+                self.emit_u8(0)
+            self.advance()
+            return
+        loc_id = self.find_active_local(raw)
+        if loc_id >= 0:
+            self.emit_u8(OP_LOAD_LOCAL)
+            self.emit_u8(loc_id)
             self.emit_u8(OP_WPRINT_VAL if is_w else OP_PRINT_VAL)
             if is_w:
                 self.emit_u8(0)
@@ -1366,6 +1491,157 @@ class Compiler:
         self.emit_u8(map_id)
         self.emit_u8(zb_id)
 
+    def parse_data_decl(self) -> None:
+        self.advance()  # #DATA
+        name, nl, nc = self.parse_paren_ident()
+        if name in KEYWORDS:
+            raise UcatError("UCAT_ERR_SYNTAX", nl, nc, f"Cannot name #DATA table after reserved keyword {name!r}")
+        has_dims = False
+        dx, dy = 0, 1
+        if self.cur.type == "REG" and self.cur.sub == REG_X:
+            has_dims = True
+            self.advance()
+            self.expect("EQ_ASSIGN", "UCAT_ERR_SYNTAX", "Expected '=' after X in #DATA")
+            dx = self.parse_ary_dim()
+            if self.cur.type == "COMMA":
+                self.advance()
+            if self.cur.type == "REG" and self.cur.sub == REG_Y:
+                self.advance()
+                self.expect("EQ_ASSIGN", "UCAT_ERR_SYNTAX", "Expected '=' after Y in #DATA")
+                dy = self.parse_ary_dim()
+        lb = self.cur
+        self.expect("LBRACE", "UCAT_ERR_SYNTAX", "Expected '{' for #DATA values")
+        vals: List[float] = []
+        while self.cur.type != "RBRACE":
+            if self.cur.type == "EOF":
+                raise UcatError("UCAT_ERR_UNCLOSED_PAREN", lb.line, lb.col, "Unclosed '{' in #DATA")
+            if self.cur.type == "KW_V":
+                v = self.parse_v_literal()
+            else:
+                sign = 1.0
+                if self.cur.type == "MINUS":
+                    sign = -1.0
+                    self.advance()
+                if self.cur.type != "NUM":
+                    raise UcatError("UCAT_ERR_SYNTAX", self.cur.line, self.cur.col, "Expected numeric literal in #DATA { ... }")
+                v = f32(sign * self.cur.num_val)
+                self.advance()
+            vals.append(v)
+            if self.cur.type == "COMMA":
+                self.advance()
+        self.advance()  # consume '}'
+        if not vals:
+            raise UcatError("UCAT_ERR_BAD_ARRAY_DIM", lb.line, lb.col, "#DATA table cannot be empty")
+        if not has_dims:
+            dx, dy = len(vals), 1
+        total = dx * dy
+        if len(vals) > total:
+            raise UcatError("UCAT_ERR_CAPACITY", lb.line, lb.col, "More #DATA values than declared array dimensions")
+        if self.pass_num == 1:
+            if self.find_array(name) >= 0:
+                raise UcatError("UCAT_ERR_DUPLICATE_ARRAY", nl, nc, f"Duplicate #DATA/#ARY({name})")
+            if len(self.prog.arrays) >= UCAT_MAX_ARRAYS or total > UCAT_MAX_ARRAY_POOL - self.prog.array_pool_used:
+                raise UcatError("UCAT_ERR_CAPACITY", nl, nc, "Array capacity exceeded")
+            self.prog.arrays.append(ArrayInfo(name, self.prog.array_pool_used, dx, dy, total, init_data=vals))
+            self.prog.array_pool_used += total
+
+    def _parse_fixed_cmd(self, depth: int) -> None:
+        self.advance()  # #fixed
+        lp = self.cur
+        self.expect("LPAREN", "UCAT_ERR_SYNTAX", "Expected '(' after #fixed")
+        if self.cur.type == "IDENT" and self.peek_next().type == "RPAREN":
+            word = self.cur.text.lower()
+            if word in ("on", "true", "yes"):
+                self.advance()
+                self.expect("RPAREN", "UCAT_ERR_SYNTAX", "Expected ')' after #fixed")
+                self.emit_u8(OP_PUSH_1)
+                self.emit_u8(OP_SET_FIXED)
+                return
+            if word in ("off", "false", "no"):
+                self.advance()
+                self.expect("RPAREN", "UCAT_ERR_SYNTAX", "Expected ')' after #fixed")
+                self.emit_u8(OP_PUSH_0)
+                self.emit_u8(OP_SET_FIXED)
+                return
+            raise UcatError("UCAT_ERR_SYNTAX", self.cur.line, self.cur.col, "Expected on/off or numeric expression in #fixed()")
+        self.parse_expr(False, depth + 1)
+        if self.cur.type == "EOF":
+            raise UcatError("UCAT_ERR_UNCLOSED_PAREN", lp.line, lp.col, "Unclosed '(' in #fixed")
+        self.expect("RPAREN", "UCAT_ERR_SYNTAX", "Expected ')' after #fixed")
+        self.emit_u8(OP_SET_FIXED)
+
+    def _parse_tilemap_cmd(self, depth: int) -> None:
+        self.advance()
+        lp = self.cur
+        self.expect("LPAREN", "UCAT_ERR_SYNTAX", "Expected '(' after #tilemap")
+        map_id = self._parse_ppu_ary_arg()
+        self.expect("COMMA", "UCAT_ERR_SYNTAX", "Expected ',' after map array in #tilemap")
+        tiles_id = self._parse_ppu_ary_arg()
+        self.expect("COMMA", "UCAT_ERR_SYNTAX", "Expected ',' after tiles array in #tilemap")
+        for i in range(4):
+            self.parse_expr(False, depth + 1)
+            if i < 3:
+                if self.cur.type == "EOF":
+                    raise UcatError("UCAT_ERR_UNCLOSED_PAREN", lp.line, lp.col, "Unclosed '(' in #tilemap")
+                self.expect("COMMA", "UCAT_ERR_SYNTAX", "Expected ',' in #tilemap")
+        if self.cur.type == "EOF":
+            raise UcatError("UCAT_ERR_UNCLOSED_PAREN", lp.line, lp.col, "Unclosed '(' in #tilemap")
+        self.expect("RPAREN", "UCAT_ERR_SYNTAX", "Expected ')' after #tilemap")
+        self.emit_u8(OP_TILEMAP)
+        self.emit_u8(map_id)
+        self.emit_u8(tiles_id)
+
+    def _parse_sprite2d_cmd(self, depth: int) -> None:
+        self.advance()
+        lp = self.cur
+        self.expect("LPAREN", "UCAT_ERR_SYNTAX", "Expected '(' after #sprite2d")
+        sheet_id = self._parse_ppu_ary_arg()
+        self.expect("COMMA", "UCAT_ERR_SYNTAX", "Expected ',' after sheet array in #sprite2d")
+        for i in range(5):
+            self.parse_expr(False, depth + 1)
+            if i < 4:
+                if self.cur.type == "EOF":
+                    raise UcatError("UCAT_ERR_UNCLOSED_PAREN", lp.line, lp.col, "Unclosed '(' in #sprite2d")
+                self.expect("COMMA", "UCAT_ERR_SYNTAX", "Expected ',' in #sprite2d")
+        if self.cur.type == "EOF":
+            raise UcatError("UCAT_ERR_UNCLOSED_PAREN", lp.line, lp.col, "Unclosed '(' in #sprite2d")
+        self.expect("RPAREN", "UCAT_ERR_SYNTAX", "Expected ')' after #sprite2d")
+        self.emit_u8(OP_SPRITE2D)
+        self.emit_u8(sheet_id)
+
+    def _parse_mml_cmd(self) -> None:
+        self.advance()
+        lp = self.cur
+        self.expect("LPAREN", "UCAT_ERR_SYNTAX", "Expected '(' after #mml")
+        if self.cur.type in ("STRING", "IDENT"):
+            soff = self.add_string(self.cur.text, self.cur.type == "STRING")
+            self.advance()
+        else:
+            raise UcatError("UCAT_ERR_SYNTAX", self.cur.line, self.cur.col, "Expected quoted MML string or 'stop' in #mml()")
+        if self.cur.type == "EOF":
+            raise UcatError("UCAT_ERR_UNCLOSED_PAREN", lp.line, lp.col, "Unclosed '(' in #mml")
+        self.expect("RPAREN", "UCAT_ERR_SYNTAX", "Expected ')' after #mml")
+        self.emit_u8(OP_MML)
+        self.emit_u16(soff)
+
+    def _parse_comm_cmd(self, bus_id: int, depth: int) -> None:
+        self.advance()
+        lp = self.cur
+        self.expect("LPAREN", "UCAT_ERR_SYNTAX", "Expected '(' after comm directive")
+        self.parse_expr(False, depth + 1)  # mode
+        self.expect("COMMA", "UCAT_ERR_SYNTAX", "Expected ',' after mode")
+        ary_id = self._parse_ppu_ary_arg()
+        self.expect("COMMA", "UCAT_ERR_SYNTAX", "Expected ',' after buffer array")
+        self.parse_expr(False, depth + 1)  # len_or_port
+        self.expect("COMMA", "UCAT_ERR_SYNTAX", "Expected ',' after count/port")
+        self.parse_expr(False, depth + 1)  # ch/flags
+        if self.cur.type == "EOF":
+            raise UcatError("UCAT_ERR_UNCLOSED_PAREN", lp.line, lp.col, "Unclosed '(' in comm directive")
+        self.expect("RPAREN", "UCAT_ERR_SYNTAX", "Expected ')' after comm arguments")
+        self.emit_u8(OP_COMM_BUF)
+        self.emit_u8(bus_id)
+        self.emit_u8(ary_id)
+
     def parse_statement(self, depth: int) -> None:
         if depth >= UCAT_MAX_NESTING:
             raise UcatError("UCAT_ERR_CAPACITY", self.cur.line, self.cur.col, "Nesting depth exceeded")
@@ -1422,6 +1698,20 @@ class Compiler:
             self._parse_ppu_args(OP_SET_FOG, 4, depth)
         elif t == "DIR_SCARE":
             self._parse_ppu_args(OP_SCARE, 4, depth)
+        elif t == "DIR_FIXED":
+            self._parse_fixed_cmd(depth)
+        elif t == "DIR_DATA":
+            self.parse_data_decl()
+        elif t == "DIR_TILEMAP":
+            self._parse_tilemap_cmd(depth)
+        elif t == "DIR_SPRITE2D":
+            self._parse_sprite2d_cmd(depth)
+        elif t == "DIR_MML":
+            self._parse_mml_cmd()
+        elif t == "DIR_NET":
+            self._parse_comm_cmd(0, depth)
+        elif t == "DIR_SER":
+            self._parse_comm_cmd(1, depth)
         elif t in ("DIR_IUCAT0", "DIR_IUCAT1"):
             irq = 0 if t == "DIR_IUCAT0" else 1
             if self.loop_depth > 0 or self.active_func_id >= 0 or self.active_isr >= 0:
@@ -1445,6 +1735,7 @@ class Compiler:
             self.active_isr = irq
         elif t == "AT_LABEL":
             name, nl, nc = self.cur.text, self.cur.line, self.cur.col
+            label_end = self.cur.offset + self.cur.length
             if self.pass_num == 1:
                 if self.find_label(name) >= 0:
                     raise UcatError("UCAT_ERR_DUPLICATE_LABEL", nl, nc, f"Duplicate @{name}")
@@ -1466,6 +1757,47 @@ class Compiler:
                     self.active_func_id = lid
                 lbl.start_pc = len(self.prog.code)
             self.advance()
+
+            if (
+                self.cur.type == "LPAREN"
+                and self.cur.line == nl
+                and self.cur.offset == label_end
+                and self.peek_next().type in ("RPAREN", "IDENT")
+            ):
+                lp = self.cur
+                if self.loop_depth > 0 or self.active_isr >= 0:
+                    raise UcatError("UCAT_ERR_SYNTAX", lp.line, lp.col, "Parameterized @fn(...) must be top-level")
+                self.advance()
+                params: List[str] = []
+                if self.cur.type != "RPAREN":
+                    while True:
+                        if self.cur.type != "IDENT":
+                            raise UcatError("UCAT_ERR_SYNTAX", self.cur.line, self.cur.col, "Expected parameter identifier")
+                        if len(params) >= UCAT_MAX_FUNC_ARGS:
+                            raise UcatError("UCAT_ERR_CAPACITY", self.cur.line, self.cur.col, "Too many subroutine parameters (max 8)")
+                        if len(self.cur.text) >= UCAT_MAX_NAME_LEN:
+                            raise UcatError("UCAT_ERR_CAPACITY", self.cur.line, self.cur.col, "Parameter name too long")
+                        if self.cur.text in params:
+                            raise UcatError("UCAT_ERR_SYNTAX", self.cur.line, self.cur.col, f"Duplicate parameter {self.cur.text!r}")
+                        params.append(self.cur.text)
+                        self.advance()
+                        if self.cur.type == "COMMA":
+                            self.advance()
+                        else:
+                            break
+                if self.cur.type == "EOF":
+                    raise UcatError("UCAT_ERR_UNCLOSED_PAREN", lp.line, lp.col, "Unclosed '(' in @fn()")
+                self.expect("RPAREN", "UCAT_ERR_SYNTAX", "Expected ')' after parameters")
+                if self.pass_num == 1:
+                    self.prog.labels[lid].argc = len(params)
+                    self.prog.labels[lid].params = params
+                    self.prog.labels[lid].is_func = True
+                elif params:
+                    self.emit_u8(OP_ENTER_ARGS)
+                    self.emit_u8(len(params))
+            elif self.pass_num == 2 and self.prog.labels[lid].argc > 0:
+                self.emit_u8(OP_ENTER_ARGS)
+                self.emit_u8(self.prog.labels[lid].argc)
         elif t == "AT_END":
             if self.loop_depth > 0:
                 raise UcatError("UCAT_ERR_UNEXPECTED_END", self.cur.line, self.cur.col, "Unexpected @end inside (( ))")
@@ -1572,7 +1904,21 @@ class Compiler:
                     self.parse_cond_suffix(depth)
         elif t == "IDENT":
             nl, nc, name = self.cur.line, self.cur.col, self.cur.text
-            if self.peek_next().type != "LBRACK":
+            nxt = self.peek_next()
+            loc_id = self.find_active_local(name)
+            if loc_id >= 0 and nxt.type != "LBRACK":
+                if nxt.type == "EQ_ASSIGN":
+                    self.advance()
+                    self.advance()
+                    self.parse_expr(False, depth + 1)
+                    self.emit_u8(OP_STORE_LOCAL)
+                    self.emit_u8(loc_id)
+                else:
+                    self.parse_expr(True, depth + 1)
+                    if self.cur.type in ("KW_E", "KW_IF"):
+                        self.parse_cond_suffix(depth)
+                return
+            if nxt.type != "LBRACK":
                 raise UcatError("UCAT_ERR_SYNTAX", nl, nc, f"Unknown statement or identifier {name!r}")
             aid = self.find_array(name)
             if aid < 0:
@@ -1642,7 +1988,8 @@ class Compiler:
             raise UcatError("UCAT_ERR_UNMATCHED_PAREN", self.cur.line, self.cur.col, "Unmatched ']'")
         elif t in (
             "KW_V", "KW_IUC", "DIR_RAND", "DIR_TIME", "DIR_MOUSEX", "DIR_MOUSEY",
-            "DIR_LASTKEY", "KW_SI", "KW_CO", "KW_TA", "KW_SQ", "KW_FL", "KW_AB", "KW_R", "MINUS", "NUM"
+            "DIR_LASTKEY", "KW_SI", "KW_CO", "KW_TA", "KW_SQ", "KW_FL", "KW_AB", "KW_I", "KW_R",
+            "DIR_QMUL", "DIR_QDIV", "DIR_IMUL", "DIR_IDIV", "MINUS", "NUM"
         ):
             self.parse_expr(True, depth + 1)
             if self.cur.type in ("KW_E", "KW_IF"):
@@ -1726,12 +2073,13 @@ def disassemble_ucat(prog: UcatProgram) -> str:
             npc += 4
         elif op in (
             OP_ARY_LOAD, OP_ARY_STORE, OP_ARY_LOAD2D, OP_ARY_STORE2D, OP_CR_BLOCK, OP_KEY, OP_PRINT_VAR,
-            OP_SCREEN_TARGET, OP_WPRINT_VAL, OP_CIRCLE, OP_SOUND, OP_INPUT_VAL
+            OP_SCREEN_TARGET, OP_WPRINT_VAL, OP_CIRCLE, OP_SOUND, OP_INPUT_VAL,
+            OP_ENTER_ARGS, OP_LOAD_LOCAL, OP_STORE_LOCAL, OP_SPRITE2D
         ):
             b = code[npc] if npc < len(code) else 0
             if op == OP_PRINT_VAR:
                 arg = " " + ["N", "X", "Y", "Z"][b & 3]
-            elif op in (OP_ARY_LOAD, OP_ARY_STORE, OP_ARY_LOAD2D, OP_ARY_STORE2D) and b < len(prog.arrays):
+            elif op in (OP_ARY_LOAD, OP_ARY_STORE, OP_ARY_LOAD2D, OP_ARY_STORE2D, OP_SPRITE2D) and b < len(prog.arrays):
                 arg = f" {prog.arrays[b].name} (#{b})"
             elif op == OP_CR_BLOCK and b < len(prog.labels):
                 arg = f" @{prog.labels[b].name}"
@@ -1740,6 +2088,23 @@ def disassemble_ucat(prog: UcatProgram) -> str:
             else:
                 arg = f" {b}"
             npc += 1
+        elif op in (OP_TILEMAP, OP_COMM_BUF) and npc + 2 <= len(code):
+            b0, b1 = code[npc], code[npc + 1]
+            if op == OP_TILEMAP:
+                n0 = prog.arrays[b0].name if b0 < len(prog.arrays) else f"#{b0}"
+                n1 = prog.arrays[b1].name if b1 < len(prog.arrays) else f"#{b1}"
+                arg = f" {n0}, {n1}"
+            else:
+                bus_lbl = "net" if b0 == 0 else "ser"
+                an = prog.arrays[b1].name if b1 < len(prog.arrays) else f"#{b1}"
+                arg = f" #{bus_lbl} {an}"
+            npc += 2
+        elif op == OP_MML and npc + 2 <= len(code):
+            u16 = struct.unpack("<H", code[npc:npc + 2])[0]
+            end = prog.string_bytes.find(b"\x00", u16)
+            s = prog.string_bytes[u16:end].decode("utf-8", errors="replace")
+            arg = f" {s!r}"
+            npc += 2
         elif op == OP_WPRINT_STR and npc + 3 <= len(code):
             hxy = code[npc]
             u16 = struct.unpack("<H", code[npc + 1:npc + 3])[0]
@@ -1778,6 +2143,97 @@ def disassemble_ucat(prog: UcatProgram) -> str:
 # Virtual Machine
 # ---------------------------------------------------------------------------
 
+_COMM_LOCK = threading.Lock()
+_COMM_QUEUES: Dict[Tuple[int, int], List[List[float]]] = {}
+
+
+class _UcatCommHub:
+    """Thread-safe packet queue + non-blocking UDP localhost/LAN socket bridge for #net/#ser."""
+
+    def __init__(self) -> None:
+        self.udp_rx: Dict[int, socket.socket] = {}
+        self._udp_tx: Optional[socket.socket] = None
+
+    def io(self, bus: int, mode: int, channel_or_port: int, payload: Optional[List[float]] = None, max_len: int = 0) -> Tuple[int, List[float]]:
+        key = (int(bus) & 1, int(channel_or_port))
+        port = int(channel_or_port)
+        if mode == 0:
+            if bus == 0 and 1024 <= port <= 65535 and port not in self.udp_rx:
+                try:
+                    sk = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                    sk.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                    sk.setblocking(False)
+                    sk.bind(("127.0.0.1", port))
+                    self.udp_rx[port] = sk
+                except OSError:
+                    pass
+            return 1, []
+        if mode == 3:
+            if bus == 0 and port in self.udp_rx:
+                try:
+                    self.udp_rx.pop(port).close()
+                except Exception:
+                    pass
+            with _COMM_LOCK:
+                _COMM_QUEUES.pop(key, None)
+            return 1, []
+        if mode == 1:
+            vals = list(payload or [])
+            with _COMM_LOCK:
+                q = _COMM_QUEUES.setdefault(key, [])
+                if len(q) >= 64:
+                    q.pop(0)
+                q.append(vals)
+            if bus == 0 and 1024 <= port <= 65535 and vals:
+                try:
+                    if self._udp_tx is None:
+                        self._udp_tx = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                        self._udp_tx.setblocking(False)
+                    pkt = struct.pack(f"<H{len(vals)}f", len(vals), *vals)
+                    self._udp_tx.sendto(pkt, ("127.0.0.1", port))
+                except OSError:
+                    pass
+            return len(vals), []
+        if mode == 2:
+            if bus == 0 and port in self.udp_rx:
+                try:
+                    data, _ = self.udp_rx[port].recvfrom(4096)
+                    if len(data) >= 2:
+                        cnt = struct.unpack_from("<H", data, 0)[0]
+                        avail = min(cnt, max(0, max_len), (len(data) - 2) // 4)
+                        vals = list(struct.unpack_from(f"<{avail}f", data, 2)) if avail > 0 else []
+                        # Drain duplicate local queue packet if we sent to ourselves on loopback
+                        with _COMM_LOCK:
+                            lq = _COMM_QUEUES.get(key)
+                            if lq:
+                                lq.pop(0)
+                        return avail, vals
+                except (BlockingIOError, OSError):
+                    pass
+            with _COMM_LOCK:
+                q = _COMM_QUEUES.get(key)
+                if q:
+                    pkt_vals = q.pop(0)
+                    take = pkt_vals[:max(0, max_len)]
+                    return len(take), take
+            return 0, []
+        return 0, []
+
+    def close(self) -> None:
+        for sk in list(self.udp_rx.values()):
+            try:
+                sk.close()
+            except Exception:
+                pass
+        self.udp_rx.clear()
+        if self._udp_tx is not None:
+            try:
+                self._udp_tx.close()
+            except Exception:
+                pass
+            self._udp_tx = None
+
+
 class UcatVM:
     def __init__(self, prog: UcatProgram, hd_mode: bool = False):
         self.prog = prog
@@ -1810,8 +2266,14 @@ class UcatVM:
         self._np = None
         self._hd_zbuf = None
         self.ppu_pack = 0
+        self.fixed_mode = False
+        self.mml_active = False
         self.fog_dist = 0.0
         self.fog_rgb = (6, 4, 10)
+        self._tiles2d_rgb = None
+        self._tiles2d_pal = None
+        self._sprites2d_rgb = None
+        self._sprites2d_pal = None
         self._sp_floor_id = 0
         self._sp_roof_id = 0
         self._sp_door_tex_cache: Dict[Tuple[int, int], object] = {}
@@ -1824,6 +2286,12 @@ class UcatVM:
         self.cam_py = 0.0
         self.cam_pa = 0.0
         self.ary_pool: List[float] = [0.0] * UCAT_MAX_ARRAY_POOL
+        for a in prog.arrays:
+            if a.init_data:
+                n_init = min(len(a.init_data), a.size, UCAT_MAX_ARRAY_POOL - a.base)
+                self.ary_pool[a.base:a.base + n_init] = a.init_data[:n_init]
+        self.locals: List[float] = [0.0] * UCAT_MAX_LOCAL_SLOTS
+        self._comm = _UcatCommHub()
         self.timers: List[Dict] = [{"active": False, "fire_ms": 0, "target_pc": 0, "is_call": False} for _ in range(UCAT_MAX_TIMERS)]
         self.irq_req = [False, False]
         self.irq_active = 0
@@ -1846,6 +2314,300 @@ class UcatVM:
     def trigger_irq(self, irq: int) -> None:
         if irq in (0, 1):
             self.irq_req[irq] = True
+
+    def close(self) -> None:
+        self._comm.close()
+
+    def _rgb_to_pal_idx(self, rgb_arr):
+        np = self._np
+        pal = self._pack.PLAYPAL_RGB[:255].astype(np.int32)
+        flat = rgb_arr.reshape(-1, 3).astype(np.int32)
+        d = ((flat[:, None, 0] - pal[None, :, 0]) ** 2) + ((flat[:, None, 1] - pal[None, :, 1]) ** 2) + ((flat[:, None, 2] - pal[None, :, 2]) ** 2)
+        return np.argmin(d, axis=1).astype(np.uint8).reshape(rgb_arr.shape[:-1])
+
+    def _ensure_tile_and_sprite_banks(self) -> None:
+        np = self._np
+        if self._tiles2d_rgb is not None:
+            return
+        yy, xx = np.mgrid[0:16, 0:16]
+        tiles = np.zeros((16, 16, 16, 3), dtype=np.uint8)
+        # 1: Red Brick
+        t1 = np.full((16, 16, 3), (182, 72, 46), dtype=np.uint8)
+        t1[(yy % 8 == 0) | (((yy // 8 == 0) & (xx % 8 == 0)) | ((yy // 8 == 1) & ((xx + 4) % 8 == 0)))] = (110, 42, 28)
+        tiles[1] = t1
+        # 2: Grass + Dirt
+        t2 = np.full((16, 16, 3), (124, 78, 42), dtype=np.uint8)
+        t2[(xx + yy * 3) % 7 == 0] = (96, 58, 30)
+        t2[:4, :] = (46, 204, 88)
+        t2[4:6, ::2] = (36, 164, 68)
+        tiles[2] = t2
+        # 3: Stone Block
+        t3 = np.full((16, 16, 3), (112, 122, 134), dtype=np.uint8)
+        t3[:2, :] = (162, 174, 188)
+        t3[:, :2] = (146, 158, 172)
+        t3[14:, :] = (72, 78, 86)
+        t3[:, 14:] = (72, 78, 86)
+        tiles[3] = t3
+        # 4: Gold Coin Block
+        t4 = np.full((16, 16, 3), (242, 194, 48), dtype=np.uint8)
+        t4[(xx == 0) | (xx == 15) | (yy == 0) | (yy == 15)] = (168, 108, 22)
+        t4[4:12, 6:10] = (255, 246, 160)
+        tiles[4] = t4
+        # 5: Emerald Pipe / Metal
+        t5 = np.full((16, 16, 3), (36, 184, 76), dtype=np.uint8)
+        t5[:, 3:6] = (120, 244, 148)
+        t5[:, 12:] = (18, 108, 42)
+        t5[:2, :] = (24, 134, 52)
+        tiles[5] = t5
+        # 6: Lava / Hazards
+        t6 = np.full((16, 16, 3), (228, 46, 36), dtype=np.uint8)
+        t6[((xx + yy) % 4) == 0] = (255, 174, 42)
+        tiles[6] = t6
+        # 7: Ice / Crystal
+        t7 = np.full((16, 16, 3), (56, 189, 248), dtype=np.uint8)
+        t7[((xx - yy) % 5) == 0] = (210, 244, 255)
+        tiles[7] = t7
+        # 8: Portal / Goal Door
+        t8 = np.full((16, 16, 3), (156, 72, 238), dtype=np.uint8)
+        t8[(xx >= 4) & (xx <= 11) & (yy >= 3)] = (42, 20, 74)
+        t8[7:9, 9:11] = (250, 204, 21)
+        tiles[8] = t8
+        for tid in range(9, 16):
+            c = np.array([(55 + tid * 37) % 200 + 40, (85 + tid * 53) % 200 + 40, (125 + tid * 29) % 200 + 40], dtype=np.uint8)
+            tiles[tid] = c
+            tiles[tid, 0, :] = c // 2
+            tiles[tid, :, 0] = c // 2
+        self._tiles2d_rgb = tiles
+        self._tiles2d_pal = self._rgb_to_pal_idx(tiles.reshape(-1, 16, 3)).reshape(16, 16, 16)
+
+        sprs = np.zeros((8, 16, 16, 4), dtype=np.uint8)
+        hero_mask = [
+            "....BBBBBB......",
+            "...BBBBBBBB.....",
+            "...CCCCCCCC.....",
+            "...CCWCCWCC.....",
+            "...CCCCCCCC.....",
+            "....GGGGGG......",
+            "..BBCCCCCCBB....",
+            "..BBCCCCCCBB....",
+            "....CCCCCC......",
+            "....CCCCCC......",
+            "....BBBBBB......",
+            "....BB..BB......",
+            "...BB....BB.....",
+            "...WW....WW.....",
+            "................",
+            "................",
+        ]
+        hero_step = list(hero_mask)
+        hero_step[12] = "..BB......BB...."
+        hero_step[13] = "..WW......WW...."
+        slime_mask = [
+            "................",
+            "................",
+            ".....RRRRRR.....",
+            "...RRRRRRRRRR...",
+            "..RRRRRRRRRRRR..",
+            "..RRWWRRRRWWRR..",
+            ".RRRRRRRRRRRRRR.",
+            ".RRRRRRRRRRRRRR.",
+            ".RRRRRRRRRRRRRR.",
+            "..RRRRRRRRRRRR..",
+            "..RRBBBBBBBBRR..",
+            "....RRRRRRRR....",
+            "................",
+            "................",
+            "................",
+            "................",
+        ]
+        coin_mask = [
+            "................",
+            ".....GGGGGG.....",
+            "...GGGGGGGGGG...",
+            "..GGGGWWWWGGGG..",
+            "..GGGWWWWWGGGG..",
+            ".GGGGWWWWGGGGGG.",
+            ".GGGGWWWWGGGGGG.",
+            ".GGGGWWWWGGGGGG.",
+            ".GGGGWWWWGGGGGG.",
+            "..GGGGGGGGGGGG..",
+            "..GGGGGGGGGGGG..",
+            "...GGGGGGGGGG...",
+            ".....GGGGGG.....",
+            "................",
+            "................",
+            "................",
+        ]
+        cat_mask = [
+            "..WW........WW..",
+            "..WWW......WWW..",
+            "..WWWWWWWWWWWW..",
+            ".WWWWWWWWWWWWWW.",
+            ".WWCCWWWWWWCCWW.",
+            ".WWCCWWWWWWCCWW.",
+            ".WWWWWWPPWWWWWW.",
+            ".WWWWWWWWWWWWWW.",
+            "..WWWWWWWWWWWW..",
+            "...VVVVVVVVVV...",
+            "..VVVVVVVVVVVV..",
+            "..VVVVVVVVVVVV..",
+            "...VVVVVVVVVV...",
+            "...VV......VV...",
+            "................",
+            "................",
+        ]
+        cmap_sp = {
+            "B": (42, 118, 245, 255), "C": (56, 189, 248, 255), "W": (245, 250, 255, 255),
+            "G": (242, 204, 64, 255), "R": (235, 58, 72, 255), "P": (247, 120, 186, 255),
+            "V": (168, 85, 247, 255),
+        }
+        masks = [hero_mask, hero_step, slime_mask, coin_mask, slime_mask, coin_mask, cat_mask, hero_mask]
+        for si, m in enumerate(masks):
+            for ry in range(16):
+                row_s = m[ry]
+                for rx in range(16):
+                    ch = row_s[rx]
+                    if ch in cmap_sp:
+                        rgba = cmap_sp[ch]
+                        if si == 4 and ch == "R":
+                            rgba = (247, 90, 148, 255)
+                        elif si == 5 and ch == "G":
+                            rgba = (126, 231, 135, 255)
+                        sprs[si, ry, rx] = rgba
+        self._sprites2d_rgb = sprs
+        self._sprites2d_pal = self._rgb_to_pal_idx(sprs[:, :, :, :3].reshape(-1, 16, 3)).reshape(8, 16, 16)
+
+    def _ppu_tilemap(self, map_id: int, tiles_id: int, cam_x: float, cam_y: float, tile_sz: int, opt: int) -> None:
+        self.color_mode = True
+        self._ensure_pc_rgb()
+        self._ensure_tile_and_sprite_banks()
+        if map_id >= len(self.prog.arrays):
+            return
+        np = self._np
+        mi = self.prog.arrays[map_id]
+        ti = self.prog.arrays[tiles_id] if tiles_id < len(self.prog.arrays) else mi
+        mgrid = np.array(self.ary_pool[mi.base:mi.base + mi.size], dtype=np.int32).reshape((mi.dim_y, mi.dim_x))
+        tsz = max(4, min(32, int(tile_sz) if tile_sz > 0 else 16))
+        use_custom = (tiles_id != map_id) and (ti.size >= tsz * tsz * 2)
+
+        ch, cw = self.rgb_fb.shape[0], self.rgb_fb.shape[1]
+        ys = (np.arange(ch, dtype=np.int32) * UCAT_DISP_CH) // ch
+        xs = (np.arange(cw, dtype=np.int32) * UCAT_DISP_CW) // cw
+        wy = ys + int(cam_y)
+        wx = xs + int(cam_x)
+        ty = np.clip(wy // tsz, 0, mi.dim_y - 1)
+        tx = np.clip(wx // tsz, 0, mi.dim_x - 1)
+        in_map = (wy[:, None] >= 0) & (wy[:, None] < mi.dim_y * tsz) & (wx[None, :] >= 0) & (wx[None, :] < mi.dim_x * tsz)
+        tids = mgrid[np.ix_(ty, tx)]
+        vis = in_map & ((tids > 0) | ((opt & 2) != 0))
+        if not np.any(vis):
+            return
+        py = wy % tsz
+        px = wx % tsz
+
+        if use_custom:
+            tdata = np.array(self.ary_pool[ti.base:ti.base + ti.size], dtype=np.int32)
+            idx = np.clip(tids, 0, max(0, (ti.size // (tsz * tsz)) - 1)) * (tsz * tsz) + py[:, None] * tsz + px[None, :]
+            raw_v = tdata[np.clip(idx, 0, len(tdata) - 1)]
+            vis = vis & ((raw_v > 0) | ((opt & 2) != 0))
+            if (opt & 4) != 0:
+                rgb_t = np.stack([(raw_v >> 16) & 0xFF, (raw_v >> 8) & 0xFF, raw_v & 0xFF], axis=2).astype(np.uint8)
+                self.rgb_fb[vis] = rgb_t[vis]
+                self.cfb[vis] = 1
+            else:
+                pidx = np.clip(raw_v, 0, 254).astype(np.uint8)
+                self.cfb[vis] = pidx[vis]
+                self.rgb_fb[vis] = self._pack.PLAYPAL_RGB[pidx][vis]
+            return
+
+        uy = (py * 16) // tsz
+        ux = (px * 16) // tsz
+        tidx = np.clip(tids, 0, 15)
+        tile_rgb = self._tiles2d_rgb[tidx, uy[:, None], ux[None, :]]
+        tile_pal = self._tiles2d_pal[tidx, uy[:, None], ux[None, :]]
+        self.rgb_fb[vis] = tile_rgb[vis]
+        self.cfb[vis] = tile_pal[vis]
+
+    def _ppu_sprite2d(self, sheet_id: int, spr_id: int, sx: float, sy: float, sz: int, flags: int) -> None:
+        self.color_mode = True
+        self._ensure_pc_rgb()
+        self._ensure_tile_and_sprite_banks()
+        np = self._np
+        lsz = max(4, min(32, int(sz) if sz > 0 else 16))
+        scale = 2 if (flags & 4) else 1
+        out_w = lsz * scale
+        ch, cw = self.rgb_fb.shape[0], self.rgb_fb.shape[1]
+        scx = cw / float(UCAT_DISP_CW)
+        scy = ch / float(UCAT_DISP_CH)
+        dx0 = int(round(sx * scx))
+        dy0 = int(round(sy * scy))
+        pw = max(1, int(round(out_w * scx)))
+        ph = max(1, int(round(out_w * scy)))
+        x0, x1 = max(0, dx0), min(cw, dx0 + pw)
+        y0, y1 = max(0, dy0), min(ch, dy0 + ph)
+        if x1 <= x0 or y1 <= y0:
+            return
+
+        ux = ((np.arange(x0, x1, dtype=np.int32) - dx0) * lsz) // pw
+        uy = ((np.arange(y0, y1, dtype=np.int32) - dy0) * lsz) // ph
+        if flags & 1:
+            ux = (lsz - 1) - ux
+        if flags & 2:
+            uy = (lsz - 1) - uy
+
+        si = self.prog.arrays[sheet_id] if sheet_id < len(self.prog.arrays) else None
+        has_custom = bool(si is not None and (flags & 16) == 0 and si.size >= lsz * lsz)
+        if has_custom:
+            stride = lsz * lsz
+            max_spr = max(0, (si.size // stride) - 1)
+            sid_c = max(0, min(max_spr, int(spr_id)))
+            frame = np.array(self.ary_pool[si.base + sid_c * stride:si.base + (sid_c + 1) * stride], dtype=np.int32).reshape((lsz, lsz))
+            vals = frame[np.ix_(uy, ux)]
+            mask = vals > 0
+            if not np.any(mask):
+                return
+            if flags & 8:
+                rgb_p = np.stack([(vals >> 16) & 0xFF, (vals >> 8) & 0xFF, vals & 0xFF], axis=2).astype(np.uint8)
+                sub = self.rgb_fb[y0:y1, x0:x1]
+                sub[mask] = rgb_p[mask]
+                self.cfb[y0:y1, x0:x1][mask] = 1
+            else:
+                pal_p = np.clip(vals, 0, 254).astype(np.uint8)
+                self.cfb[y0:y1, x0:x1][mask] = pal_p[mask]
+                self.rgb_fb[y0:y1, x0:x1][mask] = self._pack.PLAYPAL_RGB[pal_p][mask]
+            return
+
+        sid_b = int(spr_id) % 8
+        bx = (ux * 16) // lsz
+        by = (uy * 16) // lsz
+        patch_rgba = self._sprites2d_rgb[sid_b][np.ix_(by, bx)]
+        mask = patch_rgba[:, :, 3] > 0
+        if not np.any(mask):
+            return
+        self.rgb_fb[y0:y1, x0:x1][mask] = patch_rgba[:, :, :3][mask]
+        self.cfb[y0:y1, x0:x1][mask] = self._sprites2d_pal[sid_b][np.ix_(by, bx)][mask]
+
+    def _handle_comm_buf(self, bus: int, ary_id: int, mode: int, len_or_port: int, ch: int) -> None:
+        ary = self.prog.arrays[ary_id] if ary_id < len(self.prog.arrays) else None
+        bname = "net" if bus == 0 else "ser"
+        if mode == 1 and ary is not None:
+            cnt = max(0, min(ary.size, len_or_port))
+            vals = [f32(v) for v in self.ary_pool[ary.base:ary.base + cnt]]
+            st, _ = self._comm.io(bus, 1, ch, payload=vals)
+            self.regs[REG_N] = float(st)
+        elif mode == 2 and ary is not None:
+            cnt = max(0, min(ary.size, len_or_port))
+            got, vals = self._comm.io(bus, 2, ch, max_len=cnt)
+            for i in range(got):
+                self.ary_pool[ary.base + i] = f32(vals[i])
+            self.regs[REG_N] = float(got)
+        elif mode in (0, 3):
+            target_ch = ch if bus == 1 else (len_or_port if len_or_port >= 1024 else ch)
+            st, _ = self._comm.io(bus, mode, target_ch)
+            self.regs[REG_N] = float(st)
+        else:
+            self.regs[REG_N] = 0.0
+        self.syscalls.append(f"O(#{'wlan' if bus == 0 else 'uart'}) #{bname}(m={mode}, ary={ary.name if ary else ary_id}, len={len_or_port}, ch={ch}) -> N={self.regs[REG_N]:g}")
 
     def get_pixel(self, x: int, y: int, front: bool = True) -> int:
         if 0 <= x < UCAT_DISP_W and 0 <= y < UCAT_DISP_H:
@@ -3141,6 +3903,91 @@ class UcatVM:
                 sx = int(self.stack.pop())
                 uid = int(self.stack.pop())
                 self._sp_scare(uid, sx, sy, opt)
+            elif op == OP_SET_FIXED:
+                self.fixed_mode = (self.stack.pop() != 0.0)
+            elif op == OP_TO_INT:
+                self.stack.append(float(int(self.stack.pop())))
+            elif op == OP_QMUL:
+                b, a = self.stack.pop(), self.stack.pop()
+                qa = int(round(a * 65536.0))
+                qb = int(round(b * 65536.0))
+                self.stack.append(f32(((qa * qb) >> 16) / 65536.0))
+            elif op == OP_QDIV:
+                b, a = self.stack.pop(), self.stack.pop()
+                qb = int(round(b * 65536.0))
+                if qb == 0:
+                    self.last_err = "UCAT_ERR_DIV_ZERO"
+                    return self.last_err
+                qa = int(round(a * 65536.0))
+                qres = int((qa << 16) / qb)
+                self.stack.append(f32(qres / 65536.0))
+            elif op == OP_IMUL:
+                b, a = self.stack.pop(), self.stack.pop()
+                ia, ib = int(a), int(b)
+                prod = ((ia * ib) & 0xFFFFFFFF)
+                if prod & 0x80000000:
+                    prod -= 0x100000000
+                self.stack.append(f32(prod))
+            elif op == OP_IDIV:
+                b, a = self.stack.pop(), self.stack.pop()
+                ib = int(b)
+                if ib == 0:
+                    self.last_err = "UCAT_ERR_DIV_ZERO"
+                    return self.last_err
+                self.stack.append(f32(int(int(a) / ib)))
+            elif op == OP_ENTER_ARGS:
+                argc = min(UCAT_MAX_FUNC_ARGS, code[self.pc])
+                self.pc += 1
+                csp_i = len(self.call_stack)
+                base = csp_i * UCAT_MAX_FUNC_ARGS if csp_i < UCAT_CALL_STACK_SIZE else 0
+                for ai in range(argc - 1, -1, -1):
+                    self.locals[base + ai] = self.stack.pop()
+            elif op == OP_LOAD_LOCAL:
+                slot = code[self.pc] & (UCAT_MAX_FUNC_ARGS - 1)
+                self.pc += 1
+                csp_i = len(self.call_stack)
+                base = csp_i * UCAT_MAX_FUNC_ARGS if csp_i < UCAT_CALL_STACK_SIZE else 0
+                self.stack.append(self.locals[base + slot])
+            elif op == OP_STORE_LOCAL:
+                slot = code[self.pc] & (UCAT_MAX_FUNC_ARGS - 1)
+                self.pc += 1
+                csp_i = len(self.call_stack)
+                base = csp_i * UCAT_MAX_FUNC_ARGS if csp_i < UCAT_CALL_STACK_SIZE else 0
+                self.locals[base + slot] = f32(self.stack.pop())
+            elif op == OP_TILEMAP:
+                map_id = code[self.pc]
+                tiles_id = code[self.pc + 1]
+                self.pc += 2
+                opt = int(self.stack.pop())
+                tsz = int(self.stack.pop())
+                cy = self.stack.pop()
+                cx = self.stack.pop()
+                self._ppu_tilemap(map_id, tiles_id, cx, cy, tsz, opt)
+            elif op == OP_SPRITE2D:
+                sid = code[self.pc]
+                self.pc += 1
+                flags = int(self.stack.pop())
+                sz = int(self.stack.pop())
+                sy = self.stack.pop()
+                sx = self.stack.pop()
+                spr_id = int(self.stack.pop())
+                self._ppu_sprite2d(sid, spr_id, sx, sy, sz, flags)
+            elif op == OP_MML:
+                soff = struct.unpack("<H", code[self.pc:self.pc + 2])[0]
+                self.pc += 2
+                mml_txt = self._read_str(soff)
+                self.mml_active = mml_txt.strip().lower() not in ("stop", "off", "")
+                self.regs[REG_N] = 1.0 if self.mml_active else 0.0
+                self.audio_events.append(("mml", mml_txt))
+                self.syscalls.append(f"#mml({mml_txt!r})")
+            elif op == OP_COMM_BUF:
+                bus = code[self.pc] & 1
+                aid = code[self.pc + 1]
+                self.pc += 2
+                ch = int(self.stack.pop())
+                len_p = int(self.stack.pop())
+                mode = int(self.stack.pop())
+                self._handle_comm_buf(bus, aid, mode, len_p, ch)
             elif op == OP_DISPLAY_UNTIL:
                 if self.color_mode and self.cfb is not None:
                     self._np.copyto(self.display_cfb, self.cfb)
@@ -3578,6 +4425,57 @@ def run_self_tests() -> int:
     v5_vm = UcatVM(v5_prog, hd_mode=True)
     assert v5_vm.run(10000, yield_on_frame=False) == "OK"
     assert v5_vm.ppu_pack == 1 and v5_vm.fog_dist == -4.5
+
+    # v6 Fixed-point ALU, Parameterized Recursion, #DATA ROM, 2D Tilemap+Sprites, MML & #net/#ser
+    v6_src = """
+    #fixed(on)
+    #DATA(lvl) X=V(6) Y=V(4) {
+        0, 0, 0, 0, 0, 0,
+        0, 4, 0, 0, 8, 0,
+        2, 2, 2, 0, 2, 2,
+        1, 1, 1, 6, 1, 1
+    }
+    #DATA(tx) { 10, 20, -5, 42 }
+    #ARY(rx) X=V(4) Y=V(1)
+    X = #qmul(V(1.5), V(2.0)) W #qdiv(V(9), V(2))
+    Y = I(V(3.9)) W #imul(V(4), V(5)) W #idiv(V(17), V(3))
+    Z = V(0)
+    J(accum(V(4), V(10)))
+    #tilemap(lvl, lvl, V(0), V(0), V(16), V(0))
+    #sprite2d(lvl, V(0), V(24), V(16), V(16), V(17))
+    #sprite2d(lvl, V(6), V(56), V(16), V(16), V(20))
+    #mml("t140 @0 l8 o4 e e r e r c e g ; @2 l4 o2 c g c g")
+    #net(0, rx, V(17777), V(0))
+    #net(1, tx, V(4), V(17777))
+    #net(2, rx, V(4), V(17777))
+    Z = Z W N
+    #net(3, rx, V(17777), V(0))
+    U
+    #halt
+    @accum(cnt, step)
+        (cnt Bt V(0)) If(
+            Z = Z W step
+            J(accum(cnt A V(1), step))
+        )
+    @end
+    """
+    v6_prog = compile_ucat(v6_src)
+    assert len(v6_prog.arrays[0].init_data) == 24
+    v6_vm = UcatVM(v6_prog, hd_mode=False)
+    try:
+        assert v6_vm.run(10000, yield_on_frame=False) == "OK"
+        assert v6_vm.fixed_mode and v6_vm.mml_active
+        assert abs(v6_vm.regs[REG_X] - 7.5) < 1e-4, v6_vm.regs
+        assert abs(v6_vm.regs[REG_Y] - 28.0) < 1e-4, v6_vm.regs
+        assert abs(v6_vm.regs[REG_Z] - 44.0) < 1e-4, v6_vm.regs
+        assert abs(v6_vm.regs[REG_N] - 1.0) < 1e-4, v6_vm.regs
+        assert v6_vm.ary_pool[v6_prog.arrays[2].base + 2] == -5.0
+        assert v6_vm.ary_pool[v6_prog.arrays[2].base + 3] == 42.0
+        assert v6_vm.pc_rgb_mode and v6_vm.display_rgb_fb is not None and int(v6_vm.display_rgb_fb.max()) > 0
+        pcm_mml = UcatAudioEngine.compile_mml_pcm("t140 @0 l8 o4 c e g ; @2 l4 o2 c g")
+        assert pcm_mml is not None and len(pcm_mml) > 1000 and int(abs(pcm_mml).max()) > 100
+    finally:
+        v6_vm.close()
     assert v5_vm.pc_rgb_mode and v5_vm.display_rgb_fb is not None
     assert v5_vm.display_rgb_fb.shape == (360, 640, 3)
     assert int(v5_vm.display_rgb_fb.max()) > 10
@@ -3973,6 +4871,153 @@ class UcatAudioEngine:
         self._mus_thread = threading.Thread(target=_loop, name="UCATChiptune", daemon=True)
         self._mus_thread.start()
 
+    @staticmethod
+    def compile_mml_pcm(mml_text: str, rate: int = 22050):
+        """Parse polyphonic MML string (semicolon-separated voices) -> stereo int16 PCM."""
+        txt = (mml_text or "").strip().lower()
+        if not txt or txt in ("stop", "off"):
+            return None
+        try:
+            import numpy as np
+        except Exception:
+            return None
+        semi_offsets = {"c": 0, "d": 2, "e": 4, "f": 5, "g": 7, "a": 9, "b": 11}
+        tracks = [t.strip() for t in txt.replace(",", ";").split(";") if t.strip()]
+        if not tracks:
+            return None
+        max_samples = int(rate * 16.0)
+        rendered_tracks: List[object] = []
+
+        for tr in tracks:
+            bpm = 120
+            octave = 4
+            def_len = 4
+            wave_t = 0
+            chunks: List[object] = []
+            tot_samp = 0
+            i = 0
+            n = len(tr)
+            while i < n and tot_samp < max_samples:
+                ch = tr[i]
+                if ch in " \t\r\n":
+                    i += 1
+                    continue
+                if ch == "t":
+                    i += 1
+                    num_s = ""
+                    while i < n and tr[i].isdigit():
+                        num_s += tr[i]; i += 1
+                    if num_s:
+                        bpm = max(40, min(280, int(num_s)))
+                    continue
+                if ch == "o":
+                    i += 1
+                    if i < n and tr[i].isdigit():
+                        octave = max(1, min(7, int(tr[i]))); i += 1
+                    continue
+                if ch == ">":
+                    octave = min(7, octave + 1); i += 1; continue
+                if ch == "<":
+                    octave = max(1, octave - 1); i += 1; continue
+                if ch == "l":
+                    i += 1
+                    num_s = ""
+                    while i < n and tr[i].isdigit():
+                        num_s += tr[i]; i += 1
+                    if num_s:
+                        def_len = max(1, min(64, int(num_s)))
+                    continue
+                if ch == "@":
+                    i += 1
+                    if i < n and tr[i].isdigit():
+                        wave_t = int(tr[i]) % 5; i += 1
+                    continue
+
+                midi = None
+                if ch in semi_offsets:
+                    i += 1
+                    acc = 0
+                    if i < n and tr[i] in ("+", "#"):
+                        acc = 1; i += 1
+                    elif i < n and tr[i] == "-":
+                        acc = -1; i += 1
+                    midi = (octave + 1) * 12 + semi_offsets[ch] + acc
+                elif ch == "n":
+                    i += 1
+                    num_s = ""
+                    while i < n and tr[i].isdigit():
+                        num_s += tr[i]; i += 1
+                    midi = int(num_s) if num_s else 60
+                elif ch in ("r", "p"):
+                    i += 1
+                    midi = -1
+                else:
+                    i += 1
+                    continue
+
+                num_s = ""
+                while i < n and tr[i].isdigit():
+                    num_s += tr[i]; i += 1
+                nlen = max(1, min(64, int(num_s))) if num_s else def_len
+                dur_sec = (240.0 / float(bpm)) / float(nlen)
+                while i < n and tr[i] == ".":
+                    dur_sec *= 1.5; i += 1
+                ns = min(max(80, int(dur_sec * rate)), max_samples - tot_samp)
+                if ns <= 0:
+                    break
+                if midi < 0:
+                    chunks.append(np.zeros(ns, dtype=np.float32))
+                else:
+                    freq = 440.0 * (2.0 ** ((midi - 69) / 12.0))
+                    ph = (np.arange(ns, dtype=np.float32) * (freq / rate)) % 1.0
+                    if wave_t == 0:
+                        w = np.where(ph < 0.5, 0.7, -0.7).astype(np.float32)
+                    elif wave_t == 1:
+                        w = (1.6 * ph - 0.8).astype(np.float32)
+                    elif wave_t == 2:
+                        w = np.where(ph < 0.5, 4.0 * ph - 1.0, 3.0 - 4.0 * ph).astype(np.float32)
+                    elif wave_t == 3:
+                        w = np.sin(2.0 * np.pi * ph).astype(np.float32)
+                    else:
+                        idx = np.arange(ns, dtype=np.int64)
+                        w = ((((idx * 1103515245 + 12345) >> 16) & 0x7FFF) / 16384.0 - 1.0).astype(np.float32)
+                    env = np.ones(ns, dtype=np.float32)
+                    att = min(ns // 4, int(rate * 0.008))
+                    rel = min(ns // 3, int(rate * 0.025))
+                    if att > 1:
+                        env[:att] = np.linspace(0.0, 1.0, att, dtype=np.float32)
+                    if rel > 1:
+                        env[-rel:] = np.linspace(1.0, 0.0, rel, dtype=np.float32)
+                    chunks.append(w * env)
+                tot_samp += ns
+            if chunks:
+                rendered_tracks.append(np.concatenate(chunks))
+
+        if not rendered_tracks:
+            return None
+        total_len = max(len(c) for c in rendered_tracks)
+        mix = np.zeros(total_len, dtype=np.float32)
+        for c in rendered_tracks:
+            mix[:len(c)] += c
+        mix /= max(1.0, float(len(rendered_tracks)) * 0.85)
+        mono = np.clip(mix * 13000.0, -32767.0, 32767.0).astype(np.int16)
+        return np.stack([mono, mono], axis=1)
+
+    def play_mml(self, mml_text: str) -> None:
+        pcm = self.compile_mml_pcm(mml_text)
+        if pcm is None:
+            self.stop_music()
+            return
+        self._mus_stop.set()
+        if self._mus_thread is not None and self._mus_thread.is_alive():
+            self._mus_thread.join(timeout=0.3)
+        self._cur_track = -1
+        if not self.enabled or self.muted:
+            return
+        if self._mixer is not None:
+            self._mixer.muted = self.muted
+            self._mixer.set_music(pcm, vol=0.58)
+
     def handle_vm_audio(self, vm: "UcatVM") -> None:
         self.ppu_pack = getattr(vm, "ppu_pack", self.ppu_pack)
         if self._mixer is not None:
@@ -3989,6 +5034,8 @@ class UcatAudioEngine:
                 self.play_tone(ev[1], ev[2], ev[3])
             elif kind == "mus":
                 self.play_music(ev[1])
+            elif kind == "mml":
+                self.play_mml(str(ev[1]))
 
     def stop_music(self) -> None:
         self._mus_stop.set()

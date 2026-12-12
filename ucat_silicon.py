@@ -451,6 +451,11 @@ class X64Asm:
         self.emit(b"\x0F\xAF")
         self._modrm_reg_reg(dst, src)
 
+    def imul_r64_r64(self, dst: int, src: int) -> None:
+        self._emit_rex(1, dst, 0, src)
+        self.emit(b"\x0F\xAF")
+        self._modrm_reg_reg(dst, src)
+
     def imul_r32_r32_i32(self, dst: int, src: int, imm: int) -> None:
         self._emit_rex(0, dst, 0, src)
         if -128 <= imm <= 127:
@@ -470,8 +475,16 @@ class X64Asm:
     def cdq(self) -> None:
         self.u8(0x99)
 
+    def cqo(self) -> None:
+        self.emit(b"\x48\x99")
+
     def idiv_r32(self, r: int) -> None:
         self._emit_rex(0, 0, 0, r)
+        self.u8(0xF7)
+        self._modrm_reg_reg(7, r)
+
+    def idiv_r64(self, r: int) -> None:
+        self._emit_rex(1, 0, 0, r)
         self.u8(0xF7)
         self._modrm_reg_reg(7, r)
 
@@ -508,6 +521,18 @@ class X64Asm:
         self.u8(0xC1)
         self._modrm_reg_reg(7, r)
         self.u8(imm & 0x1F)
+
+    def shl_r64_i8(self, r: int, imm: int) -> None:
+        self._emit_rex(1, 0, 0, r)
+        self.u8(0xC1)
+        self._modrm_reg_reg(4, r)
+        self.u8(imm & 0x3F)
+
+    def sar_r64_i8(self, r: int, imm: int) -> None:
+        self._emit_rex(1, 0, 0, r)
+        self.u8(0xC1)
+        self._modrm_reg_reg(7, r)
+        self.u8(imm & 0x3F)
 
     def xor_r32_shl_r32(self, r: int, tmp: int, shift: int) -> None:
         self.mov_r32_r32(tmp, r)
@@ -745,6 +770,18 @@ class X64Asm:
         self.emit(b"\x0F\x2C")
         self._modrm_reg_reg(dst_gpr, src_xmm)
 
+    def cvtsi2ss_r64(self, dst_xmm: int, src_gpr: int) -> None:
+        self.u8(0xF3)
+        self._emit_rex(1, dst_xmm, 0, src_gpr)
+        self.emit(b"\x0F\x2A")
+        self._modrm_reg_reg(dst_xmm, src_gpr)
+
+    def cvttss2si_r64(self, dst_gpr: int, src_xmm: int) -> None:
+        self.u8(0xF3)
+        self._emit_rex(1, dst_gpr, 0, src_xmm)
+        self.emit(b"\x0F\x2C")
+        self._modrm_reg_reg(dst_gpr, src_xmm)
+
     def mov_xmm_f32(self, dst_xmm: int, val: float, scratch_gpr: int = RAX) -> None:
         bits = struct.unpack("<I", struct.pack("<f", float(val)))[0]
         if bits == 0:
@@ -873,7 +910,11 @@ OFF_WIN_RECT = OFF_WIN_PT + 8             # 16B
 OFF_WIN_WRITTEN = OFF_WIN_RECT + 16       # 8B
 OFF_WIN_BMI = OFF_WIN_WRITTEN + 8         # 40B
 OFF_WIN_WNDCLASS = OFF_WIN_BMI + 40       # 80B
-RT_DATA_TOTAL_FIXED = OFF_WIN_WNDCLASS + 80
+RT_DATA_BASE_END = OFF_WIN_WNDCLASS + 80
+OFF_FIXED_MODE = RT_DATA_BASE_END + 0
+OFF_CSP_DEPTH = RT_DATA_BASE_END + 4
+OFF_LOCALS = RT_DATA_BASE_END + 16
+RT_DATA_TOTAL_FIXED = OFF_LOCALS + 1024
 
 
 # ---------------------------------------------------------------------------
@@ -922,6 +963,7 @@ def _detect_color_hint(prog: ucat.UcatProgram) -> bool:
             ucat.OP_SET_RGB, ucat.OP_RECT, ucat.OP_BOX,
             ucat.OP_LINE, ucat.OP_CIRCLE, ucat.OP_WPRINT_STR, ucat.OP_WPRINT_VAL,
             ucat.OP_CLS, ucat.OP_SET_PACK, ucat.OP_SET_FOG, ucat.OP_SCARE,
+            ucat.OP_TILEMAP, ucat.OP_SPRITE2D,
         ):
             return True
         pc = _next_bc_pc(code, pc)
@@ -935,11 +977,13 @@ def _next_bc_pc(code: bytes, pc: int) -> int:
         ucat.OP_ARY_LOAD, ucat.OP_ARY_STORE, ucat.OP_ARY_LOAD2D, ucat.OP_ARY_STORE2D,
         ucat.OP_CR_BLOCK, ucat.OP_PRINT_VAR, ucat.OP_KEY, ucat.OP_SCREEN_TARGET,
         ucat.OP_WPRINT_VAL, ucat.OP_CIRCLE, ucat.OP_SOUND, ucat.OP_INPUT_VAL,
+        ucat.OP_ENTER_ARGS, ucat.OP_LOAD_LOCAL, ucat.OP_STORE_LOCAL, ucat.OP_SPRITE2D,
     ):
         return pc + 2
     if op in (
         ucat.OP_PRINT_STR, ucat.OP_JMP, ucat.OP_JZ, ucat.OP_CALL,
         ucat.OP_UWC_JMP, ucat.OP_UWC_CALL, ucat.OP_RAYCAST,
+        ucat.OP_TILEMAP, ucat.OP_MML, ucat.OP_COMM_BUF,
     ):
         return pc + 3
     if op in (ucat.OP_SYSCALL, ucat.OP_WPRINT_STR):
@@ -1908,6 +1952,8 @@ def _emit_win32_pe_helpers(a: X64Asm, color_hint: bool, sfx_wav_labels: Dict[int
         a.call_rip("IAT_SetWindowTextA")
         a.label("rt_ps_done")
         a.mov_mem32_i32(R15, OFF_SCREEN_TARGET, 3)
+        a.mov_mem32_i32(R15, OFF_FIXED_MODE, 0)
+        a.mov_mem32_i32(R15, OFF_CSP_DEPTH, 0)
         a.pop_r64(RSI)
         a.pop_r64(RBX)
         leave_aligned()
@@ -2273,9 +2319,13 @@ def _emit_program_x64(
     pc_scan = 0
     while pc_scan < len(code):
         op_scan = code[pc_scan]
-        if is_pe_exe and op_scan in (ucat.OP_RAYCAST, ucat.OP_SPRITE3D, ucat.OP_BLIT2D, ucat.OP_SET_PACK, ucat.OP_SET_FOG, ucat.OP_SCARE):
+        if is_pe_exe and op_scan in (
+            ucat.OP_RAYCAST, ucat.OP_SPRITE3D, ucat.OP_BLIT2D,
+            ucat.OP_SET_PACK, ucat.OP_SET_FOG, ucat.OP_SCARE,
+            ucat.OP_TILEMAP, ucat.OP_SPRITE2D,
+        ):
             raise ucat.UcatCompileError(
-                "2.5D PPU / Asset Pack opcodes (Rc/Sp/Bl/#pack/#fog/#scare) require `--target c-aot` (native x64 covers core + v4 graphics/sound)",
+                "2D/2.5D PPU / Asset Pack opcodes (Rc/Sp/Bl/#pack/#fog/#scare/#tilemap/#sprite2d) require JIT / NativeSiliconRunner or `--target c-aot`",
                 1, 1,
             )
         pc_scan = _next_bc_pc(code, pc_scan)
@@ -2297,6 +2347,13 @@ def _emit_program_x64(
         a.mov_mem_r64(R15, OFF_STRINGS_PTR, RAX)
         a.lea_r64_rip(RAX, "DATA_ARY_POOL")
         a.mov_mem_r64(R15, OFF_ARY_PTR, RAX)
+        for ary in prog.arrays:
+            for d_i, dv in enumerate(ary.init_data):
+                ibits = struct.unpack("<i", struct.pack("<f", float(dv)))[0]
+                if ibits != 0:
+                    a.mov_mem32_i32(RAX, (ary.base + d_i) * 4, ibits)
+        a.mov_mem32_i32(R15, OFF_FIXED_MODE, 0)
+        a.mov_mem32_i32(R15, OFF_CSP_DEPTH, 0)
         a.lea_r64_rip(RAX, "DATA_FB")
         a.mov_mem_r64(R15, OFF_FB_PTR, RAX)
         a.mov_mem32_i32(R15, OFF_IS_JIT, 0)
@@ -2308,6 +2365,8 @@ def _emit_program_x64(
         a.mov_mem32_i32(R15, OFF_DRAW_ARGB, -1)
         a.mov_mem32_i32(R15, OFF_BG_ARGB, -16777216)
         a.mov_mem32_i32(R15, OFF_SCREEN_TARGET, 3)
+        a.mov_mem32_i32(R15, OFF_FIXED_MODE, 0)
+        a.mov_mem32_i32(R15, OFF_CSP_DEPTH, 0)
         # Seed RNG from hardware RDTSC
         a.rdtsc()
         a.or_r32_r32(RAX, RAX)
@@ -2355,6 +2414,8 @@ def _emit_program_x64(
         a.mov_mem32_i32(R15, OFF_DRAW_ARGB, -1)
         a.mov_mem32_i32(R15, OFF_BG_ARGB, -16777216)
         a.mov_mem32_i32(R15, OFF_SCREEN_TARGET, 3)
+        a.mov_mem32_i32(R15, OFF_FIXED_MODE, 0)
+        a.mov_mem32_i32(R15, OFF_CSP_DEPTH, 0)
         a.rdtsc()
         a.mov_mem_r32(R15, OFF_RNG_STATE, RAX)
         a.xorps(XMM12, XMM12)
@@ -2765,13 +2826,134 @@ def _emit_program_x64(
 
         elif op == ucat.OP_CALL:
             target = struct.unpack_from("<H", code, pc + 1)[0]
+            a.mov_r32_mem(RAX, R15, OFF_CSP_DEPTH)
+            a.add_r64_i32(RAX, 1)
+            a.mov_mem_r32(R15, OFF_CSP_DEPTH, RAX)
             a.call(f"uc_{target}")
+            a.mov_r32_mem(RAX, R15, OFF_CSP_DEPTH)
+            a.sub_r64_i32(RAX, 1)
+            a.mov_mem_r32(R15, OFF_CSP_DEPTH, RAX)
             a.note(ns, f"@{pc:04X} CALL -> {target:04X}")
             pc += 3
 
         elif op == ucat.OP_RET:
             a.ret()
             a.note(ns, f"@{pc:04X} RET")
+            pc += 1
+
+        elif op == ucat.OP_ENTER_ARGS:
+            argc = min(8, code[pc + 1])
+            if argc > 0:
+                a.mov_r32_mem(RAX, R15, OFF_CSP_DEPTH)
+                a.and_r32_i32(RAX, 31)
+                a.shl_r32_i8(RAX, 3)
+                for ai in range(argc - 1, -1, -1):
+                    a.ucat_pop_xmm(XMM0)
+                    a.movss_idx4_xmm(R15, RAX, OFF_LOCALS + ai * 4, XMM0)
+            a.note(ns, f"@{pc:04X} ENTER_ARGS {argc}")
+            pc += 2
+
+        elif op == ucat.OP_LOAD_LOCAL:
+            slot = code[pc + 1] & 7
+            a.mov_r32_mem(RAX, R15, OFF_CSP_DEPTH)
+            a.and_r32_i32(RAX, 31)
+            a.shl_r32_i8(RAX, 3)
+            a.movss_xmm_idx4(XMM0, R15, RAX, OFF_LOCALS + slot * 4)
+            a.ucat_push_xmm(XMM0)
+            a.note(ns, f"@{pc:04X} LOAD_LOCAL #{slot}")
+            pc += 2
+
+        elif op == ucat.OP_STORE_LOCAL:
+            slot = code[pc + 1] & 7
+            a.ucat_pop_xmm(XMM0)
+            a.mov_r32_mem(RAX, R15, OFF_CSP_DEPTH)
+            a.and_r32_i32(RAX, 31)
+            a.shl_r32_i8(RAX, 3)
+            a.movss_idx4_xmm(R15, RAX, OFF_LOCALS + slot * 4, XMM0)
+            a.note(ns, f"@{pc:04X} STORE_LOCAL #{slot}")
+            pc += 2
+
+        elif op == ucat.OP_SET_FIXED:
+            a.ucat_pop_xmm(XMM0)
+            a.cvttss2si(RAX, XMM0)
+            a.mov_mem_r32(R15, OFF_FIXED_MODE, RAX)
+            a.note(ns, f"@{pc:04X} SET_FIXED")
+            pc += 1
+
+        elif op == ucat.OP_TO_INT:
+            a.ucat_pop_xmm(XMM0)
+            a.cvttss2si(RAX, XMM0)
+            a.cvtsi2ss(XMM0, RAX)
+            a.ucat_push_xmm(XMM0)
+            a.note(ns, f"@{pc:04X} I() int32 trunc")
+            pc += 1
+
+        elif op == ucat.OP_IMUL:
+            a.ucat_pop_xmm(XMM1)
+            a.ucat_pop_xmm(XMM0)
+            a.cvttss2si(RAX, XMM0)
+            a.cvttss2si(RCX, XMM1)
+            a.imul_r32_r32(RAX, RCX)
+            a.cvtsi2ss(XMM0, RAX)
+            a.ucat_push_xmm(XMM0)
+            a.note(ns, f"@{pc:04X} IMUL (i32*i32)")
+            pc += 1
+
+        elif op == ucat.OP_IDIV:
+            a.ucat_pop_xmm(XMM1)
+            a.ucat_pop_xmm(XMM0)
+            a.cvttss2si(RCX, XMM1)
+            a.cmp_r32_i32(RCX, 0)
+            a.jne(f"idiv_ok_{pc}")
+            a.xorps(XMM0, XMM0)
+            a.jmp(f"idiv_dn_{pc}")
+            a.label(f"idiv_ok_{pc}")
+            a.cvttss2si(RAX, XMM0)
+            a.cdq()
+            a.idiv_r32(RCX)
+            a.cvtsi2ss(XMM0, RAX)
+            a.label(f"idiv_dn_{pc}")
+            a.ucat_push_xmm(XMM0)
+            a.note(ns, f"@{pc:04X} IDIV (i32/i32)")
+            pc += 1
+
+        elif op == ucat.OP_QMUL:
+            a.ucat_pop_xmm(XMM1)
+            a.ucat_pop_xmm(XMM0)
+            a.mov_xmm_f32(XMM2, 65536.0, RAX)
+            a.mulss(XMM0, XMM2)
+            a.mulss(XMM1, XMM2)
+            a.cvttss2si_r64(RAX, XMM0)
+            a.cvttss2si_r64(RCX, XMM1)
+            a.imul_r64_r64(RAX, RCX)
+            a.sar_r64_i8(RAX, 16)
+            a.cvtsi2ss_r64(XMM0, RAX)
+            a.divss(XMM0, XMM2)
+            a.ucat_push_xmm(XMM0)
+            a.note(ns, f"@{pc:04X} QMUL (Q16.16 imul64+sar16)")
+            pc += 1
+
+        elif op == ucat.OP_QDIV:
+            a.ucat_pop_xmm(XMM1)
+            a.ucat_pop_xmm(XMM0)
+            a.mov_xmm_f32(XMM2, 65536.0, RAX)
+            a.mulss(XMM0, XMM2)
+            a.mulss(XMM1, XMM2)
+            a.cvttss2si_r64(RCX, XMM1)
+            a.test_r64_r64(RCX, RCX)
+            a.jne(f"qdiv_ok_{pc}")
+            a.xorps(XMM0, XMM0)
+            a.jmp(f"qdiv_dn_{pc}")
+            a.label(f"qdiv_ok_{pc}")
+            a.cvttss2si_r64(RAX, XMM0)
+            a.shl_r64_i8(RAX, 16)
+            a.cqo()
+            a.idiv_r64(RCX)
+            a.cvtsi2ss_r64(XMM0, RAX)
+            a.divss(XMM0, XMM2)
+            a.label(f"qdiv_dn_{pc}")
+            a.ucat_push_xmm(XMM0)
+            a.note(ns, f"@{pc:04X} QDIV (Q16.16 shl16+idiv64)")
             pc += 1
 
         elif op == ucat.OP_SCREEN_TARGET:
@@ -2922,6 +3104,42 @@ def _emit_program_x64(
                 a.xor_r32_r32(R9, R9)
                 a.call("rt_jit_ppu")
             pc += 1
+
+        elif op == ucat.OP_TILEMAP:
+            map_id = code[pc + 1]
+            tiles_id = code[pc + 2]
+            a.ucat_pop_xmm(XMM3)  # opt
+            a.ucat_pop_xmm(XMM2)  # tile_sz
+            a.ucat_pop_xmm(XMM1)  # cam_y
+            a.ucat_pop_xmm(XMM0)  # cam_x
+            if not is_pe_exe:
+                a.movss_mem_xmm(R15, OFF_PPU_ARGS + 0, XMM0)
+                a.movss_mem_xmm(R15, OFF_PPU_ARGS + 4, XMM1)
+                a.movss_mem_xmm(R15, OFF_PPU_ARGS + 8, XMM2)
+                a.movss_mem_xmm(R15, OFF_PPU_ARGS + 12, XMM3)
+                a.mov_r32_i32(RCX, 8)
+                a.mov_r32_i32(R8, map_id)
+                a.mov_r32_i32(R9, tiles_id)
+                a.call("rt_jit_ppu")
+            pc += 3
+
+        elif op == ucat.OP_SPRITE2D:
+            sheet_id = code[pc + 1]
+            a.ucat_pop_xmm(XMM3)  # flags
+            a.ucat_pop_xmm(XMM2)  # size_px
+            a.ucat_pop_xmm(XMM1)  # sy
+            a.ucat_pop_xmm(XMM0)  # sx
+            a.ucat_pop_xmm(XMM4)  # spr_id
+            if not is_pe_exe:
+                a.movss_mem_xmm(R15, OFF_PPU_ARGS + 0, XMM0)
+                a.movss_mem_xmm(R15, OFF_PPU_ARGS + 4, XMM1)
+                a.movss_mem_xmm(R15, OFF_PPU_ARGS + 8, XMM2)
+                a.movss_mem_xmm(R15, OFF_PPU_ARGS + 12, XMM3)
+                a.mov_r32_i32(RCX, 9)
+                a.mov_r32_i32(R8, sheet_id)
+                a.cvttss2si(R9, XMM4)
+                a.call("rt_jit_ppu")
+            pc += 2
 
         elif op == ucat.OP_DSP:
             a.ucat_pop_xmm(XMM1)  # y
@@ -3086,6 +3304,40 @@ def _emit_program_x64(
             a.mov_r32_i32(RCX, mode)
             a.call("rt_sound")
             pc += 2
+
+        elif op == ucat.OP_MML:
+            soff = struct.unpack_from("<H", code, pc + 1)[0]
+            a.mov_r32_i32(RCX, 4)
+            a.mov_r32_i32(RDX, soff)
+            a.xor_r32_r32(R8, R8)
+            a.xor_r32_r32(R9, R9)
+            a.call("rt_sound")
+            a.mov_xmm_f32(XMM12, 1.0, RAX)
+            pc += 3
+
+        elif op == ucat.OP_COMM_BUF:
+            bus = code[pc + 1] & 1
+            aid = code[pc + 2]
+            a.ucat_pop_xmm(XMM2)  # ch
+            a.ucat_pop_xmm(XMM1)  # len_p
+            a.ucat_pop_xmm(XMM0)  # mode
+            if not is_pe_exe:
+                a.movss_mem_xmm(R15, OFF_PPU_ARGS + 0, XMM0)
+                a.movss_mem_xmm(R15, OFF_PPU_ARGS + 4, XMM1)
+                a.movss_mem_xmm(R15, OFF_PPU_ARGS + 8, XMM2)
+                a.mov_r64_mem(RAX, R15, OFF_JIT_SYS_FN)
+                a.test_r64_r64(RAX, RAX)
+                a.je(f"cm_fb_{pc}")
+                a.mov_r32_i32(RDX, 10 + bus)
+                a.mov_r32_i32(R8, aid)
+                a.call("rt_jit_sys")
+                a.jmp(f"cm_dn_{pc}")
+                a.label(f"cm_fb_{pc}")
+                a.mov_xmm_f32(XMM12, 1.0, RAX)
+                a.label(f"cm_dn_{pc}")
+            else:
+                a.mov_xmm_f32(XMM12, 1.0, RAX)
+            pc += 3
 
         elif op == ucat.OP_MUSIC:
             a.ucat_pop_xmm(XMM0)
@@ -3289,7 +3541,7 @@ def build_pe64_exe(prog: ucat.UcatProgram, subsystem: int = 3) -> SiliconBuild:
 
     data_alloc("DATA_RT_STATE", RT_DATA_TOTAL_FIXED, 16)
     data_alloc("DATA_OP_STACK", 4096, 16)
-    data_alloc("DATA_ARY_POOL", 2048 * 4, 16)
+    data_alloc("DATA_ARY_POOL", max(2048, prog.array_pool_used) * 4, 16)
     data_alloc("DATA_FB", RT_MAX_FB_PIXELS * 4, 16)
     data_virtual_size = data_cursor
 
@@ -3438,6 +3690,10 @@ def run_x64_jit(
     rt_buf = (ctypes.c_uint8 * RT_DATA_TOTAL_FIXED)()
     stack_buf = (ctypes.c_float * 1024)()
     ary_buf = (ctypes.c_float * max(2048, ucat.UCAT_MAX_ARRAY_POOL))()
+    for _a in prog.arrays:
+        if _a.init_data:
+            for _di, _dv in enumerate(_a.init_data[:_a.size]):
+                ary_buf[_a.base + _di] = float(_dv)
     fb_buf = (ctypes.c_uint32 * RT_MAX_FB_PIXELS)()
     str_bytes = bytes(prog.string_bytes) if prog.string_bytes else b"\x00"
     str_buf = ctypes.create_string_buffer(str_bytes)
@@ -3548,6 +3804,7 @@ def _detect_uses_ppu(prog: ucat.UcatProgram) -> bool:
         if code[pc] in (
             ucat.OP_BG, ucat.OP_RAYCAST, ucat.OP_SPRITE3D, ucat.OP_BLIT2D,
             ucat.OP_SET_PACK, ucat.OP_SET_FOG, ucat.OP_SCARE,
+            ucat.OP_TILEMAP, ucat.OP_SPRITE2D,
         ):
             return True
         pc = _next_bc_pc(code, pc)
@@ -3588,6 +3845,10 @@ class NativeSiliconRunner:
 
         pool_len = max(2048, ucat.UCAT_MAX_ARRAY_POOL)
         self._ary_np = np.zeros(pool_len, dtype=np.float32)
+        for a_info in prog.arrays:
+            if a_info.init_data:
+                n_init = min(len(a_info.init_data), a_info.size, pool_len - a_info.base)
+                self._ary_np[a_info.base:a_info.base + n_init] = a_info.init_data[:n_init]
         self.host.ary_pool = self._ary_np
 
         a = X64Asm()
@@ -3642,6 +3903,9 @@ class NativeSiliconRunner:
 
     def _rf32(self, off: int) -> float:
         return float(ctypes.c_float.from_address(self._rt_addr + off).value)
+
+    def _wf32(self, off: int, val: float) -> None:
+        ctypes.c_float.from_address(self._rt_addr + off).value = float(val)
 
     def _init_callbacks(self) -> None:
         h = self.host
@@ -3706,6 +3970,11 @@ class NativeSiliconRunner:
                 h.music_track = int(a0)
                 h.audio_events.append(("mus", int(a0)))
                 h.syscalls.append(f"#mus({int(a0)})")
+            elif mode == 4:
+                mml_txt = h._read_str(int(a0))
+                h.mml_active = mml_txt.strip().lower() not in ("stop", "off", "")
+                h.audio_events.append(("mml", mml_txt))
+                h.syscalls.append(f"#mml({mml_txt!r})")
 
         @ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_int, ctypes.POINTER(ctypes.c_float), ctypes.c_int)
         def cb_ppu(_ctx, cmd, args, packed):
@@ -3741,6 +4010,14 @@ class NativeSiliconRunner:
                 )
             elif cmd == 7:  # #scare(uid, sx, sy, opt)
                 h._sp_scare(int(args[0]), int(args[1]), int(args[2]), int(args[3]))
+            elif cmd == 8:  # #tilemap(map, tiles, cam_x, cam_y, tile_sz, opt)
+                mid = packed & 0xFFFF
+                tid = (packed >> 16) & 0xFFFF
+                h._ppu_tilemap(mid, tid, float(args[0]), float(args[1]), int(args[2]), int(args[3]))
+            elif cmd == 9:  # #sprite2d(sheet, id, sx, sy, size_px, flags)
+                sid = packed & 0xFFFF
+                spr_id = (packed >> 16) & 0xFFFF
+                h._ppu_sprite2d(sid, spr_id, float(args[0]), float(args[1]), int(args[2]), int(args[3]))
 
         @ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_int, ctypes.POINTER(ctypes.c_int32), ctypes.c_void_p)
         def cb_draw(_ctx, op, args, ptr):
@@ -3797,6 +4074,13 @@ class NativeSiliconRunner:
 
         @ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_int, ctypes.c_int)
         def cb_sys(_ctx, sys_id, str_off):
+            if sys_id in (10, 11):
+                c_mode = int(self._rf32(OFF_PPU_ARGS + 0))
+                c_len = int(self._rf32(OFF_PPU_ARGS + 4))
+                c_ch = int(self._rf32(OFF_PPU_ARGS + 8))
+                h._handle_comm_buf(sys_id - 10, str_off, c_mode, c_len, c_ch)
+                self._wf32(OFF_TEMP_REGS + 0, h.regs[0])
+                return
             n_val = self._rf32(OFF_TEMP_REGS + 0)
             x_val = self._rf32(OFF_TEMP_REGS + 4)
             y_val = self._rf32(OFF_TEMP_REGS + 8)
@@ -4133,7 +4417,15 @@ def translate_to_ez80(prog: ucat.UcatProgram) -> SiliconBuild:
     lines.append("ucat_saved_sp:\n\tdl 0")
     lines.append("ucat_state:\n\trb 64")
     for ary in prog.arrays:
-        lines.append(f"ucat_ary_{ary.name}:\n\trb {ary.size * 4}")
+        if ary.init_data:
+            lines.append(f"ucat_ary_{ary.name}: ; #DATA ROM table ({ary.dim_x}x{ary.dim_y})")
+            vals = list(ary.init_data) + [0.0] * max(0, ary.size - len(ary.init_data))
+            for idx in range(0, len(vals), 4):
+                chunk = vals[idx:idx + 4]
+                hx = ", ".join(f"${struct.unpack('<I', struct.pack('<f', float(v)))[0]:08X}" for v in chunk)
+                lines.append(f"\tdd {hx}")
+        else:
+            lines.append(f"ucat_ary_{ary.name}:\n\trb {ary.size * 4}")
     if prog.string_bytes:
         sraw = bytes(prog.string_bytes)
         pos = 0
@@ -4196,6 +4488,8 @@ def translate_to_c_aot(prog: ucat.UcatProgram) -> SiliconBuild:
         "",
         "static float reg_n = 0.0f, reg_x = 0.0f, reg_y = 0.0f, reg_z = 0.0f;",
         f"static float ary_pool[{max(1, prog.array_pool_used)}];",
+        "static float local_frames[32 * 8];",
+        "static int fixed_mode = 0, mml_active = 0;",
         "static uint32_t fb_argb[UCAT_DISP_CW * UCAT_DISP_CH];",
         "static float sp_stack[128];",
         "static int sp_top = 0;",
@@ -4232,7 +4526,11 @@ def translate_to_c_aot(prog: ucat.UcatProgram) -> SiliconBuild:
         "    (void)reg_n; (void)reg_x; (void)reg_y; (void)reg_z; (void)ary_pool; (void)fb_argb;",
         "    (void)last_x; (void)last_y; (void)text_x; (void)text_y; (void)draw_argb; (void)bg_argb;",
         "    (void)rng_state; (void)last_key; (void)mouse_x; (void)mouse_y; (void)screen_target;",
+        "    (void)local_frames; (void)fixed_mode; (void)mml_active;",
     ]
+    for ary in prog.arrays:
+        for d_i, dv in enumerate(ary.init_data):
+            lines.append(f"    ary_pool[{ary.base + d_i}] = {float(dv):.9g}f;")
 
     # Pre-scan exact branch/call targets so zero unused labels trigger -Wunused-label
     targets = set()
@@ -4403,6 +4701,52 @@ def translate_to_c_aot(prog: ucat.UcatProgram) -> SiliconBuild:
         elif op == ucat.OP_RAND:
             lines.append("    a = popf(); pushf((a >= 1.0f) ? (float)(aot_rand32() % (uint32_t)a) : ((float)(aot_rand32() & 0xFFFFU) / 65536.0f));")
             pc += 1
+        elif op == ucat.OP_SET_FIXED:
+            lines.append("    fixed_mode = (popf() != 0.0f) ? 1 : 0;")
+            pc += 1
+        elif op == ucat.OP_TO_INT:
+            lines.append("    pushf((float)(int32_t)popf());")
+            pc += 1
+        elif op == ucat.OP_IMUL:
+            lines.append("    b = popf(); a = popf(); pushf((float)(int32_t)((uint32_t)(int32_t)a * (uint32_t)(int32_t)b));")
+            pc += 1
+        elif op == ucat.OP_IDIV:
+            lines.append("    b = popf(); a = popf(); pushf((int32_t)b ? (float)((int32_t)a / (int32_t)b) : 0.0f);")
+            pc += 1
+        elif op == ucat.OP_QMUL:
+            lines.append("    b = popf(); a = popf(); pushf((float)(((int64_t)((double)a * 65536.0) * (int64_t)((double)b * 65536.0)) >> 16) / 65536.0f);")
+            pc += 1
+        elif op == ucat.OP_QDIV:
+            lines.append("    b = popf(); a = popf(); { int64_t qb = (int64_t)((double)b * 65536.0); pushf(qb ? (float)(((int64_t)((double)a * 65536.0) << 16) / qb) / 65536.0f : 0.0f); }")
+            pc += 1
+        elif op == ucat.OP_ENTER_ARGS:
+            argc = min(8, code[pc + 1])
+            for ai in range(argc - 1, -1, -1):
+                lines.append(f"    local_frames[(ret_sp & 31U) * 8U + {ai}U] = popf();")
+            pc += 2
+        elif op == ucat.OP_LOAD_LOCAL:
+            slot = code[pc + 1] & 7
+            lines.append(f"    pushf(local_frames[(ret_sp & 31U) * 8U + {slot}U]);")
+            pc += 2
+        elif op == ucat.OP_STORE_LOCAL:
+            slot = code[pc + 1] & 7
+            lines.append(f"    local_frames[(ret_sp & 31U) * 8U + {slot}U] = popf();")
+            pc += 2
+        elif op == ucat.OP_MML:
+            soff = struct.unpack_from("<H", code, pc + 1)[0]
+            s_mml = read_str(soff)
+            act = 0 if s_mml.strip().lower() in ("stop", "off", "") else 1
+            lines.append(f"    mml_active = {act}; reg_n = (float){act};")
+            pc += 3
+        elif op == ucat.OP_TILEMAP:
+            lines.append("    d = popf(); c = popf(); b = popf(); a = popf();")
+            pc += 3
+        elif op == ucat.OP_SPRITE2D:
+            lines.append("    d = popf(); c = popf(); b = popf(); a = popf(); (void)popf();")
+            pc += 2
+        elif op == ucat.OP_COMM_BUF:
+            lines.append("    c = popf(); b = popf(); a = popf(); reg_n = 1.0f;")
+            pc += 3
         else:
             if op in (ucat.OP_UH, ucat.OP_UV):
                 lines.append("    b = popf(); a = popf();")
@@ -4615,6 +4959,60 @@ def run_self_tests() -> int:
         assert res_gui_jit["fb"][10 * RT_DISP_CW + 10] != 0
         print("  [PASS] x64-jit Win64 RGB framebuffer & audio callback verification")
 
+        v6_pe_src = (
+            "#fixed(on)\n"
+            "#DATA(tbl) { 10, 20, -5, 42 }\n"
+            "X = #qmul(V(1.5), V(2.0)) W #qdiv(V(9), V(2))\n"
+            "Y = I(V(3.9)) W #imul(V(4), V(5)) W #idiv(V(17), V(3))\n"
+            "Z = V(0)\n"
+            "J(accum(V(4), V(10)))\n"
+            "Z = Z W tbl[2] W tbl[3]\n"
+            "#screen E(X)\n#screen E(Y)\n#screen E(Z)\n"
+            "#halt\n"
+            "@accum(cnt, step)\n"
+            "    (cnt Bt V(0)) If(\n"
+            "        Z = Z W step\n"
+            "        J(accum(cnt A V(1), step))\n"
+            "    )\n"
+            "@end\n"
+        )
+        v6_pe_build = compile_to_silicon(v6_pe_src, target="x64-exe", subsystem=3)
+        with tempfile.TemporaryDirectory() as td6:
+            v6_exe = os.path.join(td6, "v6_silicon.exe")
+            with open(v6_exe, "wb") as f:
+                f.write(v6_pe_build.output_bytes)
+            proc_v6 = subprocess.run([v6_exe], capture_output=True, text=True, timeout=15)
+            assert proc_v6.returncode == 0, (proc_v6.returncode, proc_v6.stderr)
+            v6_out = [ln.strip() for ln in proc_v6.stdout.strip().splitlines() if ln.strip()]
+            assert v6_out == ["7.500", "28", "77"], v6_out
+        print(f"  [PASS] standalone UCAT v6 (Fixed+Q16+#DATA+Recursion) PE64 .exe executed natively! ({len(v6_pe_build.output_bytes)} bytes)")
+
+        v6_runner_src = (
+            "#DATA(lvl) X=V(6) Y=V(4) {\n"
+            "  0,0,0,0,0,0, 0,4,0,0,8,0, 2,2,2,0,2,2, 1,1,1,6,1,1\n"
+            "}\n"
+            "#DATA(tx) { 11, 22, 33, 99 }\n"
+            "#ARY(rx) X=V(4) Y=V(1)\n"
+            "#tilemap(lvl, lvl, V(0), V(0), V(16), V(0))\n"
+            "#sprite2d(lvl, V(6), V(40), V(16), V(16), V(20))\n"
+            "#mml(\"t145 @0 l8 o4 c e g ; @2 l4 o2 c g\")\n"
+            "#net(0, rx, V(17788), V(0))\n"
+            "#net(1, tx, V(4), V(17788))\n"
+            "#net(2, rx, V(4), V(17788))\n"
+            "Z = N W rx[3]\n"
+            "#net(3, rx, V(17788), V(0))\n"
+            "U\n#halt\n"
+        )
+        v6_r = NativeSiliconRunner(ucat.compile_ucat(v6_runner_src), hd_mode=False, no_sleep=True)
+        try:
+            assert v6_r.run(yield_on_frame=True) in ("FRAME", "OK")
+            assert abs(v6_r.regs[3] - 103.0) < 1e-4, v6_r.regs
+            assert v6_r.display_rgb_fb is not None and int(v6_r.display_rgb_fb.max()) > 0
+            assert v6_r.mml_active
+        finally:
+            v6_r.close()
+        print("  [PASS] Zero-VM Native x64 UCAT v6 (#tilemap + #sprite2d + #mml + #net)")
+
         spooky_p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "examples", "spooky_mansion.ucat")
         if os.path.exists(spooky_p):
             sp_prog = ucat.compile_ucat(open(spooky_p, encoding="utf-8").read())
@@ -4649,6 +5047,10 @@ def run_self_tests() -> int:
     import re as _re
     caot = translate_to_c_aot(prog_algo).source_text
     assert "float reg_n" in caot and "ary_pool" in caot and "switch (" not in caot
+    v6_aot = translate_to_c_aot(ucat.compile_ucat("#DATA(t){1,2,3}\n#fixed(1)\nZ = I(V(3.8))\nJ(fn(V(4)))\n#halt\n@fn(a)\n  N = a W t[2]\n@end\n")).source_text
+    assert "local_frames" in v6_aot and "ary_pool[2] = 3" in v6_aot and "switch (" not in v6_aot
+    v6_ez = translate_to_ez80(ucat.compile_ucat("#DATA(t){1,2}\nX=t[1]\n#halt\n")).source_text
+    assert "ucat_ary_t:" in v6_ez and "dd " in v6_ez
     for chk_c in (caot, translate_to_c_aot(snake_build.program).source_text if os.path.exists(snake_path) else caot):
         used_lbls = set(_re.findall(r"goto (L_[0-9A-F]+);", chk_c))
         def_lbls = set(_re.findall(r"^(L_[0-9A-F]+):;", chk_c, _re.MULTILINE))

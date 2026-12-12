@@ -24,9 +24,9 @@ The exact same `.ucat` codebase runs on bare-metal calculators and in full **108
 - **Official Desktop IDEs ([`ucat_studio.py`](ucat_studio.py) & [`ucat_game_studio.py`](ucat_game_studio.py)):**
   - **UCAT Studio (`UCATStudio.exe`):** Runs on **Zero-VM Native x64 Silicon** by default on 64-bit Windows (`NativeSiliconRunner`), with dual-output simulation (**PC Output** desktop display + **TI-83 Premium CE Emulator** LCD with per-panel **`✕`** buttons & **`? Which #screen`**), live **Corrector**, **`Update`** downloader, strict verifier, single-step disassembler (`F10`), and C `.h` / **`Silicon .EXE`** exporter.
   - **UCAT Game Studio (`UCATGameStudio.exe`):** Native x64 PC 2D/3D Game IDE with True 24-bit RGB graphics (`#rgb` / `#color`), 640x360 HD DOOM, clickable Color Palette Swatches, real-time **Synth Audio & SFX Studio** (`#sfx` / `#tone` / `#mus`), and full Keyboard + Mouse tracking.
-- **Two-Pass Zero-Allocation Compiler & VM ([`ucat.h`](ucat.h) / [`ucat.c`](ucat.c)):**
-  - Full pre-flight validation pass refuses to compile unclosed parentheses `( )`, loops `(( ))`, comments `_..._`, strings `"..."`, blocks `@name...@end`, or undefined labels/arrays.
-  - `75` compact bytecode opcodes (`0x00`–`0x4A`), `4` CPU-register scalars (`N, X, Y, Z`), `#screenti83` / `#screenpc`, `#w` 5x7 bitmap text, `#rect`/`#box`/`#line`/`#circle`/`#disc`/`#cls`, `#rgb`/`#color`, `#sfx`/`#beep`/`#tone`/`#mus`, `#rand`/`#time`/`#mousex`/`#mousey`/`#lastkey`, full keyboard + mouse `IUC(...)`, IRQs (`#IUCAT0/1`), and `O(#cmd)`.
+  - **Two-Pass Zero-Allocation Compiler & VM ([`ucat.h`](ucat.h) / [`ucat.c`](ucat.c)):**
+  - Full pre-flight validation pass refuses to compile unclosed parentheses `( )`, braces `{ }`, loops `(( ))`, comments `_..._`, strings `"..."`, blocks `@name...@end`, or undefined labels/arrays.
+  - `91` compact bytecode opcodes (`0x00`–`0x5A`), `4` CPU-register scalars (`N, X, Y, Z`), **v6 upgrades** (`#fixed`/`I()`/`#qmul`/`#qdiv`/`#imul`/`#idiv`, `@fn(args)` stack-frame subroutines, `#DATA` ROM tables, `#tilemap`/`#sprite2d`, `#mml` polyphonic tracker, `#net`/`#ser` UDP & UART packet buffers), `#screenti83`/`#screenpc`, `#w` 5x7 bitmap text, `#rect`/`#box`/`#line`/`#circle`/`#disc`/`#cls`, `#rgb`/`#color`, `#sfx`/`#beep`/`#tone`/`#mus`, full keyboard + mouse `IUC(...)`, IRQs (`#IUCAT0/1`), and `O(#cmd)`.
 - **TI-83 Plus CE Real-Hardware Ports:**
   - **Snake (`1,079 B` bytecode):** [`ti83ce/bin/UCATSNAK.8xp`](ti83ce/bin/UCATSNAK.8xp) (`examples/snake_ti83ce.ucat`)
   - **DOOM E1M1 256-Color (`7,381 B` bytecode):** [`ti83ce_doom/bin/UCATDOOM.8xp`](ti83ce_doom/bin/UCATDOOM.8xp) (`examples/doom_ti83ce.ucat`) — downscaled `80x50` native 24-bit `12.12` fixed-point renderer for smooth 48 MHz eZ80 speed with crisp `160x20` STBAR HUD (`2x` on `320x240`).
@@ -100,12 +100,12 @@ make -C ti83ce_doom    # Outputs ti83ce_doom/bin/UCATDOOM.8xp
 
 | Category | Commands & Syntax |
 | --- | --- |
-| **Registers & Memory** | `N, X, Y, Z` (CPU registers) · `#ARY(name) X=V(w) Y=V(h)` · `name[i]` / `name[x,y]` · `#De(alias, expr)` · `CRA` · `CR(name)` |
-| **Math & Utility** | `V(val)` · `W` (`+`) · `A` (`-`) · `M` (`*`) · `R` (`/`) · `Mo` (`%`) · `R(x)`/`Sq` · `Si`/`Co`/`Ta` · `Fl` · `Ab` · `#rand(n)` · `#time` |
+| **Registers, ROM & Memory** | `N, X, Y, Z` (CPU registers) · `#ARY(name) X=V(w) Y=V(h)` · `#DATA(tbl) X=V(w) Y=V(h) { ... }` · `name[i]` / `name[x,y]` · `#De(alias, expr)` · `CRA` · `CR(name)` |
+| **Math, Fixed & Utility** | `V(val)` · `W` (`+`) · `A` (`-`) · `M` (`*`) · `R` (`/`) · `Mo` (`%`) · `R(x)`/`Sq` · `I(x)` · `#fixed(on/off)` · `#qmul`/`#qdiv`/`#imul`/`#idiv` · `Si`/`Co`/`Ta` · `Fl` · `Ab` · `#rand(n)` · `#time` |
 | **Logic & Branches** | `E` (`==`) · `Ne` (`!=`) · `St` (`<`) · `Bt` (`>`) · `An` (`&&`) · `Or` (`\|\|`) · `(cond) If( ... )` / `E( ... )` / `If J(lbl)` |
-| **Control Flow** | `@name ... @end` (subroutine) · `@label` (jump target) · `J(name)` (auto call/jump) · `(( ... ))` (main loop) · `#halt` |
-| **Keyboard & Mouse** | `UCW`/`#wait` · `UWC` · `IUC(Key)` (`Up..Right Space Enter Shift Ctrl Alt Tab F1..F12 Click RClick Any A..Z 0..9`) · `#mousex`/`#mousey`/`#lastkey` · `#IUCAT0/1` |
-| **Screen, RGB & Sound** | `#screen`/`#screenti83`/`#screenpc E(...)` · `#w(...)` · `#cls` · `#rgb(r,g,b)` · `#color(name)` · `#rect`/`#box`/`#line`/`#circle`/`#disc` · `DSP/UH/UV/U` · `#sfx`/`#beep`/`#tone`/`#mus` · `Cf/Cl/Bg/Rc/Sp/Bl` · `#pack(id)` · `#fog(d,r,g,b)` · `#scare(id,x,y,o)` |
+| **Control Flow & Frames** | `@fn(a, b) ... @end` (parameterized subroutine) · `J(fn(x, y))` · `@label` · `(( ... ))` (main loop) · `#halt` |
+| **Keyboard, Mouse & Comm** | `UCW`/`#wait` · `UWC` · `IUC(Key)` (`Up..Right Space Enter Shift Ctrl Alt Tab F1..F12 Click RClick Any A..Z 0..9`) · `#mousex`/`#mousey`/`#lastkey` · `#IUCAT0/1` · `#net`/`#ser` |
+| **Screen, 2D, RGB & Music** | `#screen`/`#screenti83`/`#screenpc E(...)` · `#w(...)` · `#cls` · `#rgb(r,g,b)` · `#color(name)` · `#rect`/`#box`/`#line`/`#circle`/`#disc` · `#tilemap` · `#sprite2d` · `DSP/UH/UV/U` · `#mml("...")` · `#sfx`/`#beep`/`#tone`/`#mus` · `Cf/Cl/Bg/Rc/Sp/Bl` |
 | **Hardware Bridge** | `O(#wlan)` · `O(#gpio)` · `O(#i2c)` · `O(#spi)` · `O(#uart)` · `O(#adc)` · `O(#pwm)` · `O(#ble)` · `O(#mus)` · `O(#custom)` |
 | **Comments** | `_anything inside underscores is ignored_` |
 
@@ -124,7 +124,7 @@ make -C ti83ce_doom    # Outputs ti83ce_doom/bin/UCATDOOM.8xp
 - `ucat_tester.py`, `check_ucat.bat` — Core reference Python compiler, disassembler, self-tests & headless verifier
 - `doom_pc.py`, `doom_pc.bat` — PC 1080p HD & Classic Retro Doom runtime + multi-track `O(#mus)` MIDI Jukebox
 - `spooky_pc.py`, `spooky_pc.bat` — **Spooky's Jump Scare Mansion** UCAT v5 True-RGB 1080p HD horror runtime with flashlight fog, room plaques, cutout scares, all 13 specimens & multi-voice stereo PCM audio
-- `examples/` — `snake_ti83ce.ucat`, `doom_ti83ce.ucat`, and `spooky_mansion.ucat`
+- `examples/` — `snake_ti83ce.ucat`, `doom_ti83ce.ucat`, `spooky_mansion.ucat`, and `platformer_v6.ucat` (UCAT v6 2D tilemap/sprite/MML/UDP platformer)
 - `ti83ce/`, `ti83ce_doom/` — CEdev C hardware wrappers & `.8xp` calculator builds
 - `tools/` — `import_spooky_assets.py` (extracts local user-owned Spooky's Steam copy into local ignored pack), `export_precompiled.py`, `fetch_freedoom_assets.py`, `build_doom_assets.py`, `build_logo.py`, `build_exe.py`
 - `assets/` — Official UCAT logo (`ucat_logo.svg/.png/.ico`), `doom_pack.py`, `doom_hd.npz`, and Freedoom BSD-3-Clause source assets (extracted Steam packs stay `.gitignore`d locally)

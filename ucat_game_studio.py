@@ -305,7 +305,7 @@ class UcatGameStudioApp:
         tcol.pack(side=tk.LEFT)
         tk.Label(tcol, text="UCAT GAME STUDIO", fg="#38bdf8", bg="#070a0f", font=("Consolas", 14, "bold")).pack(anchor="w")
         tk.Label(
-            tcol, text="Native x64 Silicon Engine (Zero VM) · True-RGB Color · Synth SFX/Music · Full Keyboard & Mouse",
+            tcol, text="Native x64 Silicon Engine (Zero VM) · v6 Tilemap & MML · True-RGB Color · Synth SFX/Music",
             fg="#7d8590", bg="#070a0f", font=("Segoe UI", 9),
         ).pack(anchor="w")
 
@@ -355,6 +355,7 @@ class UcatGameStudioApp:
             tpl_menu.add_command(label=tname, command=lambda n=tname: self.load_template(n))
         tpl_menu.add_separator()
         for label, fname in (
+            ("Pixel Cat 2D Platformer (v6 Tilemap + MML)", "platformer_v6.ucat"),
             ("Spooky's Mansion (Horror HD)", "spooky_mansion.ucat"),
             ("DOOM E1M1 HD", "doom_ti83ce.ucat"),
             ("TI-83 Snake", "snake_ti83ce.ucat"),
@@ -672,7 +673,7 @@ class UcatGameStudioApp:
             self.editor.tag_remove(tag, "1.0", tk.END)
         rules = [
             ("syn_loop", r"\(\(|\)\)"),
-            ("syn_dir", r"#(?:ARY|De|screenti83|screenpc|screen|IUCAT0|IUCAT1|w|cls|rgb|color|rect|box|line|circle|disc|sfx|beep|tone|mus|rand|time|mousex|mousey|lastkey|halt|stop|wait)\b"),
+            ("syn_dir", r"#(?:ARY|DATA|De|screenti83|screenpc|screen|IUCAT0|IUCAT1|w|cls|rgb|color|rect|box|line|circle|disc|tilemap|sprite2d|mml|net|ser|sfx|beep|tone|mus|fixed|qmul|qdiv|imul|idiv|rand|time|mousex|mousey|lastkey|halt|stop|wait|pack|fog|scare)\b"),
             ("syn_sys", r"#[A-Za-z_][A-Za-z0-9_]*"),
             ("syn_label", r"@(?:end|[A-Za-z][A-Za-z0-9_]*)\b"),
             ("syn_reg", r"\b[NXYZ]\b"),

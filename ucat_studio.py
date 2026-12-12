@@ -37,7 +37,7 @@ import webbrowser
 import ucat_tester as ucat
 import ucat_silicon
 
-STUDIO_VERSION = "v1.3.0"
+STUDIO_VERSION = "v1.4.0"
 GITHUB_RELEASES_API = "https://api.github.com/repos/brunodobai-afk/ucat/releases/latest"
 GITHUB_RELEASES_WEB = "https://github.com/brunodobai-afk/ucat/releases"
 
@@ -138,36 +138,40 @@ TEMPLATES: Dict[str, str] = {
     ),
 }
 
-QUICK_REF_TEXT = """UCAT LANGUAGE COMPLETE REFERENCE (v4) — developed by deepdev
+QUICK_REF_TEXT = """UCAT LANGUAGE COMPLETE REFERENCE (v6) — developed by deepdev
 ========================================================================
 
-1. REGISTERS, ARRAYS & ALIASES
+1. REGISTERS, ARRAYS, #DATA TABLES & ALIASES
   N, X, Y, Z               4 fast CPU-register scalar variables (stored in registers)
-  V(12.5) / -V(4) / 10     Numeric literals (32-bit float; small ints pack to 1 byte)
+  V(12.5) / -V(4) / 10     Numeric literals (32-bit float or Q16.16/int in #fixed mode)
   #ARY(name) X=V(w) Y=V(h) Allocate static 1D/2D array (access name[i] or name[x, y])
+  #DATA(tbl) [X=w Y=h] { } Static compile-time ROM table (0 init bytecode instructions!)
   #De(alias, expr)         Compile-time macro alias (0 bytes runtime RAM)
   CRA                      Clear All: resets N,X,Y,Z = 0 & clears graphics buffers
   #cls                     Clear graphics buffer & #w cursor ONLY (preserves N,X,Y,Z!)
   CR(name) / CR(J_name)    Wipe function block from bytecode RAM (OP_CLEARED + OP_NOP)
   _comment text_           Comment between underscores (no '_' inside comment text)
 
-2. MATH, RANDOM & TIME (Precedence: *,/,Mo > +,- > E,Ne,St,Bt > An > Or)
+2. MATH, FIXED-POINT (v6), RANDOM & TIME
   W / A / M / R / Mo       Add (+) / Subtract (-) / Multiply (*) / Divide (/) / Modulo (%)
-  R(x) / Sq(x)             Square root (negative domain guarded at runtime)
+  R(x) / Sq(x) / I(x)      Square root (negative domain guarded) / Truncate to integer
   Si(x) Co(x) Ta(x)        Sine, Cosine, Tangent (radians)
   Fl(x) Ab(x) -x           Floor, Absolute value, Unary negation
+  #fixed(on/off)           Switch integer/Q16.16 fast math mode (1=on, 0=off)
+  #qmul(a,b) / #qdiv(a,b)  Q16.16 fixed-point multiply / divide
+  #imul(a,b) / #idiv(a,b)  Fast exact 32-bit integer multiply / divide
   #rand(max)               Random int 0..max-1 (or 0.0..1.0 float if max=0)
   #time                    Elapsed VM milliseconds
 
-3. LOGIC & CONTROL FLOW
+3. LOGIC, SUBROUTINE FRAMES (v6) & CONTROL FLOW
   E / Ne / St / Bt         Equal (==) / Not Equal (!=) / Smaller (<) / Bigger (>)
   An / Or                  Logical AND / Logical OR
   (cond) If( ... )         Conditional block (or E(...) / If J(lbl) / E J(lbl))
-  @name ... @end           Subroutine block (J(name) emits OP_CALL and returns via @end)
-  @label                   Jump label (J(label) emits OP_JMP)
+  @fn(a, b) ... @end       Parameterized subroutine + local stack frame (up to 8 args!)
+  J(fn(x, y)) / J(label)   Call @fn(a,b) with frame args or jump to @label
   (( ... ))                Main infinite loop scope · #halt stops program cleanly
 
-4. FULL KEYBOARD, MOUSE & INTERRUPTS
+4. FULL KEYBOARD, MOUSE, INTERRUPTS & HARDWARE COMM (v6)
   UCW(ms) / #wait(ms)      Sleep ms (services timers & IRQs in <=10ms slices)
   UWC(ms) E J(name)        Schedule non-blocking timed jump or call
   IUC(Key)                 1 if pressed: Up Down Left Right Enter Space Esc Back Del Ins
@@ -176,9 +180,11 @@ QUICK_REF_TEXT = """UCAT LANGUAGE COMPLETE REFERENCE (v4) — developed by deepd
   #mousex / #mousey        Logical pointer X/Y coordinates inside screen canvas
   #lastkey                 Key code of most recently pressed keyboard/mouse input
   #IUCAT0 / #IUCAT1        Hardware interrupt handlers (#IUCAT0 J(fn) or inline @end)
+  #net(op,ary,n,ch)        UDP/WLAN socket I/O (op 0=bind, 1=send, 2=recv, 3=close)
+  #ser(op,ary,n,ch)        UART/Serial buffer I/O into #ARY slice
   O(#cmd)                  Hardware HAL bridge (#wlan #gpio #i2c #spi #uart #adc #pwm #ble #mus)
 
-5. SCREEN TARGETS, BITMAP WRITER, TRUE RGB COLORS & SOUND
+5. SCREEN, 2D TILEMAP/SPRITES (v6), TRUE RGB & MML MUSIC
   #screen E(text or var)   Print to BOTH TI-83 & PC console outputs
   #screenti83 E(text/var)  Print EXCLUSIVELY to the TI-83 CE screen
   #screenpc E(text/var)    Print EXCLUSIVELY to the PC screen
@@ -187,11 +193,13 @@ QUICK_REF_TEXT = """UCAT LANGUAGE COMPLETE REFERENCE (v4) — developed by deepd
   #line(x0, y0, x1, y1)    Draw arbitrary-angle Bresenham line
   #rect(x,y,w,h) / #box()  Draw filled rectangle / outline box
   #circle(cx,cy,r) / #disc Draw outline circle / filled disc
+  #tilemap(m,t,cx,cy,s,f)  Fast 2D scrolling hardware tilemap blit
+  #sprite2d(sh,id,x,y,s,f) Flipped/scaled 2D sprite blit (flags: 1=HFlip, 2=VFlip)
   #rgb(r, g, b)            True 24-bit color (16.7M RGB on PC + PLAYPAL mapped on TI-83)
   #color(name)             Named colors: red green blue cyan yellow orange purple pink lime gold...
-  #sfx(1..8)               Arcade synth SFX (1=Laser 2=Coin 3=Jump 4=Boom 5=Hit 6=Powerup 7=Fanfare 8=Blip)
+  #mml("t140 o4 c e ; ...") Polyphonic MML chiptune sequencer (; separates voices, ""=stop)
+  #sfx(1..8) / #mus(track) Arcade synth SFX (1..8) / Preset chiptune track (0=stop)
   #beep(f, ms) / #tone(f,ms,w) Play synth wave (0=Square 1=Saw 2=Tri 3=Sine 4=Noise)
-  #mus(track)              Play/stop background chiptune/MIDI track (0 = stop)
   Cf / Cl / Bg / Rc / Sp / Bl  256-color Doom PLAYPAL PPU & raycaster
 """
 
@@ -226,6 +234,17 @@ ALL_DIRECTIVE_SUGGESTIONS: List[Tuple[str, str, int, str]] = [
     ("#mousey", "#mousey", 0, "Mouse cursor Y coordinate"),
     ("#lastkey", "#lastkey", 0, "Most recent key pressed"),
     ("#ARY(...)", "#ARY(arr) X=V(16) Y=V(1)", 0, "Declare 1D/2D array"),
+    ("#DATA(...)", "#DATA(tbl) X=V(4) Y=V(1) {\n  1, 2, 3, 4\n}", 0, "Static compile-time ROM data table (zero init code)"),
+    ("#fixed(on)", "#fixed(on)", 0, "Enable integer / Q16.16 fast math mode"),
+    ("#qmul(a,b)", "#qmul(X, Y)", 0, "Q16.16 fixed-point multiply"),
+    ("#qdiv(a,b)", "#qdiv(X, Y)", 0, "Q16.16 fixed-point divide"),
+    ("#imul(a,b)", "#imul(X, Y)", 0, "Fast exact integer multiply"),
+    ("#idiv(a,b)", "#idiv(X, Y)", 0, "Fast exact integer divide"),
+    ("#tilemap(...)", "#tilemap(lvl, 0, 0, 0, 16, 0)", 0, "Scrollable 2D tilemap blitter"),
+    ("#sprite2d(...)", "#sprite2d(0, 1, 64, 64, 16, 0)", 0, "2D sprite blitter (flags: 1=HFlip, 2=VFlip)"),
+    ("#mml(\"...\")", "#mml(\"t140 o4 c e g\")", 2, "Polyphonic MML chiptune music sequence"),
+    ("#net(...)", "#net(1, pkt, 4, 17777)", 0, "UDP/WLAN packet buffer I/O (0=bind,1=send,2=recv)"),
+    ("#ser(...)", "#ser(1, pkt, 4, 0)", 0, "UART/Serial packet buffer I/O"),
     ("#De(...)", "#De(name, arr[0])", 0, "Compile-time macro alias"),
     ("#IUCAT0", "#IUCAT0\n    \n@end", 5, "Hardware interrupt vector 0"),
     ("#IUCAT1", "#IUCAT1\n    \n@end", 5, "Hardware interrupt vector 1"),
@@ -798,9 +817,12 @@ def verify_ucat_program(source: str) -> VerificationReport:
         ucat.OP_PUSH_I8, ucat.OP_ARY_LOAD, ucat.OP_ARY_STORE, ucat.OP_ARY_LOAD2D,
         ucat.OP_ARY_STORE2D, ucat.OP_CR_BLOCK, ucat.OP_PRINT_VAR, ucat.OP_KEY,
         ucat.OP_SCREEN_TARGET, ucat.OP_WPRINT_VAL, ucat.OP_CIRCLE, ucat.OP_SOUND, ucat.OP_INPUT_VAL,
+        ucat.OP_ENTER_ARGS, ucat.OP_LOAD_LOCAL, ucat.OP_STORE_LOCAL, ucat.OP_SPRITE2D,
     }
-    THREE_BYTE_OPS = {ucat.OP_PRINT_STR, ucat.OP_UWC_JMP, ucat.OP_UWC_CALL, ucat.OP_JMP,
-                      ucat.OP_JZ, ucat.OP_CALL, ucat.OP_RAYCAST}
+    THREE_BYTE_OPS = {
+        ucat.OP_PRINT_STR, ucat.OP_UWC_JMP, ucat.OP_UWC_CALL, ucat.OP_JMP,
+        ucat.OP_JZ, ucat.OP_CALL, ucat.OP_RAYCAST, ucat.OP_TILEMAP, ucat.OP_COMM_BUF, ucat.OP_MML,
+    }
 
     while pc < n:
         op = code[pc]
@@ -825,13 +847,18 @@ def verify_ucat_program(source: str) -> VerificationReport:
             pc += 4
             continue
         elif op in TWO_BYTE_OPS:
-            if op in (ucat.OP_WPRINT_VAL, ucat.OP_CIRCLE):
+            if op in (ucat.OP_WPRINT_VAL, ucat.OP_CIRCLE, ucat.OP_SPRITE2D):
                 has_draw_cmd = True
+                if op == ucat.OP_SPRITE2D:
+                    has_color_ppu = True
             if op == ucat.OP_CR_BLOCK and pc + 1 < n:
                 cleared_pcs.append((pc, code[pc + 1]))
             pc += 2
             continue
         elif op in THREE_BYTE_OPS:
+            if op == ucat.OP_TILEMAP:
+                has_draw_cmd = True
+                has_color_ppu = True
             if op in (ucat.OP_JMP, ucat.OP_UWC_JMP, ucat.OP_UWC_CALL, ucat.OP_CALL) and pc + 2 < n:
                 tgt = int.from_bytes(code[pc + 1:pc + 3], "little")
                 called_or_jumped_pcs.add(tgt)
@@ -956,12 +983,31 @@ def export_precompiled_header(prog: ucat.UcatProgram, prefix: str = "ucat_app") 
     lines.extend([
         "};",
         "",
-        f"typedef struct {prefix}_ary_snap {{ uint16_t base, size, dim_x, dim_y; }} {prefix}_ary_snap_t;",
+        f"typedef struct {prefix}_ary_snap {{ uint16_t base, size, dim_x, dim_y, init_off, init_count; }} {prefix}_ary_snap_t;",
     ])
-    if prog.arrays:
-        lines.append(f"static const {prefix}_ary_snap_t k_{prefix}_arys[{len(prog.arrays)}] = {{")
-        for a in prog.arrays:
-            lines.append(f"    {{ {a.base}U, {a.size}U, {a.dim_x}U, {a.dim_y}U }},")
+    init_vals = []
+    ary_snaps = []
+    for a in prog.arrays:
+        idata = list(getattr(a, "init_data", []) or [])
+        if idata:
+            off = len(init_vals)
+            init_vals.extend(idata)
+            ary_snaps.append((a.base, a.size, a.dim_x, a.dim_y, off, len(idata)))
+        else:
+            ary_snaps.append((a.base, a.size, a.dim_x, a.dim_y, 0, 0))
+    if ary_snaps:
+        lines.append(f"static const {prefix}_ary_snap_t k_{prefix}_arys[{len(ary_snaps)}] = {{")
+        for base, sz, dx, dy, ioff, icnt in ary_snaps:
+            lines.append(f"    {{ {base}U, {sz}U, {dx}U, {dy}U, {ioff}U, {icnt}U }},")
+        lines.append("};")
+    if init_vals:
+        lines.append(f"static const ucat_num_t k_{prefix}_init_data[{len(init_vals)}] = {{")
+        for i in range(0, len(init_vals), 12):
+            chunk = ", ".join(
+                f"(ucat_num_t){int(v)}" if float(v).is_integer() else f"(ucat_num_t){float(v):.9g}f"
+                for v in init_vals[i:i + 12]
+            )
+            lines.append("    " + chunk + ",")
         lines.append("};")
     lines.extend([
         "",
@@ -974,15 +1020,22 @@ def export_precompiled_header(prog: ucat.UcatProgram, prefix: str = "ucat_app") 
         f"    prog->array_count = {len(prog.arrays)}U;",
         f"    prog->array_pool_used = {prog.array_pool_used}U;",
     ])
-    if prog.arrays:
+    if ary_snaps:
         lines.extend([
             "    uint8_t i;",
-            f"    for (i = 0U; i < {len(prog.arrays)}U; i++) {{",
-            f"        prog->arrays[i].base  = k_{prefix}_arys[i].base;",
-            f"        prog->arrays[i].size  = k_{prefix}_arys[i].size;",
-            f"        prog->arrays[i].dim_x = k_{prefix}_arys[i].dim_x;",
-            f"        prog->arrays[i].dim_y = k_{prefix}_arys[i].dim_y;",
+            f"    for (i = 0U; i < {len(ary_snaps)}U; i++) {{",
+            f"        prog->arrays[i].base       = k_{prefix}_arys[i].base;",
+            f"        prog->arrays[i].size       = k_{prefix}_arys[i].size;",
+            f"        prog->arrays[i].dim_x      = k_{prefix}_arys[i].dim_x;",
+            f"        prog->arrays[i].dim_y      = k_{prefix}_arys[i].dim_y;",
+            f"        prog->arrays[i].init_off   = k_{prefix}_arys[i].init_off;",
+            f"        prog->arrays[i].init_count = k_{prefix}_arys[i].init_count;",
             "    }",
+        ])
+    if init_vals:
+        lines.extend([
+            f"    memcpy(prog->init_data, k_{prefix}_init_data, sizeof(k_{prefix}_init_data));",
+            f"    prog->init_data_used = (uint16_t){len(init_vals)}U;",
         ])
     lines.extend([
         f"    prog->isr_pc[0] = 0x{prog.isr_pc[0]:04X}U;",
@@ -1004,7 +1057,7 @@ class UcatStudioApp:
 
     SYNTAX_KW = (
         r"\b(?:CRA|CR|DSP|UH|UV|UCW|UWC|IUC|Mo|Si|Co|Ta|Sq|Fl|Ab|Ne|St|Bt|An|Or|If|"
-        r"Cf|Cl|Bg|Rc|Sp|Bl|V|W|A|M|R|E|U|J|O)\b"
+        r"Cf|Cl|Bg|Rc|Sp|Bl|I|V|W|A|M|R|E|U|J|O)\b"
     )
 
     def __init__(self, root, initial_file: Optional[str] = None):
@@ -1124,12 +1177,15 @@ class UcatStudioApp:
         snake_p = os.path.join(EXAMPLES_DIR, "snake_ti83ce.ucat")
         doom_p = os.path.join(EXAMPLES_DIR, "doom_ti83ce.ucat")
         spooky_p = os.path.join(EXAMPLES_DIR, "spooky_mansion.ucat")
+        plat_p = os.path.join(EXAMPLES_DIR, "platformer_v6.ucat")
         if os.path.exists(snake_p):
             m_ex.add_command(label="TI-83 CE Snake (128x64)", command=lambda: self.load_file(snake_p))
         if os.path.exists(doom_p):
             m_ex.add_command(label="TI-83 CE DOOM E1M1 (256-Color PPU)", command=lambda: self.load_file(doom_p))
         if os.path.exists(spooky_p):
             m_ex.add_command(label="Spooky's Jump Scare Mansion (True-RGB)", command=lambda: self.load_file(spooky_p))
+        if os.path.exists(plat_p):
+            m_ex.add_command(label="Pixel Cat 2D Platformer (v6 Tilemap + MML)", command=lambda: self.load_file(plat_p))
         mb.add_cascade(label="Examples", menu=m_ex)
 
         m_run = tk.Menu(mb, tearoff=0, bg="#080b10", fg="#c9d1d9", activebackground="#141b26", activeforeground="#ffffff")
@@ -1841,7 +1897,7 @@ class UcatStudioApp:
 
         rules = [
             ("syn_loop", r"\(\(|\)\)"),
-            ("syn_dir", r"#(?:ARY|De|screenti83|screenpc|screen|IUCAT0|IUCAT1|w|cls|rgb|color|rect|box|line|circle|disc|sfx|beep|tone|mus|rand|time|mousex|mousey|lastkey|halt|stop|wait)\b"),
+            ("syn_dir", r"#(?:ARY|DATA|De|screenti83|screenpc|screen|IUCAT0|IUCAT1|w|cls|rgb|color|rect|box|line|circle|disc|tilemap|sprite2d|mml|net|ser|sfx|beep|tone|mus|fixed|qmul|qdiv|imul|idiv|rand|time|mousex|mousey|lastkey|halt|stop|wait|pack|fog|scare)\b"),
             ("syn_sys", r"#[A-Za-z_][A-Za-z0-9_]*"),
             ("syn_label", r"@(?:end|[A-Za-z][A-Za-z0-9_]*)\b"),
             ("syn_reg", r"\b[NXYZ]\b"),
@@ -2367,11 +2423,13 @@ def main() -> int:
 
     if args.smoke_test:
         import tkinter as tk
-        for fname in ("snake_ti83ce.ucat", "doom_ti83ce.ucat"):
+        for fname in ("snake_ti83ce.ucat", "doom_ti83ce.ucat", "platformer_v6.ucat"):
             fp = os.path.join(EXAMPLES_DIR, fname)
             with open(fp, "r", encoding="utf-8") as f:
                 rep = verify_ucat_program(f.read())
-            assert rep.ok and rep.prog is not None
+            assert rep.ok and rep.prog is not None, f"{fname} verify failed: {rep.error}"
+        plat_hdr = export_precompiled_header(rep.prog, prefix="plat_v6")
+        assert "init_data" in plat_hdr and "init_count" in plat_hdr
         assert os.path.exists(os.path.join(ASSETS_DIR, "ucat_logo.ico"))
         root = tk.Tk()
         root.withdraw()
@@ -2424,6 +2482,8 @@ def main() -> int:
         assert app.btn_silicon.cget("text") == "Silicon .EXE"
         pe_chk = ucat_silicon.compile_to_silicon("N = V(7) W V(5)\n#screen E(N)\n#halt\n", target="x64-exe")
         assert pe_chk.output_bytes[:2] == b"MZ" and len(pe_chk.native_bytes) > 64
+        v6_src = '#DATA(t) X=V(3) Y=V(1) { 10, 20, 30 }\n@add2(a, b)\nN = a W b\n@end\nJ(add2(t[1], V(5)))\n#screen E(N)\n#halt\n'
+        assert verify_ucat_program(v6_src).ok
         root.update_idletasks()
         app.on_close()
         return 0

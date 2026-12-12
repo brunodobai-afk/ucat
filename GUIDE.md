@@ -83,6 +83,11 @@ In UCAT, `#` is **never** a comment (comments use `_..._`). `#` is exclusively t
 | **`#sfx` / `#beep` / `#tone` / `#mus`** | Synth audio FX (`1..8`), waves (`0..4`), and chiptune/MIDI music | `#sfx(1)` / `#mus(2)` |
 | **`#rand` / `#time` / `#mousex` / `#mousey` / `#lastkey`** | PRNG, millisecond timer, mouse pointer X/Y, last key code | `X = #rand(100)` |
 | **`#ARY(name) X=V(w) Y=V(h)`** | Allocate a static 1D or 2D array | `#ARY(map) X=V(22) Y=V(22)` |
+| **`#DATA(tbl) X=V(w) Y=V(h) { ... }`** | Pack static ROM table into `init_data` (zero init bytecode) | `#DATA(lvl) X=V(4) Y=V(1) { 1, 2, 3, 4 }` |
+| **`#fixed(on/off)` / `#qmul` / `#imul`** | Switch integer/Q16.16 fast math (`I(x)` truncates to int) | `#fixed(on)  X = #qmul(N, V(65536))` |
+| **`#tilemap(...)` / `#sprite2d(...)`** | Fast 2D scrolling tilemap & flipped/scaled sprite blitter | `#tilemap(lvl, 0, cx, 0, 16, 0)` |
+| **`#mml("...")`** | Polyphonic MML chiptune music track (`;` voices) | `#mml("t146 o4 c e g ; o2 c")` |
+| **`#net(...)` / `#ser(...)`** | Non-blocking UDP socket (`#wlan`) or UART packet I/O into `#ARY` | `#net(1, pkt, 4, 17777)` |
 | **`#De(alias, expr)`** | Compile-time macro alias (0 bytes runtime RAM) | `#De(px, state[0])` |
 | **`#IUCAT0` / `#IUCAT1`** | Hardware interrupt vector 0 or 1 | `#IUCAT0 ... @end` |
 | **`O(#command)`** | Hardware bridge call (`switch` hook in C VM) | `O(#gpio)` or `O(#wlan)` |
@@ -290,11 +295,24 @@ Pass 1 parses syntax, collects all `#ARY`, `#De`, `@name`/`@end`, validates bala
 | `UCAT_MAX_NAME_LEN` | `24` chars | Max identifier length |
 | `UCAT_MAX_ARRAYS` | `24` | Max `#ARY` declarations |
 | `UCAT_MAX_ARRAY_POOL` | `2048` floats | Total array pool elements (`1024` on TI DOOM build) |
+| `UCAT_MAX_INIT_DATA` | `2048` items | Compile-time `#DATA` ROM table pool (shared size limit) |
+| `UCAT_MAX_FUNC_ARGS` | `8` args | Maximum parameters on `@fn(a, b, ...)` subroutines |
 | `UCAT_MAX_ALIASES` | `64` | Max `#De` compile-time macros |
 | `UCAT_STACK_SIZE` | `64` items | Operand evaluation stack depth |
-| `UCAT_CALL_STACK_SIZE` | `32` frames | Subroutine/ISR call depth |
+| `UCAT_CALL_STACK_SIZE` | `32` frames | Subroutine/ISR call depth (`UCAT_MAX_LOCAL_SLOTS = 256`) |
 | `UCAT_MAX_TIMERS` | `8` | Simultaneous `UWC` timers |
 | `UCAT_MAX_NESTING` | `16` | Max nested blocks/expressions |
+
+### 3.8 UCAT v6 Features (`#fixed`, `@fn(args)`, `#DATA`, 2D Tilemaps/Sprites, `#mml`, `#net`/`#ser`)
+
+UCAT v6 adds six high-leverage features built for fast TI-83 CE/ESP32 execution and 2D game development (see [`examples/platformer_v6.ucat`](examples/platformer_v6.ucat)):
+
+- **Integer / Fixed-Point Fast Mode:** Toggle `#fixed(on)` / `#fixed(off)` (`1` / `0`), truncate via `I(expr)`, or execute Q16.16 (`#qmul(a, b)`, `#qdiv(a, b)`) and exact integer (`#imul(a, b)`, `#idiv(a, b)`) operations to skip software float math in tight loops.
+- **Parameterized Subroutines & Stack Frames:** Define `@draw_coin(gx, gy, bob) ... @end` (up to `8` parameters) and invoke with `J(draw_coin(X, Y, V(2)))`. Frame locals push/pop cleanly across nested and recursive calls up to `32` frames deep.
+- **Structured ROM Data Tables (`#DATA`):** `#DATA(lvl) X=V(24) Y=V(8) { 0, 1, ... }` packs large tilemaps and palettes into `prog->init_data` with **zero init bytecode instructions**, copied into `#ARY` RAM during `ucat_vm_init`.
+- **2D Tilemap & Flipped Sprite Blitters:** `#tilemap(map_ary, tileset, cam_x, cam_y, tile_sz, flags)` scrolls large 2D levels and `#sprite2d(sheet, spr_id, sx, sy, size_px, flags)` blits sprites with horizontal/vertical flip flags (`1=HFlip`, `2=VFlip`).
+- **Polyphonic MML Chiptune Sequencer:** `#mml("t146 @0 l8 o4 c e g ; @2 l4 o2 c g")` synthesizes multi-voice chiptunes in-source without external audio files (`#mml("")` stops).
+- **Hardware Comm & UDP Packet Buffers:** `#net(op, ary, len_or_port, ch)` (`op`: `0=bind`, `1=send`, `2=recv`, `3=close`) and `#ser(op, ary, len_or_baud, ch)` transfer binary/float slices directly between UCAT arrays and UDP/UART sockets.
 
 ---
 
