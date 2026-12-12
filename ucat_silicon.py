@@ -847,6 +847,7 @@ OFF_TIMERS = 240          # 8 timers * 16 bytes = 128 bytes: {u64 addr, u32 fire
 OFF_TEXT_BUF = 368        # 128 bytes scratch formatting buffer
 OFF_LOG_LAST = 496        # 128 bytes last #screen message
 OFF_SAVED_RSP = 624       # u64: saved RSP for clean JIT exit from OP_HALT
+OFF_MAX_FLUSHES = 632     # i32: clean frame budget limit in JIT mode
 RT_STATE_SIZE = 640
 
 # Shared array offsets in .data (PE64) or Python buffers (JIT)
@@ -1773,7 +1774,17 @@ def _emit_win32_pe_helpers(a: X64Asm, color_hint: bool, sfx_wav_labels: Dict[int
         a.mov_r32_mem(R9, R15, OFF_DISP_H)
         a.mov_r64_mem(RAX, R15, OFF_JIT_FLUSH_FN)
         a.call_reg(RAX)
-        leave_aligned()
+        a.mov_r64_r64(RSP, RBP)
+        a.pop_r64(RBP)
+        a.mov_r32_mem(RAX, R15, OFF_FLUSH_COUNT)
+        a.mov_r32_mem(RCX, R15, OFF_MAX_FLUSHES)
+        a.test_r32_r32(RCX, RCX)
+        a.jle("rt_fl_jit_ret")
+        a.cmp_r32_r32(RAX, RCX)
+        a.jl("rt_fl_jit_ret")
+        a.jmp("jit_exit_clean")
+        a.label("rt_fl_jit_ret")
+        a.ret()
     else:
         enter_aligned(0x80)
         a.call("rt_ensure_window")
@@ -3115,6 +3126,7 @@ def run_x64_jit(
     *,
     keys: Optional[Dict[int, bool]] = None,
     max_ticks: int = 2000,
+    no_sleep: bool = False,
 ) -> Dict[str, object]:
     """
     Compile UCAT directly into x86-64 machine code in executable RAM and invoke it
@@ -3175,8 +3187,6 @@ def run_x64_jit(
     @ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int, ctypes.c_int)
     def cb_flush(_ctx, _fb, _w, _h):
         flushes[0] += 1
-        if flushes[0] > max_ticks:
-            raise RuntimeError("JIT frame safety cap reached")
 
     @ctypes.CFUNCTYPE(ctypes.c_uint32, ctypes.c_void_p)
     def cb_time(_ctx):
@@ -3184,7 +3194,8 @@ def run_x64_jit(
 
     @ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_uint32)
     def cb_delay(_ctx, ms):
-        time.sleep(min(ms, 250) / 1000.0)
+        if not no_sleep:
+            time.sleep(min(ms, 250) / 1000.0)
 
     @ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int)
     def cb_sound(_ctx, mode, a0, b0, c0):
@@ -3205,6 +3216,7 @@ def run_x64_jit(
         write_u64(OFF_ARY_PTR, ctypes.addressof(ary_buf))
         write_u64(OFF_FB_PTR, ctypes.addressof(fb_buf))
         write_i32(OFF_IS_JIT, 1)
+        write_i32(OFF_MAX_FLUSHES, int(max_ticks))
         write_u64(OFF_JIT_PRINT_STR, ctypes.cast(cb_print_str, ctypes.c_void_p).value)
         write_u64(OFF_JIT_PRINT_NUM, ctypes.cast(cb_print_num, ctypes.c_void_p).value)
         write_u64(OFF_JIT_KEY_FN, ctypes.cast(cb_key, ctypes.c_void_p).value)

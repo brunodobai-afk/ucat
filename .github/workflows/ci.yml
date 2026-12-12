@@ -34,6 +34,7 @@ jobs:
         run: |
           python ucat_studio.py --verify examples/snake_ti83ce.ucat --strict
           python ucat_studio.py --verify examples/doom_ti83ce.ucat --strict
+          python ucat_studio.py --verify examples/my_summer_car.ucat --strict
 
       - name: Verify C Snapshot Header Exporter & Game Studio Headless Logic
         run: |
@@ -52,4 +53,7 @@ jobs:
           python ucat_silicon.py asm examples/snake_ti83ce.ucat --target ez80 -o /tmp/snake_ez80.asm
           python ucat_silicon.py asm examples/snake_ti83ce.ucat --target c-aot -o /tmp/snake_aot.c
           gcc -std=c99 -O3 -Wall -Wextra -Werror /tmp/snake_aot.c -lm -o /tmp/snake_aot_bin
+          python ucat_silicon.py asm examples/my_summer_car.ucat --target c-aot -o /tmp/msc_aot.c
+          gcc -std=c99 -O3 -Wall -Wextra -Werror /tmp/msc_aot.c -lm -o /tmp/msc_aot_bin
+          python tools/bench_msc.py
           python -c "import ucat_silicon as s, tempfile, subprocess; p = '_ t _\nN = V(12) W V(30)\nX = Sq(V(81))\n#screen E(N)\n#screen E(X)\n#halt\n'; c = s.compile_to_silicon(p, 'c-aot').source_text; open('/tmp/math_aot.c','w').write(c); subprocess.check_call(['gcc','-std=c99','-O3','-Wall','-Wextra','-Werror','/tmp/math_aot.c','-lm','-o','/tmp/math_aot']); out = subprocess.check_output(['/tmp/math_aot'], text=True).strip().splitlines(); assert out == ['42', '9'], out; print('GCC C-AOT Native Binary Output:', out)"

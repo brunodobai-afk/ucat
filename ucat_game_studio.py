@@ -354,7 +354,11 @@ class UcatGameStudioApp:
         for tname in GAME_TEMPLATES:
             tpl_menu.add_command(label=tname, command=lambda n=tname: self.load_template(n))
         tpl_menu.add_separator()
-        for label, fname in (("DOOM E1M1 HD", "doom_ti83ce.ucat"), ("TI-83 Snake", "snake_ti83ce.ucat")):
+        for label, fname in (
+            ("My Summer Car (Satsuma 100A)", "my_summer_car.ucat"),
+            ("DOOM E1M1 HD", "doom_ti83ce.ucat"),
+            ("TI-83 Snake", "snake_ti83ce.ucat"),
+        ):
             fpath = os.path.join(EXAMPLES_DIR, fname)
             if os.path.exists(fpath):
                 tpl_menu.add_command(label=label, command=lambda p=fpath: self.load_file(p))
