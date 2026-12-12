@@ -217,6 +217,9 @@ ALL_DIRECTIVE_SUGGESTIONS: List[Tuple[str, str, int, str]] = [
     ("#beep(f,ms)", "#beep(440, 120)", 0, "Retro square beep tone"),
     ("#tone(f,ms,w)", "#tone(660, 140, 2)", 0, "Synth tone (wave 0..4)"),
     ("#mus(track)", "#mus(1)", 1, "Background music track (0=stop)"),
+    ("#pack(id)", "#pack(1)", 1, "Select PPU asset pack (0=DOOM, 1=Spooky Mansion)"),
+    ("#fog(d,r,g,b)", "#fog(-4.5, 8, 6, 12)", 0, "Depth fog + flashlight cone (neg d=beam)"),
+    ("#scare(id,x,y,o)", "#scare(5, 18, 17, 100)", 0, "Draw true-color jump scare / HUD / FX overlay"),
     ("#rand(max)", "#rand(10)", 1, "Random integer 0..max-1"),
     ("#time", "#time", 0, "Elapsed milliseconds"),
     ("#mousex", "#mousex", 0, "Mouse cursor X coordinate"),
@@ -233,7 +236,7 @@ ALL_KEY_NAMES = [
     "Up", "Down", "Left", "Right", "Space", "Enter", "Esc", "Back", "Clear", "Del",
     "Shift", "Ctrl", "Alt", "Tab", "Caps", "Ins", "Home", "End", "PgUp", "PgDn",
     "Click", "RClick", "Any", "2nd", "Alpha", "Mode",
-    "W", "A", "S", "D", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12",
+    "W", "A", "S", "D", "E", "F", "N", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12",
 ]
 
 
@@ -784,6 +787,7 @@ def verify_ucat_program(source: str) -> VerificationReport:
     has_display_flush = False
     has_draw_cmd = False
     has_color_ppu = False
+    uses_pc_pack = False
     has_loop = False
     called_or_jumped_pcs = set()
     cleared_pcs = []  # (pc, lid)
@@ -805,9 +809,11 @@ def verify_ucat_program(source: str) -> VerificationReport:
             has_display_flush = True
         elif op in (ucat.OP_DSP, ucat.OP_UH, ucat.OP_UV, ucat.OP_LINE, ucat.OP_RECT, ucat.OP_BOX):
             has_draw_cmd = True
-        elif op in (ucat.OP_CLR_COLOR, ucat.OP_SET_COLOR, ucat.OP_SET_RGB, ucat.OP_BG, ucat.OP_RAYCAST, ucat.OP_SPRITE3D, ucat.OP_BLIT2D):
+        elif op in (ucat.OP_CLR_COLOR, ucat.OP_SET_COLOR, ucat.OP_SET_RGB, ucat.OP_BG, ucat.OP_RAYCAST, ucat.OP_SPRITE3D, ucat.OP_BLIT2D, ucat.OP_SET_PACK, ucat.OP_SET_FOG, ucat.OP_SCARE):
             has_color_ppu = True
             has_draw_cmd = True
+            if op in (ucat.OP_SET_PACK, ucat.OP_SCARE):
+                uses_pc_pack = True
         elif op == ucat.OP_WPRINT_STR:
             has_draw_cmd = True
             pc += 4
@@ -883,14 +889,14 @@ def verify_ucat_program(source: str) -> VerificationReport:
             )
         )
 
-    if len(prog.string_bytes) > 1024:
+    if len(prog.string_bytes) > 1024 and not uses_pc_pack:
         findings.append(
             VerificationFinding(
                 "WARN", 1, 1, "TI_DOOM_STR_LIMIT",
                 f"String table is {len(prog.string_bytes)}B (>1024B TI-83 CE Doom build cap).",
             )
         )
-    if prog.array_pool_used > 1024:
+    if prog.array_pool_used > 1024 and not uses_pc_pack:
         findings.append(
             VerificationFinding(
                 "WARN", 1, 1, "TI_DOOM_POOL_LIMIT",
@@ -1117,10 +1123,13 @@ class UcatStudioApp:
         m_ex = tk.Menu(mb, tearoff=0, bg="#080b10", fg="#c9d1d9", activebackground="#141b26", activeforeground="#ffffff")
         snake_p = os.path.join(EXAMPLES_DIR, "snake_ti83ce.ucat")
         doom_p = os.path.join(EXAMPLES_DIR, "doom_ti83ce.ucat")
+        spooky_p = os.path.join(EXAMPLES_DIR, "spooky_mansion.ucat")
         if os.path.exists(snake_p):
             m_ex.add_command(label="TI-83 CE Snake (128x64)", command=lambda: self.load_file(snake_p))
         if os.path.exists(doom_p):
             m_ex.add_command(label="TI-83 CE DOOM E1M1 (256-Color PPU)", command=lambda: self.load_file(doom_p))
+        if os.path.exists(spooky_p):
+            m_ex.add_command(label="Spooky's Jump Scare Mansion (True-RGB)", command=lambda: self.load_file(spooky_p))
         mb.add_cascade(label="Examples", menu=m_ex)
 
         m_run = tk.Menu(mb, tearoff=0, bg="#080b10", fg="#c9d1d9", activebackground="#141b26", activeforeground="#ffffff")
@@ -1462,8 +1471,8 @@ class UcatStudioApp:
         meters.pack(fill=tk.X, padx=4, pady=4)
         self.code_bar = ttk.Progressbar(meters, maximum=ucat.UCAT_MAX_CODE_SIZE, style="Green.Horizontal.TProgressbar")
         self.pool_bar = ttk.Progressbar(meters, maximum=ucat.UCAT_MAX_ARRAY_POOL, style="Green.Horizontal.TProgressbar")
-        self.code_lbl = tk.StringVar(value="Code: 0 / 8192 B")
-        self.pool_lbl = tk.StringVar(value="Pool: 0 / 2048 floats")
+        self.code_lbl = tk.StringVar(value=f"Code: 0 / {ucat.UCAT_MAX_CODE_SIZE} B")
+        self.pool_lbl = tk.StringVar(value=f"Pool: 0 / {ucat.UCAT_MAX_ARRAY_POOL} floats")
         tk.Label(meters, textvariable=self.code_lbl, bg="#080b10", fg="#c9d1d9", font=("Consolas", 9)).grid(row=0, column=0, sticky="w")
         self.code_bar.grid(row=0, column=1, sticky="ew", padx=8)
         tk.Label(meters, textvariable=self.pool_lbl, bg="#080b10", fg="#c9d1d9", font=("Consolas", 9)).grid(row=1, column=0, sticky="w", pady=(4, 0))
@@ -1882,8 +1891,8 @@ class UcatStudioApp:
             self.verify_txt.insert(tk.END, f"Details  : {e.message}\n")
             self.code_bar["value"] = 0
             self.pool_bar["value"] = 0
-            self.code_lbl.set("Code: ERR / 8192 B")
-            self.pool_lbl.set("Pool: ERR / 2048")
+            self.code_lbl.set(f"Code: ERR / {ucat.UCAT_MAX_CODE_SIZE} B")
+            self.pool_lbl.set(f"Pool: ERR / {ucat.UCAT_MAX_ARRAY_POOL}")
             self.verify_txt.configure(state=tk.DISABLED)
             if focus_tab:
                 self.nb.select(self.tab_verify)

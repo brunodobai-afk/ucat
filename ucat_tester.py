@@ -38,13 +38,13 @@ except ImportError:
 # Constants matching ucat.h
 # ---------------------------------------------------------------------------
 
-UCAT_MAX_CODE_SIZE = 8192
-UCAT_MAX_STRINGS_SIZE = 2048
-UCAT_MAX_LABELS = 128
+UCAT_MAX_CODE_SIZE = 32768
+UCAT_MAX_STRINGS_SIZE = 8192
+UCAT_MAX_LABELS = 250
 UCAT_MAX_NAME_LEN = 24
-UCAT_MAX_ARRAYS = 24
-UCAT_MAX_ARRAY_POOL = 2048
-UCAT_MAX_ALIASES = 64
+UCAT_MAX_ARRAYS = 48
+UCAT_MAX_ARRAY_POOL = 16384
+UCAT_MAX_ALIASES = 128
 UCAT_MAX_ALIAS_LEN = 64
 UCAT_STACK_SIZE = 64
 UCAT_CALL_STACK_SIZE = 32
@@ -132,6 +132,9 @@ OP_SOUND = 0x47
 OP_MUSIC = 0x48
 OP_RAND = 0x49
 OP_INPUT_VAL = 0x4A
+OP_SET_PACK = 0x4B
+OP_SET_FOG = 0x4C
+OP_SCARE = 0x4D
 
 OP_NAMES = {
     OP_NOP: "OP_NOP", OP_HALT: "OP_HALT", OP_CLEARED: "OP_CLEARED",
@@ -159,6 +162,7 @@ OP_NAMES = {
     OP_WPRINT_STR: "OP_WPRINT_STR", OP_WPRINT_VAL: "OP_WPRINT_VAL",
     OP_LINE: "OP_LINE", OP_RECT: "OP_RECT", OP_BOX: "OP_BOX", OP_CIRCLE: "OP_CIRCLE",
     OP_SOUND: "OP_SOUND", OP_MUSIC: "OP_MUSIC", OP_RAND: "OP_RAND", OP_INPUT_VAL: "OP_INPUT_VAL",
+    OP_SET_PACK: "OP_SET_PACK", OP_SET_FOG: "OP_SET_FOG", OP_SCARE: "OP_SCARE",
 }
 
 REG_N, REG_X, REG_Y, REG_Z = 0, 1, 2, 3
@@ -247,6 +251,9 @@ HASH_DIRECTIVES = {
     "beep": "OP_BEEP_KW",
     "tone": "DIR_TONE",
     "mus": "DIR_MUS",
+    "pack": "DIR_PACK",
+    "fog": "DIR_FOG",
+    "scare": "DIR_SCARE",
     "rand": "DIR_RAND",
     "time": "DIR_TIME",
     "mousex": "DIR_MOUSEX",
@@ -261,7 +268,7 @@ STMT_TOKS = {
     "EQ_ASSIGN", "DIR_SCREEN", "DIR_SCREENTI83", "DIR_SCREENPC",
     "DIR_ARY", "DIR_DE", "DIR_W", "DIR_CLS", "DIR_RGB", "DIR_COLOR",
     "DIR_RECT", "DIR_BOX", "DIR_LINE", "DIR_CIRCLE", "DIR_DISC",
-    "DIR_SFX", "OP_BEEP_KW", "DIR_TONE", "DIR_MUS", "DIR_HALT", "DIR_WAIT",
+    "DIR_SFX", "OP_BEEP_KW", "DIR_TONE", "DIR_MUS", "DIR_PACK", "DIR_FOG", "DIR_SCARE", "DIR_HALT", "DIR_WAIT",
     "KW_CRA", "KW_CR", "KW_DSP", "KW_UH", "KW_UV", "KW_CF", "KW_CL",
     "KW_BG", "KW_RC", "KW_SP", "KW_BL", "KW_U", "KW_UCW", "KW_UWC",
     "KW_J", "KW_O", "KW_IF", "AT_LABEL",
@@ -1409,6 +1416,12 @@ class Compiler:
             self.emit_u8(2)
         elif t == "DIR_MUS":
             self._parse_ppu_args(OP_MUSIC, 1, depth)
+        elif t == "DIR_PACK":
+            self._parse_ppu_args(OP_SET_PACK, 1, depth)
+        elif t == "DIR_FOG":
+            self._parse_ppu_args(OP_SET_FOG, 4, depth)
+        elif t == "DIR_SCARE":
+            self._parse_ppu_args(OP_SCARE, 4, depth)
         elif t in ("DIR_IUCAT0", "DIR_IUCAT1"):
             irq = 0 if t == "DIR_IUCAT0" else 1
             if self.loop_depth > 0 or self.active_func_id >= 0 or self.active_isr >= 0:
@@ -1793,8 +1806,19 @@ class UcatVM:
         self.display_cfb = None
         self._pack = None
         self._hd = None
+        self._sp = None
         self._np = None
         self._hd_zbuf = None
+        self.ppu_pack = 0
+        self.fog_dist = 0.0
+        self.fog_rgb = (6, 4, 10)
+        self._sp_floor_id = 0
+        self._sp_roof_id = 0
+        self._sp_door_tex_cache: Dict[Tuple[int, int], object] = {}
+        self._sp_5x7 = {
+            ch: [int(b) for b in FONT_5X7[ord(ch) - 32]]
+            for ch in "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ:- "
+        }
         self.cam_zb_ary = 0
         self.cam_px = 0.0
         self.cam_py = 0.0
@@ -1832,8 +1856,11 @@ class UcatVM:
 
     def _ensure_pc_rgb(self) -> None:
         self._ensure_color()
-        if self.rgb_fb is None:
-            self.rgb_fb = self._pack.PLAYPAL_RGB[self.cfb].copy()
+        if self.rgb_fb is None or self.rgb_fb.shape[:2] != self.cfb.shape:
+            if self.ppu_pack == 1:
+                self.rgb_fb = self._np.zeros((self.cfb.shape[0], self.cfb.shape[1], 3), dtype=self._np.uint8)
+            else:
+                self.rgb_fb = self._pack.PLAYPAL_RGB[self.cfb].copy()
             self.display_rgb_fb = self.rgb_fb.copy()
         self.pc_rgb_mode = True
 
@@ -1841,17 +1868,30 @@ class UcatVM:
         if self.color_mode:
             self._ensure_color()
             if self.hd_mode:
+                if self.ppu_pack >= 1:
+                    hx, hy = x * 4, y * 3
+                    if 0 <= hx < 640 and 0 <= hy < 360:
+                        self.cfb[hy:min(360, hy + 3), hx:min(640, hx + 4)] = self.draw_color
+                        if self.pc_rgb_mode and self.rgb_fb is not None:
+                            self.rgb_fb[hy:min(360, hy + 3), hx:min(640, hx + 4)] = self.draw_rgb
+                    return
                 if 77 <= x <= 83 and 47 <= y <= 53:
                     hx, hy = 320 + (x - 80) * 3, 150 + (y - 50) * 3
                     self.cfb[max(0, hy):min(300, hy + 2), max(0, hx):min(640, hx + 2)] = self.draw_color
+                    if self.pc_rgb_mode and self.rgb_fb is not None:
+                        self.rgb_fb[max(0, hy):min(300, hy + 2), max(0, hx):min(640, hx + 2)] = self.draw_rgb
                 elif y < 100:
                     hx, hy = x * 3, y * 3
                     if 0 <= hx < 640 and 0 <= hy < 300:
                         self.cfb[hy:min(300, hy + 3), hx:min(640, hx + 3)] = self.draw_color
+                        if self.pc_rgb_mode and self.rgb_fb is not None:
+                            self.rgb_fb[hy:min(300, hy + 3), hx:min(640, hx + 3)] = self.draw_rgb
                 else:
                     hx, hy = x * 4, 300 + (y - 100) * 3
                     if 0 <= hx < 640 and 300 <= hy < 360:
                         self.cfb[hy:min(360, hy + 4), hx:min(640, hx + 5)] = self.draw_color
+                        if self.pc_rgb_mode and self.rgb_fb is not None:
+                            self.rgb_fb[hy:min(360, hy + 4), hx:min(640, hx + 5)] = self.draw_rgb
                 return
             if 0 <= x < UCAT_DISP_CW and 0 <= y < UCAT_DISP_CH:
                 self.cfb[y, x] = self.draw_color
@@ -1865,6 +1905,17 @@ class UcatVM:
     def _draw_hline(self, x0: int, x1: int, y: int) -> None:
         if x0 > x1:
             x0, x1 = x1, x0
+        if self.color_mode and self.ppu_pack >= 1 and self.hd_mode:
+            self._ensure_color()
+            hy = y * 3
+            if 0 <= hy < 360:
+                cx0 = max(0, x0 * 4)
+                cx1 = min(640, (x1 + 1) * 4)
+                if cx0 < cx1:
+                    self.cfb[hy:min(360, hy + 3), cx0:cx1] = self.draw_color
+                    if self.pc_rgb_mode and self.rgb_fb is not None:
+                        self.rgb_fb[hy:min(360, hy + 3), cx0:cx1] = self.draw_rgb
+            return
         if self.color_mode and not self.hd_mode:
             self._ensure_color()
             if 0 <= y < UCAT_DISP_CH:
@@ -1989,6 +2040,8 @@ class UcatVM:
         self.hd_mode = enabled
         self.cfb = None
         self.display_cfb = None
+        self.rgb_fb = None
+        self.display_rgb_fb = None
         self._init_grid_cache()
 
     def _init_grid_cache(self) -> None:
@@ -1996,11 +2049,14 @@ class UcatVM:
             return
         np = self._np
         dp = self._pack
-        if self.hd_mode and self._hd is not None:
-            cw, ch, vp_h, vh = 640, 360, 300, 150
-            sky_h = int(self._hd_sky.shape[1])
+        is_spooky = (self.ppu_pack == 1)
+        if self.hd_mode and (self._hd is not None or is_spooky):
+            cw, ch = 640, 360
+            vp_h, vh = (360, 180) if is_spooky else (300, 150)
+            sky_h = int(self._hd_sky.shape[1]) if self._hd is not None else dp.SKY_H
         else:
-            cw, ch, vp_h, vh = UCAT_DISP_CW, UCAT_DISP_CH, 100, 50
+            cw, ch = UCAT_DISP_CW, UCAT_DISP_CH
+            vp_h, vh = (120, 60) if is_spooky else (100, 50)
             sky_h = dp.SKY_H
         self._cw, self._ch, self._vp_h, self._vh = cw, ch, vp_h, vh
         self._xs_norm = np.linspace(0.0, 1.0, cw, dtype=np.float32)
@@ -2011,8 +2067,12 @@ class UcatVM:
         rd = float(vh) / self._dy_rows
         self._sh_rows = np.where(rd < 2.2, 0, np.where(rd < 4.2, 1, np.where(rd < 6.8, 2, np.where(rd < 10.0, 3, 4))))
         self._row_dist = rd
+        self._hd_zbuf = None
         self.cfb = np.zeros((ch, cw), dtype=np.uint8)
         self.display_cfb = np.zeros((ch, cw), dtype=np.uint8)
+        if self.pc_rgb_mode or is_spooky:
+            self.rgb_fb = np.zeros((ch, cw, 3), dtype=np.uint8)
+            self.display_rgb_fb = np.zeros((ch, cw, 3), dtype=np.uint8)
 
     def _ensure_color(self) -> None:
         if self._np is None:
@@ -2053,6 +2113,9 @@ class UcatVM:
         return 4
 
     def _ppu_bg(self, pa: float, mode: int, tint: int) -> None:
+        if self.ppu_pack == 1:
+            self._sp_bg(pa, mode, tint)
+            return
         self.color_mode = True
         self._ensure_color()
         dp = self._pack
@@ -2073,6 +2136,9 @@ class UcatVM:
         self.cfb[vh:vp_h, :] = dp.COLORMAP[4][dp.FLATS[0, 0, 0]]
 
     def _ppu_raycast(self, map_id: int, zb_id: int, px: float, py: float, pa: float, anim: int) -> None:
+        if self.ppu_pack == 1:
+            self._sp_raycast(map_id, zb_id, px, py, pa, anim)
+            return
         self.color_mode = True
         self._ensure_color()
         dp = self._pack
@@ -2214,6 +2280,9 @@ class UcatVM:
         np.copyto(self.cfb[:vp_h, :], wcols, where=wm)
 
     def _ppu_sprite3d(self, spr_id: int, wx: float, wy: float, shade_arg: int) -> None:
+        if self.ppu_pack == 1:
+            self._sp_sprite3d(spr_id, wx, wy, shade_arg)
+            return
         self.color_mode = True
         self._ensure_color()
         dp = self._pack
@@ -2340,6 +2409,440 @@ class UcatVM:
         if 0 <= img_id < len(self._pack.HUDS):
             self._ppu_blit_single(img_id, sx, sy)
 
+    def _build_spooky_fallback(self) -> Dict[str, object]:
+        """Procedural fallback pack when local Steam assets have not been imported yet (e.g. CI)."""
+        np = self._np
+        walls = np.zeros((32, 128, 128, 3), dtype=np.uint8)
+        yy, xx = np.mgrid[0:128, 0:128]
+        for i in range(32):
+            base = np.array([(54 + i * 19) % 140 + 40, (42 + i * 31) % 120 + 30, (48 + i * 23) % 130 + 35], dtype=np.uint8)
+            grain = (((xx * 3 + yy * 5 + i * 17) % 24) - 12)[:, :, None]
+            panel = np.clip(base[None, None, :].astype(np.int16) + grain, 12, 240).astype(np.uint8)
+            if 16 <= i <= 20:
+                panel[:, :6] = [45, 28, 18]
+                panel[:, -6:] = [45, 28, 18]
+                panel[:6, :] = [45, 28, 18]
+                panel[60:68, 100:110] = [210, 185, 65]
+            walls[i] = panel
+        floors = np.full((16, 128, 128, 3), [52, 42, 34], dtype=np.uint8)
+        floors[:, (yy // 16 + xx // 16) % 2 == 0] = [74, 58, 46]
+        roofs = np.full((16, 128, 128, 3), [36, 30, 38], dtype=np.uint8)
+        sprs = [np.zeros((64, 48, 4), dtype=np.uint8) for _ in range(90)]
+        for sid in range(90):
+            s = np.zeros((64, 48, 4), dtype=np.uint8)
+            cy, cx = np.mgrid[0:64, 0:48]
+            mask = ((cx - 24) ** 2) * 2 + (cy - 32) ** 2 < 520
+            col = ((40 + sid * 37) % 210 + 45, (70 + sid * 53) % 180 + 45, (90 + sid * 29) % 165 + 45, 255)
+            s[mask] = col
+            s[18:24, 16:20] = (255, 40, 40, 255)
+            s[18:24, 28:32] = (255, 40, 40, 255)
+            sprs[sid] = s
+        uis = [np.zeros((16, 16, 4), dtype=np.uint8) for _ in range(44)]
+        uis[0] = np.full((120, 160, 4), [22, 10, 28, 255], dtype=np.uint8)
+        uis[5] = np.full((42, 42, 4), [190, 225, 255, 255], dtype=np.uint8)
+        uis[6] = np.full((32, 140, 4), [30, 22, 36, 220], dtype=np.uint8)
+        uis[7] = np.full((10, 120, 4), [55, 165, 255, 255], dtype=np.uint8)
+        uis[8] = np.full((12, 120, 4), [220, 45, 55, 255], dtype=np.uint8)
+        uis[9] = np.full((260, 220, 4), [235, 220, 182, 245], dtype=np.uint8)
+        for uid in range(16, 44):
+            u = np.full((120, 160, 4), [180, 15, 25, 235], dtype=np.uint8)
+            u[35:50, 45:65] = (255, 255, 255, 255)
+            u[35:50, 95:115] = (255, 255, 255, 255)
+            uis[uid] = u
+        return {"walls": walls, "floors": floors, "roofs": roofs, "spr": sprs, "ui": uis}
+
+    def _ensure_spooky_pack(self) -> Dict[str, object]:
+        self._ensure_color()
+        if self._sp is None:
+            np = self._np
+            sp_path = ""
+            for root_c in (
+                os.getcwd(),
+                os.path.dirname(os.path.abspath(sys.executable)),
+                getattr(sys, "_MEIPASS", ""),
+                os.path.dirname(os.path.abspath(__file__)),
+            ):
+                if root_c:
+                    cand = os.path.join(root_c, "assets", "spooky_pack.npz")
+                    if os.path.exists(cand):
+                        sp_path = cand
+                        break
+            if sp_path:
+                z = np.load(sp_path)
+                self._sp = {
+                    "walls": z["walls"],
+                    "floors": z["floors"],
+                    "roofs": z["roofs"],
+                    "spr": [z[f"spr_{i}"] for i in range(90)],
+                    "ui": [z[f"ui_{i}"] for i in range(44)],
+                }
+            else:
+                self._sp = self._build_spooky_fallback()
+        self.pc_rgb_mode = True
+        self._ensure_pc_rgb()
+        return self._sp
+
+    def _sp_door_wall_tex(self, tid: int, room_num: int) -> object:
+        key = (tid, room_num)
+        cached = self._sp_door_tex_cache.get(key)
+        if cached is not None:
+            return cached
+        sp = self._ensure_spooky_pack()
+        tex = sp["walls"][tid].copy()
+        if room_num > 0 and tid in (16, 17, 18, 20):
+            s = str(room_num)
+            pw = max(24, len(s) * 9 + 10)
+            x0 = max(4, 64 - pw // 2)
+            x1 = min(124, x0 + pw)
+            tex[22:42, x0:x1] = [235, 224, 194]
+            tex[22:24, x0:x1] = [48, 32, 20]
+            tex[40:42, x0:x1] = [48, 32, 20]
+            tex[22:42, x0:x0 + 2] = [48, 32, 20]
+            tex[22:42, x1 - 2:x1] = [48, 32, 20]
+            cx = x0 + (pw - (len(s) * 9 - 2)) // 2
+            for ch in s:
+                gl = self._sp_5x7.get(ch)
+                if gl:
+                    for ci in range(5):
+                        bits = gl[ci]
+                        for ri in range(7):
+                            if (bits >> ri) & 1:
+                                py0, py1 = 26 + ri * 2, 28 + ri * 2
+                                px0, px1 = cx + ci * 2, cx + ci * 2 + 2
+                                if px0 < 124:
+                                    tex[py0:py1, px0:min(124, px1)] = [28, 16, 22]
+                cx += 10
+        if len(self._sp_door_tex_cache) > 64:
+            self._sp_door_tex_cache.clear()
+        self._sp_door_tex_cache[key] = tex
+        return tex
+
+    def _sp_fog_reach(self, xs_norm):
+        np = self._np
+        fd = float(self.fog_dist)
+        if fd == 0.0:
+            return np.full_like(xs_norm, 6.2)
+        if fd > 0.0:
+            return np.full_like(xs_norm, max(1.6, fd))
+        base = max(1.15, -fd * 0.36)
+        boost = max(2.2, -fd * 1.12)
+        beam = np.exp(-(((xs_norm - 0.5) * 2.1) ** 2) * 2.5).astype(np.float32)
+        return base + boost * beam
+
+    def _sp_bg(self, _pa: float, mode: int, tint: int) -> None:
+        self.color_mode = True
+        self._ensure_spooky_pack()
+        self._sp_floor_id = int(mode) % 16
+        self._sp_roof_id = int(tint) % 16
+        self.cfb.fill(1)
+        self.rgb_fb[:, :] = self.fog_rgb
+
+    def _sp_raycast(self, map_id: int, zb_id: int, px: float, py: float, pa: float, anim: int) -> None:
+        self.color_mode = True
+        sp = self._ensure_spooky_pack()
+        np = self._np
+        if map_id >= len(self.prog.arrays) or zb_id >= len(self.prog.arrays):
+            return
+        mi = self.prog.arrays[map_id]
+        zi = self.prog.arrays[zb_id]
+        self.cam_px, self.cam_py, self.cam_pa = px, py, pa
+        self.cam_zb_ary = zb_id
+
+        cw, vp_h, vh = self._cw, self._vp_h, self._vh
+        plane_scale = 0.66
+        room_num = int(anim) & 0xFFF
+        door_open = (int(anim) >> 12) & 0x3F
+        door_frac = door_open / 64.0
+
+        mgrid = np.array(
+            self.ary_pool[mi.base:mi.base + mi.dim_x * mi.dim_y], dtype=np.float32
+        ).reshape((mi.dim_y, mi.dim_x))
+        map_w, map_h = mi.dim_x, mi.dim_y
+
+        dir_x = math.cos(pa)
+        dir_y = math.sin(pa)
+        plane_x = -dir_y * plane_scale
+        plane_y = dir_x * plane_scale
+
+        xs_norm = self._xs_norm
+        reach_col = self._sp_fog_reach(xs_norm)
+        fog_u16 = np.array(self.fog_rgb, dtype=np.uint16).reshape((1, 1, 3))
+
+        # 1) Textured Perspective Ceiling & Floor with Distance Fog + Flashlight Cone
+        row_cnt = vh - 1
+        rd = (float(vh) / self._dy_rows)[:row_cnt, :]
+        r0x = dir_x - plane_x
+        r0y = dir_y - plane_y
+        step_x = (2.0 * plane_x) * xs_norm[None, :]
+        step_y = (2.0 * plane_y) * xs_norm[None, :]
+        fx = px + rd * (r0x + step_x)
+        fy = py + rd * (r0y + step_y)
+        uf = ((fx * 128.0).astype(np.int32)) & 127
+        vf = ((fy * 128.0).astype(np.int32)) & 127
+
+        att = np.clip(1.0 - rd / reach_col[None, :], 0.06, 1.0)
+        if self.fog_dist < 0:
+            v_falloff = np.clip(0.38 + 0.62 * (self._dy_rows[:row_cnt, :] / max(1.0, float(vh))), 0.25, 1.0)
+            att = np.clip(att * v_falloff, 0.06, 1.0)
+        q8 = (att * 255.0).astype(np.uint16)[:, :, None]
+        inv_q8 = (255 - q8).astype(np.uint16)
+
+        floor_tex = sp["floors"][self._sp_floor_id].astype(np.uint16)
+        roof_tex = sp["roofs"][self._sp_roof_id].astype(np.uint16)
+        fl_rgb = ((floor_tex[vf, uf] * q8 + fog_u16 * inv_q8) >> 8).astype(np.uint8)
+        rf_rgb = ((roof_tex[vf, uf] * q8 + fog_u16 * inv_q8) >> 8).astype(np.uint8)
+
+        self.rgb_fb[vh - 1:vh + 1, :] = self.fog_rgb
+        self.rgb_fb[:row_cnt, :] = rf_rgb[::-1]
+        self.rgb_fb[vh + 1:vp_h, :] = fl_rgb
+
+        # 2) Vectorized DDA Raycast with Sliding Doors & Dynamic Room Number Plaques
+        cams = self._cams
+        rdx = dir_x + plane_x * cams
+        rdy = dir_y + plane_y * cams
+        ddx = np.where(np.abs(rdx) < 1e-6, 1e30, np.abs(1.0 / np.where(np.abs(rdx) < 1e-6, 1e-6, rdx)))
+        ddy = np.where(np.abs(rdy) < 1e-6, 1e30, np.abs(1.0 / np.where(np.abs(rdy) < 1e-6, 1e-6, rdy)))
+
+        mx = np.full(cw, int(px), dtype=np.int32)
+        my = np.full(cw, int(py), dtype=np.int32)
+        sx = np.where(rdx < 0.0, -1, 1).astype(np.int32)
+        sy = np.where(rdy < 0.0, -1, 1).astype(np.int32)
+        sdx = np.where(rdx < 0.0, (px - mx) * ddx, (mx + 1.0 - px) * ddx)
+        sdy = np.where(rdy < 0.0, (py - my) * ddy, (my + 1.0 - py) * ddy)
+
+        active = np.ones(cw, dtype=bool)
+        dist = np.full(cw, 20.0, dtype=np.float32)
+        tex_id = np.zeros(cw, dtype=np.int32)
+        side = np.zeros(cw, dtype=np.int32)
+        ux = np.zeros(cw, dtype=np.int32)
+        hit = np.zeros(cw, dtype=np.int32)
+
+        for _ in range(28):
+            if not np.any(active):
+                break
+            step_x_m = active & (sdx < sdy)
+            step_y_m = active & ~step_x_m
+            sdx = np.where(step_x_m, sdx + ddx, sdx)
+            mx = np.where(step_x_m, mx + sx, mx)
+            sdy = np.where(step_y_m, sdy + ddy, sdy)
+            my = np.where(step_y_m, my + sy, my)
+            sd_step = np.where(step_y_m, 1, 0)
+
+            oob = active & ((mx < 0) | (mx >= map_w) | (my < 0) | (my >= map_h))
+            active &= ~oob
+            if not np.any(active):
+                break
+            cx = np.clip(mx, 0, map_w - 1)
+            cy = np.clip(my, 0, map_h - 1)
+            cell = mgrid[cy, cx].astype(np.int32)
+            cand = active & (cell > 0)
+            if np.any(cand):
+                dp_c = np.maximum(0.05, np.where(sd_step == 0, sdx - ddx, sdy - ddy))
+                wx = np.where(sd_step == 0, py + dp_c * rdy, px + dp_c * rdx)
+                wx = wx - np.floor(wx)
+                if door_frac > 0.0:
+                    is_door = (cell == 17) | (cell == 18) | (cell == 19) | (cell == 21)
+                    slid_past = cand & is_door & (wx < door_frac)
+                    cand &= ~slid_past
+                    wx = np.where(cand & is_door, np.maximum(0.0, wx - door_frac), wx)
+                if np.any(cand):
+                    uc = ((wx * 128.0).astype(np.int32)) & 127
+                    flip = ((sd_step == 0) & (rdx > 0.0)) | ((sd_step == 1) & (rdy < 0.0))
+                    uc = np.where(flip, 127 - uc, uc)
+                    hit = np.where(cand, 1, hit)
+                    dist = np.where(cand, dp_c, dist)
+                    tex_id = np.where(cand, np.clip(cell - 1, 0, 31), tex_id)
+                    side = np.where(cand, sd_step, side)
+                    ux = np.where(cand, uc, ux)
+                    active &= ~cand
+
+        self._hd_zbuf = dist
+        if self.hd_mode:
+            n_cpy = min(zi.size, cw // 4)
+            self.ary_pool[zi.base:zi.base + n_cpy] = [float(v) for v in dist[:n_cpy * 4:4]]
+        else:
+            n_cpy = min(zi.size, cw)
+            self.ary_pool[zi.base:zi.base + n_cpy] = [float(v) for v in dist[:n_cpy]]
+
+        lh = np.maximum(1, (float(vp_h) / dist).astype(np.int32))
+        wt = vh - (lh >> 1)
+        wb = wt + lh - 1
+
+        col_att = np.clip(1.0 - dist / reach_col, 0.06, 1.0)
+        col_att = np.where(side == 1, col_att * 0.84, col_att)
+        col_q8 = (col_att * 255.0).astype(np.uint16)[None, :, None]
+        col_inv = (255 - col_q8).astype(np.uint16)
+
+        ys = self._ys_vp
+        valid = (ys >= wt[None, :]) & (ys <= wb[None, :]) & (hit[None, :] > 0)
+        vy = np.clip(((ys - wt[None, :]) * 128) // lh[None, :], 0, 127)
+
+        walls_arr = sp["walls"]
+        unique_tids = np.unique(tex_id[hit > 0])
+        sampled = walls_arr[tex_id[None, :], vy, ux[None, :]].astype(np.uint16)
+        if room_num > 0:
+            for d_tid in (16, 17, 18, 20):
+                if d_tid in unique_tids:
+                    dtex = self._sp_door_wall_tex(d_tid, room_num).astype(np.uint16)
+                    cmask = (tex_id == d_tid) & (hit > 0)
+                    sampled[:, cmask] = dtex[vy[:, cmask], ux[cmask][None, :]]
+
+        shaded = ((sampled * col_q8 + fog_u16 * col_inv) >> 8).astype(np.uint8)
+        self.rgb_fb[:vp_h][valid] = shaded[valid]
+        self.cfb[:vp_h][valid] = 1
+
+    def _sp_sprite3d(self, spr_id: int, wx: float, wy: float, opt: int) -> None:
+        self.color_mode = True
+        sp = self._ensure_spooky_pack()
+        np = self._np
+        sprs = sp["spr"]
+        if spr_id < 0 or spr_id >= len(sprs):
+            return
+        cw, vp_h, vh = self._cw, self._vp_h, self._vh
+        plane_scale = 0.66
+        zb_full = self._hd_zbuf
+
+        dx = wx - self.cam_px
+        dy = wy - self.cam_py
+        dir_x = math.cos(self.cam_pa)
+        dir_y = math.sin(self.cam_pa)
+        tz = dir_x * dx + dir_y * dy
+        if tz <= 0.18:
+            return
+        tx = (dir_x * dy - dir_y * dx) / plane_scale
+        sx_center = int((1.0 + tx / tz) * (cw * 0.5))
+
+        sarr = sprs[spr_id]
+        dh, dw, _ = sarr.shape
+        scale_mul = 1.32 if opt == 1 else (0.58 if opt == 2 else 0.94)
+        sh_px = int((float(vp_h) / tz) * scale_mul)
+        if sh_px < 2:
+            return
+        sw_px = max(1, int(sh_px * (dw / float(max(1, dh)))))
+
+        y1 = int(float(vh) + (0.50 * vp_h) / tz)
+        y0 = y1 - sh_px
+
+        x0 = sx_center - (sw_px >> 1)
+        x1 = x0 + sw_px
+        if x1 <= 0 or x0 >= cw:
+            return
+
+        cx_s, cx_e = max(0, x0), min(cw, x1)
+        cy_s, cy_e = max(0, y0), min(vp_h, y1)
+        if cx_e <= cx_s or cy_e <= cy_s:
+            return
+
+        cols = np.arange(cx_s, cx_e, dtype=np.int32)
+        if zb_full is not None and len(zb_full) == cw:
+            cols = cols[tz < zb_full[cols]]
+        if not len(cols):
+            return
+        us = ((cols - x0) * dw) // sw_px
+        rows = np.arange(cy_s, cy_e, dtype=np.int32)
+        vs = ((rows - y0) * dh) // sh_px
+        patch = sarr[np.ix_(vs, us)]
+
+        xs_cols = cols.astype(np.float32) / max(1.0, float(cw))
+        reach_c = self._sp_fog_reach(xs_cols)
+        att = np.clip(1.0 - tz / reach_c, 0.08, 1.0)[None, :, None]
+        if opt == 3:
+            att = np.maximum(att, 0.72)
+
+        alpha = patch[:, :, 3].astype(np.float32) / 255.0
+        if 0 <= spr_id <= 3:
+            alpha = alpha * 0.78
+        mask = alpha > 0.08
+        if not np.any(mask):
+            return
+        fog_rgb = np.array(self.fog_rgb, dtype=np.float32).reshape((1, 1, 3))
+        lit_rgb = patch[:, :, :3].astype(np.float32) * att + fog_rgb * (1.0 - att)
+
+        sub = self.rgb_fb[cy_s:cy_e, cols].astype(np.float32)
+        a3 = alpha[:, :, None]
+        blended = np.clip(lit_rgb * a3 + sub * (1.0 - a3), 0, 255).astype(np.uint8)
+        sub_out = self.rgb_fb[cy_s:cy_e, cols]
+        sub_out[mask] = blended[mask]
+        self.rgb_fb[cy_s:cy_e, cols] = sub_out
+
+    def _sp_scare(self, uid: int, sx: int, sy: int, opt: int) -> None:
+        self.color_mode = True
+        sp = self._ensure_spooky_pack()
+        np = self._np
+        cw, ch = self._cw, self._ch
+        scale_x = cw / 640.0
+        scale_y = ch / 360.0
+
+        if uid == -1:
+            alpha = max(0, min(100, int(opt))) / 100.0
+            if alpha <= 0.0:
+                return
+            fx_type = int(sx)
+            if fx_type == 0:
+                tint = np.array([185, 10, 18], dtype=np.float32)
+            elif fx_type == 1:
+                tint = np.array([4, 2, 6], dtype=np.float32)
+            else:
+                tint = np.array([225, 232, 255], dtype=np.float32)
+            cur = self.rgb_fb.astype(np.float32)
+            self.rgb_fb[:, :] = np.clip(tint * alpha + cur * (1.0 - alpha), 0, 255).astype(np.uint8)
+            self.cfb.fill(1)
+            return
+
+        uis = sp["ui"]
+        if uid < 0 or uid >= len(uis):
+            return
+        img = uis[uid]
+        ih, iw, _ = img.shape
+
+        if uid in (7, 8) and opt >= 0:
+            pct = max(0, min(100, int(opt)))
+            if pct == 0:
+                return
+            crop_w = max(1, (iw * pct) // 100)
+            img = img[:, :crop_w, :]
+            zoom = 100
+            vx, vy = int(sx), int(sy)
+        elif opt == 0 or opt < 0:
+            zoom = 100 if opt == 0 else min(180, abs(opt))
+            tw = max(1, int(round(iw * (zoom / 100.0) * scale_x)))
+            th = max(1, int(round(ih * (zoom / 100.0) * scale_y)))
+            dx_c = (cw - tw) // 2 + int(round(sx * scale_x))
+            dy_c = (ch - th) // 2 + int(round(sy * scale_y))
+            self._sp_blit_rgba(img, dx_c, dy_c, tw, th, alpha_mul=1.0)
+            self.cfb.fill(1)
+            return
+        else:
+            zoom = opt
+            vx, vy = int(sx), int(sy)
+
+        tw = max(1, int(round(img.shape[1] * (zoom / 100.0) * scale_x)))
+        th = max(1, int(round(img.shape[0] * (zoom / 100.0) * scale_y)))
+        self._sp_blit_rgba(img, int(round(vx * scale_x)), int(round(vy * scale_y)), tw, th, alpha_mul=1.0)
+        self.cfb.fill(1)
+
+    def _sp_blit_rgba(self, img, x0: int, y0: int, tw: int, th: int, alpha_mul: float = 1.0) -> None:
+        np = self._np
+        cw, ch = self._cw, self._ch
+        ih, iw, _ = img.shape
+        dx0, dy0 = max(0, x0), max(0, y0)
+        dx1, dy1 = min(cw, x0 + tw), min(ch, y0 + th)
+        if dx1 <= dx0 or dy1 <= dy0:
+            return
+        ux = np.clip(((np.arange(dx0, dx1, dtype=np.int32) - x0) * iw) // max(1, tw), 0, iw - 1)
+        vy = np.clip(((np.arange(dy0, dy1, dtype=np.int32) - y0) * ih) // max(1, th), 0, ih - 1)
+        patch = img[np.ix_(vy, ux)]
+        a = (patch[:, :, 3].astype(np.float32) / 255.0) * alpha_mul
+        mask = a > 0.05
+        if not np.any(mask):
+            return
+        sub = self.rgb_fb[dy0:dy1, dx0:dx1].astype(np.float32)
+        a3 = a[:, :, None]
+        blended = np.clip(patch[:, :, :3].astype(np.float32) * a3 + sub * (1.0 - a3), 0, 255).astype(np.uint8)
+        dst = self.rgb_fb[dy0:dy1, dx0:dx1]
+        dst[mask] = blended[mask]
+        self.rgb_fb[dy0:dy1, dx0:dx1] = dst
+
     def _service_events(self) -> Optional[str]:
         for irq in (0, 1):
             if self.irq_req[irq] and not (self.irq_active & (1 << irq)):
@@ -2464,6 +2967,8 @@ class UcatVM:
                 self.last_y = 0
                 self.text_x = 2
                 self.text_y = 2
+                self.fog_dist = 0.0
+                self.fog_rgb = (6, 4, 10)
                 self.fb[:] = b"\x00" * len(self.fb)
                 self.color_mode = False
                 self.pc_rgb_mode = False
@@ -2610,6 +3115,32 @@ class UcatVM:
                 sx = int(self.stack.pop())
                 iid = int(self.stack.pop())
                 self._ppu_blit2d(iid, sx, sy, opt)
+            elif op == OP_SET_PACK:
+                pid = max(0, int(self.stack.pop()))
+                old = self.ppu_pack
+                self.ppu_pack = pid
+                if pid != old:
+                    self.cfb = None
+                    self.display_cfb = None
+                    self.rgb_fb = None
+                    self.display_rgb_fb = None
+                    if pid == 1:
+                        self._ensure_spooky_pack()
+                        self._init_grid_cache()
+                    self.audio_events.append(("pack", pid))
+            elif op == OP_SET_FOG:
+                bf = int(max(0, min(255, int(self.stack.pop()))))
+                gf = int(max(0, min(255, int(self.stack.pop()))))
+                rf = int(max(0, min(255, int(self.stack.pop()))))
+                df = float(self.stack.pop())
+                self.fog_dist = df
+                self.fog_rgb = (rf, gf, bf)
+            elif op == OP_SCARE:
+                opt = int(self.stack.pop())
+                sy = int(self.stack.pop())
+                sx = int(self.stack.pop())
+                uid = int(self.stack.pop())
+                self._sp_scare(uid, sx, sy, opt)
             elif op == OP_DISPLAY_UNTIL:
                 if self.color_mode and self.cfb is not None:
                     self._np.copyto(self.display_cfb, self.cfb)
@@ -3017,12 +3548,205 @@ def run_self_tests() -> int:
     assert v4_vm.regs[REG_Z] == 10.0 + KEYS["shift"]
     assert len(v4_vm.audio_events) == 4 and v4_vm.music_track == 6
 
+    # v5 Spooky Mansion PPU Pack 1 + Fog / Flashlight Cone + RGBA Scares self-test
+    v5_src = """
+    #ARY(mp) X=V(5) Y=V(5)
+    #ARY(zb) X=V(160) Y=V(1)
+    @init
+        X = V(0)
+        @m_lp
+            N = X Mo V(5)
+            Y = (X A N) R V(5)
+            mp[N, Y] = V(0)
+            (N E V(0) Or N E V(4) Or Y E V(0) Or Y E V(4)) If( mp[N, Y] = V(17) )
+            X = X W V(1)
+            (X St V(25)) If J(m_lp)
+    @end
+    J(init)
+    #pack(1)
+    #fog(-4.5, 8, 6, 12)
+    Bg(V(0), V(2), V(2))
+    Rc(mp, zb, V(2.5), V(2.5), V(0), V(42))
+    Sp(V(0), V(3.2), V(2.5), V(0))
+    #scare(5, 18, 17, 100)
+    #scare(-1, 0, 0, 20)
+    X = V(1)
+    U
+    #halt
+    """
+    v5_prog = compile_ucat(v5_src)
+    v5_vm = UcatVM(v5_prog, hd_mode=True)
+    assert v5_vm.run(10000, yield_on_frame=False) == "OK"
+    assert v5_vm.ppu_pack == 1 and v5_vm.fog_dist == -4.5
+    assert v5_vm.pc_rgb_mode and v5_vm.display_rgb_fb is not None
+    assert v5_vm.display_rgb_fb.shape == (360, 640, 3)
+    assert int(v5_vm.display_rgb_fb.max()) > 10
+
     print(f"ALL SELF-TESTS PASSED! (Snake: {len(snake_prog.code)}B, Doom: {len(doom_prog.code)}B, labels: {len(doom_prog.labels)})")
     return 0
 
 
+class _WinmmMixer:
+    """Real-time 22050 Hz Stereo int16 multi-voice PCM audio mixer over winmm waveOut."""
+
+    def __init__(self, rate: int = 22050, chunk_frames: int = 1024, num_bufs: int = 3):
+        self.rate = rate
+        self.chunk_frames = chunk_frames
+        self.num_bufs = num_bufs
+        self.lock = threading.Lock()
+        self.voices: List[List] = []
+        self.music_pcm = None
+        self.music_pos = 0
+        self.music_vol = 0.55
+        self.muted = False
+        self._stop = threading.Event()
+        self._thread: Optional[threading.Thread] = None
+        self._hwo = None
+        self._np = None
+        self._failed = (os.name != "nt")
+
+    def _ensure_started(self) -> bool:
+        if self._failed:
+            return False
+        if self._thread is not None and self._thread.is_alive():
+            return True
+        try:
+            import ctypes
+            import ctypes.wintypes as wt
+            import numpy as np
+            self._np = np
+            winmm = ctypes.windll.winmm
+
+            class WAVEFORMATEX(ctypes.Structure):
+                _fields_ = [
+                    ("wFormatTag", wt.WORD), ("nChannels", wt.WORD),
+                    ("nSamplesPerSec", wt.DWORD), ("nAvgBytesPerSec", wt.DWORD),
+                    ("nBlockAlign", wt.WORD), ("wBitsPerSample", wt.WORD),
+                    ("cbSize", wt.WORD),
+                ]
+
+            class WAVEHDR(ctypes.Structure):
+                _fields_ = [
+                    ("lpData", ctypes.c_char_p), ("dwBufferLength", wt.DWORD),
+                    ("dwBytesRecorded", wt.DWORD), ("dwUser", ctypes.POINTER(ctypes.c_ulong)),
+                    ("dwFlags", wt.DWORD), ("dwLoops", wt.DWORD),
+                    ("lpNext", ctypes.c_void_p), ("reserved", ctypes.POINTER(ctypes.c_ulong)),
+                ]
+
+            fmt = WAVEFORMATEX(1, 2, self.rate, self.rate * 4, 4, 16, 0)
+            hwo = ctypes.c_void_p()
+            rc = winmm.waveOutOpen(ctypes.byref(hwo), -1, ctypes.byref(fmt), 0, 0, 0)
+            if rc != 0:
+                self._failed = True
+                return False
+            self._hwo = hwo
+            self._winmm = winmm
+            self._WAVEHDR = WAVEHDR
+        except Exception:
+            self._failed = True
+            return False
+
+        self._stop.clear()
+        self._thread = threading.Thread(target=self._pump, name="UCATWaveOutMixer", daemon=True)
+        self._thread.start()
+        return True
+
+    def _fill_chunk(self) -> bytes:
+        np = self._np
+        n = self.chunk_frames
+        if self.muted:
+            return b"\x00" * (n * 4)
+        mix = np.zeros((n, 2), dtype=np.float32)
+        with self.lock:
+            mpcm = self.music_pcm
+            if mpcm is not None and len(mpcm) > 0:
+                mlen = len(mpcm)
+                idx = (self.music_pos + np.arange(n)) % mlen
+                mix += mpcm[idx].astype(np.float32) * self.music_vol
+                self.music_pos = int((self.music_pos + n) % mlen)
+            alive = []
+            for v in self.voices:
+                vpcm, vpos, vvol = v
+                rem = len(vpcm) - vpos
+                take = min(n, rem)
+                if take > 0:
+                    mix[:take] += vpcm[vpos:vpos + take].astype(np.float32) * vvol
+                    v[1] = vpos + take
+                    if v[1] < len(vpcm):
+                        alive.append(v)
+            self.voices = alive
+        clipped = np.clip(mix, -32767.0, 32767.0).astype(np.int16)
+        return clipped.tobytes()
+
+    def _pump(self) -> None:
+        import ctypes
+        n_bytes = self.chunk_frames * 4
+        hdr_size = ctypes.sizeof(self._WAVEHDR)
+        bufs = [ctypes.create_string_buffer(n_bytes) for _ in range(self.num_bufs)]
+        hdrs = [self._WAVEHDR() for _ in range(self.num_bufs)]
+        for i in range(self.num_bufs):
+            hdrs[i].lpData = ctypes.cast(bufs[i], ctypes.c_char_p)
+            hdrs[i].dwBufferLength = n_bytes
+            hdrs[i].dwFlags = 0
+            self._winmm.waveOutPrepareHeader(self._hwo, ctypes.byref(hdrs[i]), hdr_size)
+            raw = self._fill_chunk()
+            ctypes.memmove(bufs[i], raw, n_bytes)
+            self._winmm.waveOutWrite(self._hwo, ctypes.byref(hdrs[i]), hdr_size)
+        try:
+            while not self._stop.is_set():
+                did_work = False
+                for i in range(self.num_bufs):
+                    if hdrs[i].dwFlags & 0x00000001:  # WHDR_DONE
+                        raw = self._fill_chunk()
+                        ctypes.memmove(bufs[i], raw, n_bytes)
+                        hdrs[i].dwFlags &= ~0x00000001
+                        self._winmm.waveOutWrite(self._hwo, ctypes.byref(hdrs[i]), hdr_size)
+                        did_work = True
+                if not did_work:
+                    time.sleep(0.012)
+        finally:
+            try:
+                self._winmm.waveOutReset(self._hwo)
+                for i in range(self.num_bufs):
+                    self._winmm.waveOutUnprepareHeader(self._hwo, ctypes.byref(hdrs[i]), hdr_size)
+                self._winmm.waveOutClose(self._hwo)
+            except Exception:
+                pass
+            self._hwo = None
+
+    def set_music(self, pcm, vol: float = 0.55) -> None:
+        if not self._ensure_started():
+            return
+        with self.lock:
+            self.music_pcm = pcm
+            self.music_pos = 0
+            self.music_vol = vol
+
+    def clear_music(self) -> None:
+        with self.lock:
+            self.music_pcm = None
+            self.music_pos = 0
+
+    def add_voice(self, pcm, vol: float = 0.90) -> None:
+        if pcm is None or len(pcm) == 0 or not self._ensure_started():
+            return
+        with self.lock:
+            if len(self.voices) >= 8:
+                self.voices.pop(0)
+            self.voices.append([pcm, 0, vol])
+
+    def stop_all(self) -> None:
+        self._stop.set()
+        with self.lock:
+            self.voices.clear()
+            self.music_pcm = None
+        if self._thread is not None and self._thread.is_alive():
+            self._thread.join(timeout=0.35)
+        self._thread = None
+
+
 class UcatAudioEngine:
-    """Zero-dependency retro synth, SFX & looping chiptune/music engine (Windows winsound + PCM WAV)."""
+    """Zero-dependency retro synth, SFX & looping stereo PCM/Spooky audio engine."""
 
     SFX_NAMES = {
         1: "Laser Zap", 2: "Coin / Pickup", 3: "Jump Slide", 4: "Explosion",
@@ -3030,12 +3754,59 @@ class UcatAudioEngine:
     }
 
     def __init__(self, enabled: bool = True):
-        self.enabled = bool(enabled) and (winsound is not None)
+        self.enabled = bool(enabled) and ((winsound is not None) or (os.name == "nt"))
         self.muted = False
+        self.ppu_pack = 0
         self._sfx_cache: Dict[int, bytes] = {}
+        self._spooky_pcm_cache: Dict[str, object] = {}
         self._mus_stop = threading.Event()
         self._mus_thread: Optional[threading.Thread] = None
         self._cur_track = 0
+        self._mixer = _WinmmMixer() if self.enabled else None
+
+    def _load_spooky_pcm(self, key: str):
+        cached = self._spooky_pcm_cache.get(key)
+        if cached is not None:
+            return cached
+        wav_path = ""
+        for root_c in (
+            os.getcwd(),
+            os.path.dirname(os.path.abspath(sys.executable)),
+            getattr(sys, "_MEIPASS", ""),
+            os.path.dirname(os.path.abspath(__file__)),
+        ):
+            if root_c:
+                cand = os.path.join(root_c, "assets", "spooky_audio", f"{key}.wav")
+                if os.path.isfile(cand):
+                    wav_path = cand
+                    break
+        if not wav_path:
+            return None
+        try:
+            import numpy as np
+            with wave.open(wav_path, "rb") as wf:
+                ch = wf.getnchannels()
+                raw = wf.readframes(wf.getnframes())
+            arr = np.frombuffer(raw, dtype=np.int16)
+            if ch == 1:
+                arr = np.stack([arr, arr], axis=1)
+            else:
+                arr = arr.reshape(-1, ch)[:, :2]
+            self._spooky_pcm_cache[key] = arr
+            return arr
+        except Exception:
+            return None
+
+    def _wav_bytes_to_pcm(self, data: bytes):
+        try:
+            import numpy as np
+            with wave.open(io.BytesIO(data), "rb") as wf:
+                ch = wf.getnchannels()
+                raw = wf.readframes(wf.getnframes())
+            arr = np.frombuffer(raw, dtype=np.int16)
+            return np.stack([arr, arr], axis=1) if ch == 1 else arr.reshape(-1, ch)[:, :2]
+        except Exception:
+            return None
 
     @staticmethod
     def _synth_wav(duration_ms: float, fn, rate: int = 22050) -> bytes:
@@ -3110,15 +3881,29 @@ class UcatAudioEngine:
         return data
 
     def _play_wav_bytes(self, data: bytes) -> None:
-        if not self.enabled or self.muted or winsound is None:
+        if not self.enabled or self.muted:
             return
-        try:
-            winsound.PlaySound(data, winsound.SND_MEMORY | winsound.SND_ASYNC)
-        except Exception:
-            pass
+        if self._mixer is not None:
+            pcm = self._wav_bytes_to_pcm(data)
+            if pcm is not None:
+                self._mixer.add_voice(pcm, vol=0.85)
+                return
+        if winsound is not None:
+            try:
+                winsound.PlaySound(data, winsound.SND_MEMORY | winsound.SND_ASYNC)
+            except Exception:
+                pass
 
     def play_sfx(self, sfx_id: int) -> None:
-        self._play_wav_bytes(self.build_sfx(int(sfx_id)))
+        if not self.enabled or self.muted:
+            return
+        sid = int(sfx_id)
+        if self.ppu_pack == 1 and self._mixer is not None:
+            pcm = self._load_spooky_pcm(f"sfx_{sid}")
+            if pcm is not None:
+                self._mixer.add_voice(pcm, vol=0.92)
+                return
+        self._play_wav_bytes(self.build_sfx(sid))
 
     def play_tone(self, freq: float, ms: float, wave_type: int = 0) -> None:
         freq = max(40.0, min(4000.0, float(freq)))
@@ -3127,22 +3912,51 @@ class UcatAudioEngine:
         data = self._synth_wav(ms, lambda i, t, _n: self._wave_sample(t * freq, wv, i))
         self._play_wav_bytes(data)
 
+    def _build_horror_drone_pcm(self, tid: int):
+        try:
+            import numpy as np
+            sr = 22050
+            dur = 4.0
+            n = int(sr * dur)
+            t = np.arange(n, dtype=np.float32) / sr
+            base_f = 55.0 + (tid % 5) * 6.5
+            wave_f = (
+                0.45 * np.sin(2.0 * np.pi * base_f * t)
+                + 0.28 * np.sin(2.0 * np.pi * (base_f * 1.498) * t + 0.3 * np.sin(2.0 * np.pi * 0.5 * t))
+                + 0.15 * np.sin(2.0 * np.pi * (base_f * 2.01) * t) * (0.5 + 0.5 * np.sin(2.0 * np.pi * 0.25 * t))
+            )
+            env = np.sin(np.pi * (t / dur)) * 0.3 + 0.7
+            mono = np.clip(wave_f * env * 9000.0, -32767.0, 32767.0).astype(np.int16)
+            return np.stack([mono, mono], axis=1)
+        except Exception:
+            return None
+
     def play_music(self, track_id: int) -> None:
         tid = int(track_id)
         if tid <= 0:
             self.stop_music()
             return
-        if tid == self._cur_track and self._mus_thread and self._mus_thread.is_alive():
+        if tid == self._cur_track:
             return
-        self.stop_music()
         self._cur_track = tid
         if not self.enabled or self.muted:
             return
+        self._mus_stop.set()
+        if self._mus_thread is not None and self._mus_thread.is_alive():
+            self._mus_thread.join(timeout=0.3)
+        if self.ppu_pack == 1 and self._mixer is not None:
+            pcm = self._load_spooky_pcm(f"mus_{tid}")
+            if pcm is None:
+                pcm = self._build_horror_drone_pcm(tid)
+            if pcm is not None:
+                self._mixer.muted = self.muted
+                self._mixer.set_music(pcm, vol=0.52)
+                return
         self._mus_stop.clear()
         scales = {
-            1: (164.81, 196.00, 220.00, 246.94, 329.63),  # E-Phrygian heavy
-            2: (261.63, 329.63, 392.00, 523.25),          # Arcade bright
-            3: (220.00, 261.63, 293.66, 329.63, 392.00),  # Minor synth
+            1: (164.81, 196.00, 220.00, 246.94, 329.63),
+            2: (261.63, 329.63, 392.00, 523.25),
+            3: (220.00, 261.63, 293.66, 329.63, 392.00),
         }
         seq = scales.get(((tid - 1) % 3) + 1)
 
@@ -3160,10 +3974,16 @@ class UcatAudioEngine:
         self._mus_thread.start()
 
     def handle_vm_audio(self, vm: "UcatVM") -> None:
+        self.ppu_pack = getattr(vm, "ppu_pack", self.ppu_pack)
+        if self._mixer is not None:
+            self._mixer.muted = self.muted
         while vm.audio_events:
             ev = vm.audio_events.pop(0)
             kind = ev[0]
-            if kind == "sfx":
+            if kind == "pack":
+                self.ppu_pack = int(ev[1])
+                self.stop_music()
+            elif kind == "sfx":
                 self.play_sfx(ev[1])
             elif kind == "tone":
                 self.play_tone(ev[1], ev[2], ev[3])
@@ -3173,6 +3993,8 @@ class UcatAudioEngine:
     def stop_music(self) -> None:
         self._mus_stop.set()
         self._cur_track = 0
+        if self._mixer is not None:
+            self._mixer.clear_music()
         if winsound is not None:
             try:
                 winsound.PlaySound(None, winsound.SND_PURGE)

@@ -270,6 +270,31 @@ int main(void) {
         return 17;
     }
 
+    /* Test 6: v5 Spooky pack / atmospheric fog & flashlight / jump scare overlay */
+    const char *v5_src =
+        "#pack(1)\n"
+        "#fog(-5.5, 8, 6, 12)\n"
+        "#scare(-1, 0, 0, 45)\n"
+        "X = V(7)\n"
+        "U\n"
+        "#halt\n";
+    if (ucat_compile(v5_src, &prog, &diag) != UCAT_OK) {
+        printf("v5 compile failed: %s at %u:%u\n", diag.message, diag.line, diag.col);
+        return 18;
+    }
+    memset(&ctx, 0, sizeof(ctx));
+    ucat_vm_init(&vm, &prog, &g_mock_hal, &ctx);
+    if (ucat_vm_run(&vm, 2000U) != UCAT_OK) {
+        return 19;
+    }
+    if (vm.ppu_pack != 1U || fabsf((float)vm.fog_dist + 5.5f) > 1e-4f ||
+        vm.fog_rgb[0] != 8U || vm.fog_rgb[1] != 6U || vm.fog_rgb[2] != 12U ||
+        fabsf((float)vm.regs[UCAT_REG_X] - 7.0f) > 1e-4f || ctx.flushes != 1U) {
+        printf("v5 runtime mismatch: pack=%u fog=%g\n",
+               (unsigned)vm.ppu_pack, (double)vm.fog_dist);
+        return 20;
+    }
+
     printf("All compile & structural checks passed!\n");
     return 0;
 }

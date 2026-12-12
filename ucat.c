@@ -363,6 +363,9 @@ next_loop:
                 { "beep",       TOK_DIR_BEEP       },
                 { "tone",       TOK_DIR_TONE       },
                 { "mus",        TOK_DIR_MUS        },
+                { "pack",       TOK_DIR_PACK       },
+                { "fog",        TOK_DIR_FOG        },
+                { "scare",      TOK_DIR_SCARE      },
                 { "rand",       TOK_DIR_RAND       },
                 { "time",       TOK_DIR_TIME       },
                 { "mousex",     TOK_DIR_MOUSEX     },
@@ -2320,6 +2323,15 @@ static ucat_err_t parse_statement(ucat_parser_t *p, uint16_t depth) {
         case TOK_DIR_MUS:
             return parse_ppu_args(p, OP_MUSIC, 1U, depth);
 
+        case TOK_DIR_PACK:
+            return parse_ppu_args(p, OP_SET_PACK, 1U, depth);
+
+        case TOK_DIR_FOG:
+            return parse_ppu_args(p, OP_SET_FOG, 4U, depth);
+
+        case TOK_DIR_SCARE:
+            return parse_ppu_args(p, OP_SCARE, 4U, depth);
+
         case TOK_DIR_IUCAT0:
         case TOK_DIR_IUCAT1: {
             uint8_t irq = (p->cur.type == TOK_DIR_IUCAT0) ? 0U : 1U;
@@ -4200,6 +4212,10 @@ ucat_err_t ucat_vm_run(ucat_vm_t *vm, uint32_t max_steps) {
                 reg_z = 0.0f;
                 vm->last_x = 0;
                 vm->last_y = 0;
+                vm->fog_dist = 0.0f;
+                vm->fog_rgb[0] = 0U;
+                vm->fog_rgb[1] = 0U;
+                vm->fog_rgb[2] = 0U;
                 memset(vm->fb, 0, sizeof(vm->fb));
 #if UCAT_ENABLE_COLOR
                 vm->color_mode = 0U;
@@ -4668,6 +4684,10 @@ ucat_err_t ucat_vm_run(ucat_vm_t *vm, uint32_t max_steps) {
                 vm->text_y = 2;
                 vm->last_x = 0;
                 vm->last_y = 0;
+                vm->fog_dist = 0.0f;
+                vm->fog_rgb[0] = 0U;
+                vm->fog_rgb[1] = 0U;
+                vm->fog_rgb[2] = 0U;
                 memset(vm->fb, 0, sizeof(vm->fb));
 #if UCAT_ENABLE_COLOR
                 if (vm->color_mode) {
@@ -4802,6 +4822,51 @@ ucat_err_t ucat_vm_run(ucat_vm_t *vm, uint32_t max_steps) {
                 } else {
                     VM_PUSH((ucat_num_t)vm->last_key);
                 }
+                break;
+            }
+
+            case OP_SET_PACK: {
+                ucat_num_t pf;
+                VM_POP(pf);
+                vm->ppu_pack = (pf < 0.0f) ? 0U : (uint8_t)((int32_t)pf);
+                break;
+            }
+
+            case OP_SET_FOG: {
+                ucat_num_t bf, gf, rf, df;
+                int32_t ri, gi, bi;
+                VM_POP(bf);
+                VM_POP(gf);
+                VM_POP(rf);
+                VM_POP(df);
+                ri = (int32_t)rf; if (ri < 0) ri = 0; else if (ri > 255) ri = 255;
+                gi = (int32_t)gf; if (gi < 0) gi = 0; else if (gi > 255) gi = 255;
+                bi = (int32_t)bf; if (bi < 0) bi = 0; else if (bi > 255) bi = 255;
+                vm->fog_dist   = df;
+                vm->fog_rgb[0] = (uint8_t)ri;
+                vm->fog_rgb[1] = (uint8_t)gi;
+                vm->fog_rgb[2] = (uint8_t)bi;
+                break;
+            }
+
+            case OP_SCARE: {
+                ucat_num_t of, yf, xf, idf;
+                VM_POP(of);
+                VM_POP(yf);
+                VM_POP(xf);
+                VM_POP(idf);
+                (void)xf;
+                (void)yf;
+                if ((int32_t)idf == -1 && (int32_t)of > 0) {
+                    int32_t mode_c = (int32_t)xf;
+                    vm_set_rgb_color(vm,
+                        (mode_c == 0 || mode_c == 2) ? 200 : 12,
+                        (mode_c == 2) ? 200 : 8,
+                        (mode_c == 2) ? 220 : 14);
+                }
+#if UCAT_ENABLE_COLOR
+                vm->color_mode = 1U;
+#endif
                 break;
             }
 

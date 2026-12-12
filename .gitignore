@@ -20,6 +20,11 @@ __pycache__/
 *$py.class
 .pytest_cache/
 
+# Local extracted proprietary game packs (user-owned Steam assets; never push)
+assets/spooky_pack.npz
+assets/spooky_audio/
+assets/spooky_manifest.json
+
 # Local scratch / IDE noise
 .vscode/
 .idea/

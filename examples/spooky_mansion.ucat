@@ -1,0 +1,1107 @@
+_ ========================================================================= _
+_ SPOOKY'S JUMP SCARE MANSION - Complete UCAT Rewrite (PC HD & True-RGB)  _
+_ Built exclusively from the local copy + UCAT v5 Engine Extensions       _
+_ Features: 1000-Room Procedural Mansion, 11 Zone Texture Sets + L0 Dark, _
+_ Dynamic Door Room Plaques, Flashlight Cone, Cutout Pop-Up Scares,       _
+_ All 13 Specimens + Endless Ghosts, First-Person Axe, Notes & Cat Save,  _
+_ Multi-Channel Stereo WAV SFX + Looping Zone & Chase Ambience.           _
+_ developed by deepdev                                                    _
+_ ========================================================================= _
+
+#ARY(mp)  X=V(13)  Y=V(13)
+#ARY(zb)  X=V(160) Y=V(1)
+#ARY(v)   X=V(64)  Y=V(1)
+
+_ Room entity slots (8 slots: x, y, type, state/sub, frame/param) _
+_ type: 0=none, 1=Cutout Scare, 2=Spooky, 3=Note, 4=Cat Save, 5=Prop, 7=Specimen _
+#ARY(ex)  X=V(8) Y=V(1)
+#ARY(ey)  X=V(8) Y=V(1)
+#ARY(et)  X=V(8) Y=V(1)
+#ARY(es)  X=V(8) Y=V(1)
+#ARY(ep)  X=V(8) Y=V(1)
+
+_ --- Player, World & Specimen Register Aliases --- _
+#De(px,     v[0])
+#De(py,     v[1])
+#De(pa,     v[2])
+#De(hp,     v[3])
+#De(stam,   v[4])
+#De(rn,     v[5])
+#De(svrn,   v[6])
+#De(zone,   v[7])
+#De(gm,     v[8])
+#De(tk,     v[9])
+#De(dx,     v[10])
+#De(dy,     v[11])
+#De(dox,    v[12])
+#De(doy,    v[13])
+#De(dropen, v[14])
+#De(dopen,  v[15])
+#De(dark,   v[16])
+#De(flash,  v[17])
+#De(bat,    v[18])
+#De(hasaxe, v[19])
+#De(axecd,  v[20])
+#De(hurtcd, v[21])
+#De(scid,   v[22])
+#De(sctm,   v[23])
+#De(redtm,  v[24])
+#De(lghtm,  v[25])
+#De(noteid, v[26])
+#De(spid,   v[27])
+#De(spx,    v[28])
+#De(spy,    v[29])
+#De(spcd,   v[30])
+#De(bob,    v[31])
+#De(stepd,  v[32])
+#De(premx,  v[33])
+#De(kcd,    v[34])
+#De(curmus, v[35])
+#De(rtype,  v[36])
+#De(kills,  v[37])
+#De(spfr,   v[38])
+#De(doorstyle, v[39])
+#De(endless, v[40])
+#De(msgcd,  v[41])
+#De(msgid,  v[42])
+#De(spawny, v[43])
+#De(spawnx, v[44])
+#De(mxdelta, v[45])
+#De(footp,  v[46])
+
+_ --- Boot Engine in UCAT Pack 1 (Spooky Mansion True-RGB PPU) --- _
+#pack(V(1))
+#screen E(SPOOKY'S JUMP SCARE MANSION - UCAT ENGINE ACTIVE)
+#screenpc E(CONTROLS: WASD=MOVE ARROWS/MOUSE=LOOK SHIFT=SPRINT E/CLICK=DOOR F=LIGHT SPACE=AXE)
+
+gm = V(0)
+rn = V(0)
+svrn = V(0)
+endless = V(0)
+spid = V(0)
+curmus = V(0)
+tk = V(0)
+kcd = V(0)
+premx = #mousex
+#mus(V(1))
+
+_ --- Main 60Hz Simulation & Render Loop --- _
+((
+    tk = tk W V(1)
+    (kcd Bt V(0)) If( kcd = kcd A V(1) )
+    (axecd Bt V(0)) If( axecd = axecd A V(1) )
+    (hurtcd Bt V(0)) If( hurtcd = hurtcd A V(1) )
+    (sctm Bt V(0)) If( sctm = sctm A V(1) )
+    (redtm Bt V(0)) If( redtm = redtm A V(1) )
+    (lghtm Bt V(0)) If( lghtm = lghtm A V(1) )
+    (msgcd Bt V(0)) If( msgcd = msgcd A V(1) )
+
+    IUC(Mode) If(
+        J(start_new_run)
+    )
+
+    (gm E V(0)) If( J(tick_title) )
+    (gm E V(1)) If( J(tick_game) )
+    (gm E V(2)) If( J(tick_gameover) )
+    (gm E V(3)) If( J(tick_note) )
+    (gm E V(4)) If( J(tick_victory) )
+
+    U
+    UCW(16)
+))
+
+_ --- Title Screen State (gm=0) --- _
+@tick_title
+    #fog(V(6.0), V(8), V(4), V(12))
+    #scare(V(0), V(0), V(0), V(100))
+    (tk St V(140)) If(
+        #scare(V(1), V(0), V(0), V(92))
+    )
+    (tk Bt V(139)) If(
+        #scare(V(3), V(200), V(16), V(100))
+        #rgb(V(30), V(0), V(50))
+        #w(V(24), V(76), "SPOOKY'S JUMP SCARE MANSION")
+        #rgb(V(255), V(230), V(60))
+        #w(V(23), V(75), "SPOOKY'S JUMP SCARE MANSION")
+        #rgb(V(220), V(225), V(240))
+        #w(V(36), V(88), "[ENTER] ENTER HOUSE")
+        #w(V(30), V(98), "[N] ENDLESS / SPECIMEN RUSH")
+        #w(V(18), V(108), "WASD+MOUSE  SHIFT:RUN  E:DOOR  F:LIGHT")
+    )
+    IUC(Enter) If( (kcd E V(0)) If( J(do_start_normal) ) )
+    IUC(Space) If( (kcd E V(0)) If( J(do_start_normal) ) )
+    IUC(Click) If( (kcd E V(0)) If( J(do_start_normal) ) )
+    IUC(N) If( (kcd E V(0)) If( J(do_start_endless) ) )
+@end
+
+@do_start_normal
+    kcd = V(16)
+    endless = V(0)
+    #sfx(V(53))
+    J(start_new_run)
+@end
+
+@do_start_endless
+    kcd = V(16)
+    endless = V(1)
+    #sfx(V(54))
+    J(start_new_run)
+@end
+
+@start_new_run
+    hp = V(100)
+    stam = V(100)
+    bat = V(100)
+    rn = V(0)
+    (endless E V(1)) If( rn = V(1) )
+    svrn = V(0)
+    spid = V(0)
+    hasaxe = V(0)
+    (endless E V(1)) If( hasaxe = V(1) )
+    kills = V(0)
+    flash = V(1)
+    sctm = V(0)
+    redtm = V(0)
+    lghtm = V(0)
+    hurtcd = V(0)
+    axecd = V(0)
+    premx = #mousex
+    J(build_room)
+    gm = V(1)
+    J(update_music)
+@end
+
+_ --- Main First-Person Mansion Loop (gm=1) --- _
+@tick_game
+    J(handle_player_input)
+    J(update_door_transition)
+    J(update_entities)
+    J(update_specimen)
+    J(render_mansion_frame)
+@end
+
+@handle_player_input
+    _ Mouse horizontal look delta _
+    Z = #mousex
+    mxdelta = Z A premx
+    premx = Z
+    (Ab(mxdelta) Bt V(0.5) An Ab(mxdelta) St V(140)) If(
+        pa = pa W (mxdelta M V(0.011))
+    )
+
+    _ Arrow key turning _
+    IUC(Left)  If( pa = pa A V(0.068) )
+    IUC(Right) If( pa = pa W V(0.068) )
+
+    dx = Co(pa)
+    dy = Si(pa)
+
+    _ Sprint vs Walk speed matching GM8 player object _
+    Z = V(0.068)
+    X = V(0)
+    IUC(Shift) If(
+        (stam Bt V(8)) If(
+            Z = V(0.132)
+            X = V(1)
+        )
+    )
+    (X E V(1)) If(
+        stam = stam A V(1.1)
+        (stam St V(0)) If( stam = V(0) )
+    )
+    (X E V(0)) If(
+        stam = stam W V(0.55)
+        (stam Bt V(100)) If( stam = V(100) )
+    )
+
+    N = V(0)
+    Y = V(0)
+    IUC(W)    If( N = N W dx  Y = Y W dy )
+    IUC(Up)   If( N = N W dx  Y = Y W dy )
+    IUC(S)    If( N = N A (dx M V(0.75))  Y = Y A (dy M V(0.75)) )
+    IUC(Down) If( N = N A (dx M V(0.75))  Y = Y A (dy M V(0.75)) )
+    IUC(A)    If( N = N W (dy M V(0.85))  Y = Y A (dx M V(0.85)) )
+    IUC(D)    If( N = N A (dy M V(0.85))  Y = Y W (dx M V(0.85)) )
+
+    _ Normalize speed and slide X / Y cleanly against walls _
+    X = (N M N) W (Y M Y)
+    (X Bt V(0.001)) If(
+        N = (N R Sq(X)) M Z
+        Y = (Y R Sq(X)) M Z
+        J(try_move_xy)
+        stepd = stepd W (Z M V(4.2))
+        bob = Si(stepd) M V(0.16)
+        _ Footstep sound trigger every stride cycle _
+        Z = Fl(stepd R V(3.14159))
+        (Z Ne footp) If(
+            footp = Z
+            #sfx(V(6) W #rand(V(4)))
+        )
+    )
+
+    _ Flashlight Toggle (F / Tab) _
+    IUC(F) If(
+        (kcd E V(0)) If(
+            kcd = V(12)
+            flash = V(1) A flash
+            #sfx(V(55))
+        )
+    )
+    (dark E V(1) An flash E V(1)) If(
+        bat = bat A V(0.04)
+        (bat St V(0)) If( bat = V(0)  flash = V(0) )
+    )
+    (dark E V(0)) If(
+        bat = bat W V(0.12)
+        (bat Bt V(100)) If( bat = V(100) )
+    )
+
+    _ Axe Swing (Space or Left Click when unlocked) _
+    IUC(Space) If( J(try_swing_axe) )
+    IUC(Click) If( J(try_interact_or_axe) )
+    IUC(E)     If( J(try_interact) )
+    IUC(N)     If( (kcd E V(0)) If( J(try_read_note) ) )
+    IUC(Esc)   If( (kcd E V(0)) If( kcd = V(18)  gm = V(0)  #mus(V(1)) ) )
+@end
+
+@try_move_xy
+    _ Push-out collision check with 0.24 radius _
+    X = px W N
+    Z = V(0)
+    (N Bt V(0)) If( Z = X W V(0.24) )
+    (N St V(0)) If( Z = X A V(0.24) )
+    (Z E V(0))  If( Z = X )
+    (mp[Fl(Z), Fl(py A V(0.2))] E V(0) An mp[Fl(Z), Fl(py W V(0.2))] E V(0)) If(
+        px = X
+    )
+
+    X = py W Y
+    Z = V(0)
+    (Y Bt V(0)) If( Z = X W V(0.24) )
+    (Y St V(0)) If( Z = X A V(0.24) )
+    (Z E V(0))  If( Z = X )
+    (mp[Fl(px A V(0.2)), Fl(Z)] E V(0) An mp[Fl(px W V(0.2)), Fl(Z)] E V(0)) If(
+        py = X
+    )
+@end
+
+@try_swing_axe
+    (hasaxe E V(1) An axecd E V(0)) If(
+        axecd = V(24)
+        #sfx(V(25) W #rand(V(2)))
+        (spid Bt V(0)) If(
+            N = px A spx
+            X = py A spy
+            Z = Sq((N M N) W (X M X))
+            (Z St V(2.4)) If(
+                _ Knock back chasing specimen! _
+                spx = spx A ((N R Z) M V(2.8))
+                spy = spy A ((X R Z) M V(2.8))
+                spcd = V(32)
+                redtm = V(6)
+                kills = kills W V(1)
+                #sfx(V(29) W #rand(V(2)))
+            )
+        )
+    )
+@end
+
+@try_interact_or_axe
+    (kcd E V(0)) If(
+        J(try_interact)
+        (kcd E V(0)) If( J(try_swing_axe) )
+    )
+@end
+
+@try_interact
+    (kcd Bt V(0)) If( J(interact_done) )
+    _ Check Exit Door distance _
+    N = px A (dox W V(0.5))
+    X = py A (doy W V(0.5))
+    Z = Sq((N M N) W (X M X))
+    (Z St V(1.9) An dopen E V(0)) If(
+        kcd = V(16)
+        dopen = V(1)
+        dropen = V(1)
+        #sfx(V(1) W #rand(V(5)))
+        J(interact_done)
+    )
+    _ Check Collectible Note (et[2] == 3) _
+    (et[2] E V(3)) If(
+        N = px A ex[2]
+        X = py A ey[2]
+        ((N M N) W (X M X) St V(3.0)) If(
+            kcd = V(16)
+            et[2] = V(0)
+            noteid = es[2]
+            #sfx(V(18) W #rand(V(4)))
+            gm = V(3)
+            J(interact_done)
+        )
+    )
+    _ Check Cat-DOS Save Pedestal (et[2] == 4) _
+    (et[2] E V(4)) If(
+        N = px A ex[2]
+        X = py A ey[2]
+        ((N M N) W (X M X) St V(3.2)) If(
+            kcd = V(18)
+            hp = V(100)
+            stam = V(100)
+            bat = V(100)
+            svrn = rn
+            msgcd = V(90)
+            msgid = V(1)
+            #sfx(V(46))
+            #screen E(SAVED AT CAT STATION - HP RESTORED!)
+            J(interact_done)
+        )
+    )
+    _ Check Axe Pickup (et[3] == 5) _
+    (et[3] E V(5) An es[3] E V(88)) If(
+        N = px A ex[3]
+        X = py A ey[3]
+        ((N M N) W (X M X) St V(3.0)) If(
+            kcd = V(18)
+            et[3] = V(0)
+            hasaxe = V(1)
+            msgcd = V(100)
+            msgid = V(2)
+            #sfx(V(25))
+            #screen E(ACQUIRED FIRE AXE! SPACE OR CLICK TO SWING)
+        )
+    )
+@interact_done @end
+
+@try_read_note
+    (et[2] E V(3)) If(
+        J(try_interact)
+    )
+@end
+
+_ --- Open Door -> Advance to Next Room (0..1000) --- _
+@update_door_transition
+    _ Auto-open door if walking right into it _
+    (dopen E V(0)) If(
+        N = px A (dox W V(0.5))
+        X = py A (doy W V(0.5))
+        ((N M N) W (X M X) St V(1.1)) If(
+            dopen = V(1)
+            dropen = V(2)
+            #sfx(V(1) W #rand(V(5)))
+        )
+    )
+
+    (dopen E V(1)) If(
+        dropen = dropen W V(5)
+        (dropen Bt V(62)) If(
+            mp[dox, doy] = V(0)
+            dopen = V(2)
+            dropen = V(63)
+        )
+    )
+
+    _ Enter next room once crossing the doorway cell _
+    (dopen Bt V(0)) If(
+        N = px A (dox W V(0.5))
+        X = py A (doy W V(0.5))
+        ((N M N) W (X M X) St V(0.58)) If(
+            rn = rn W V(1)
+            (rn E V(1000) An endless E V(0)) If(
+                gm = V(4)
+                #sfx(V(58))
+                #mus(V(2))
+                #screen E(ESCAPED ALL 1000 ROOMS OF SPOOKY'S HOUSE!)
+                J(door_exit_done)
+            )
+            J(build_room)
+            J(roll_specimen_spawn)
+            J(update_music)
+        )
+    )
+@door_exit_done @end
+
+_ --- Procedural Spooky's Room Generator (Authentic Zones & Templates) --- _
+@build_room
+    _ Reset entity slots 0..6 (Preserve chasing Specimen behavior!) _
+    X = V(0)
+@clr_ent
+    et[X] = V(0)
+    ex[X] = V(0)
+    ey[X] = V(0)
+    es[X] = V(0)
+    ep[X] = V(0)
+    X = X W V(1)
+    (X St V(7)) If J(clr_ent)
+
+    dopen = V(0)
+    dropen = V(0)
+
+    _ Select Mansion Zone (0..10 Main / 11..15 Endless) _
+    zone = V(0)
+    (rn Bt V(49))  If( zone = V(1) )
+    (rn Bt V(99))  If( zone = V(2) )
+    (rn Bt V(199)) If( zone = V(3) )
+    (rn Bt V(349)) If( zone = V(4) )
+    (rn Bt V(499)) If( zone = V(5) )
+    (rn Bt V(649)) If( zone = V(6) )
+    (rn Bt V(749)) If( zone = V(7) )
+    (rn Bt V(849)) If( zone = V(8) )
+    (rn Bt V(899)) If( zone = V(9) )
+    (rn Bt V(949)) If( zone = V(10) )
+    (endless E V(1)) If( zone = V(11) W (Fl(rn R V(12)) Mo V(5)) )
+
+    _ Door texture style by zone (17=WOOD, 18=IRON LAB, 19=MANSION GOLD) _
+    doorstyle = V(17)
+    (zone E V(1) Or zone E V(4) Or zone E V(7)) If( doorstyle = V(18) )
+    (zone Bt V(7)) If( doorstyle = V(19) )
+    (rn E V(999)) If( doorstyle = V(21) )
+
+    _ Determine dark L0 blackout flashlight room chance _
+    dark = V(0)
+    (rn Bt V(30)) If(
+        (#rand(V(100)) St V(26) Or zone E V(5) Or zone E V(9)) If(
+            dark = V(1)
+            (rn Bt V(45) An #rand(V(100)) St V(25)) If(
+                lghtm = V(6)
+                #sfx(V(51))
+            )
+        )
+    )
+
+    _ Clear 13x13 grid with current zone wall texture (zone + 1) _
+    Z = zone W V(1)
+    Y = V(0)
+@fill_y
+    X = V(0)
+@fill_x
+    mp[X, Y] = Z
+    X = X W V(1)
+    (X St V(13)) If J(fill_x)
+    Y = Y W V(1)
+    (Y St V(13)) If J(fill_y)
+
+    _ Choose Room Layout Archetype _
+    rtype = #rand(V(7))
+    (rn E V(0)) If( rtype = V(0) )
+    ((rn Mo V(50)) E V(0) An rn Bt V(0)) If( rtype = V(6) )
+    (rn E V(190)) If( rtype = V(6) )
+
+    (rtype E V(0)) If( J(gen_room_wide_hall) )
+    (rtype E V(1)) If( J(gen_room_corridor) )
+    (rtype E V(2)) If( J(gen_room_l_turn) )
+    (rtype E V(3)) If( J(gen_room_split_fork) )
+    (rtype E V(4)) If( J(gen_room_pillars) )
+    (rtype E V(5)) If( J(gen_room_s_maze) )
+    (rtype E V(6)) If( J(gen_room_sanctuary) )
+
+    _ Stamp Exit Door + Spawn Spooky / Cutout / Notes _
+    mp[dox, doy] = doorstyle
+    px = spawnx W V(0.5)
+    py = spawny W V(0.5)
+
+    _ Reposition chasing specimen safely behind entrance! _
+    (spid Bt V(0)) If(
+        spx = spawnx A (Co(pa) M V(3.6))
+        spy = spawny A (Si(pa) M V(3.6))
+        spcd = V(38)
+    )
+
+    _ Ambient creaks / whispers _
+    (#rand(V(100)) St V(18) An rn Bt V(3)) If(
+        #sfx(V(47) W #rand(V(4)))
+    )
+@end
+
+_ Layout 0: Grand Entrance Lobby / Open Foyer _
+@gen_room_wide_hall
+    Y = V(3)
+@gw_y
+    X = V(3)
+@gw_x
+    mp[X, Y] = V(0)
+    X = X W V(1)
+    (X St V(10)) If J(gw_x)
+    Y = Y W V(1)
+    (Y St V(10)) If J(gw_y)
+
+    _ Wall painting & window accents _
+    mp[2, 5] = V(30)
+    mp[10, 5] = V(32)
+    mp[3, 3] = V(27)
+    mp[9, 3] = V(27)
+    mp[3, 9] = V(27)
+    mp[9, 9] = V(27)
+
+    spawnx = V(6)  spawny = V(9)
+    pa = -V(1.5708)
+    dox = V(6)     doy = V(2)
+
+    (rn E V(0) Or rn E V(50) Or rn E V(100) Or rn E V(250) Or rn E V(500) Or rn E V(999)) If(
+        _ Spooky appears hovering ahead! _
+        et[1] = V(2)  ex[1] = V(6.5)  ey[1] = V(4.8)  es[1] = V(0)
+        #sfx(V(22) W #rand(V(3)))
+    )
+    (rn E V(0)) If(
+        et[2] = V(3)  ex[2] = V(4.5)  ey[2] = V(7.5)  es[2] = V(0)
+        msgcd = V(130)  msgid = V(0)
+    )
+    _ Occasional poster/desk prop _
+    (et[3] E V(0)) If(
+        et[3] = V(5)  ex[3] = V(8.5)  ey[3] = V(7.5)  es[3] = V(81)  ep[3] = V(2)
+    )
+@end
+
+_ Layout 1: Long Dark Hallway with Alcove & Cutout Trigger _
+@gen_room_corridor
+    Y = V(1)
+@gc_y
+    X = V(5)
+@gc_x
+    mp[X, Y] = V(0)
+    X = X W V(1)
+    (X St V(8)) If J(gc_x)
+    Y = Y W V(1)
+    (Y St V(12)) If J(gc_y)
+
+    _ Side alcoves + L0 trim pillars _
+    mp[4, 4] = V(0)  mp[8, 7] = V(0)
+    mp[4, 6] = V(32) mp[8, 4] = V(29)
+    spawnx = V(6)  spawny = V(11)
+    pa = -V(1.5708)
+    dox = V(6)     doy = V(1)
+
+    _ Arm random cardboard cutout scare in 45% of corridors _
+    (#rand(V(100)) St V(46)) If(
+        et[0] = V(1)
+        ex[0] = V(5.4) W (#rand(V(2)) M V(2.0))
+        ey[0] = V(4.5) W (#rand(V(4)))
+        es[0] = #rand(V(11))
+        ep[0] = V(0)
+    )
+    et[3] = V(5)  ex[3] = V(4.4)  ey[3] = V(4.5)  es[3] = V(74) W #rand(V(6))  ep[3] = V(0)
+@end
+
+_ Layout 2: 90-Degree Blind L-Turn Hall _
+@gen_room_l_turn
+    _ Vertical entry stem _
+    Y = V(3)
+@gl_y
+    mp[2, Y] = V(0)  mp[3, Y] = V(0)  mp[4, Y] = V(0)
+    Y = Y W V(1)
+    (Y St V(12)) If J(gl_y)
+    _ Horizontal exit branch _
+    X = V(2)
+@gl_x
+    mp[X, 2] = V(0)  mp[X, 3] = V(0)  mp[X, 4] = V(0)
+    X = X W V(1)
+    (X St V(11)) If J(gl_x)
+
+    mp[3, 1] = V(30)
+    spawnx = V(3)  spawny = V(11)
+    pa = -V(1.5708)
+    dox = V(11)    doy = V(3)
+
+    (#rand(V(100)) St V(55)) If(
+        et[0] = V(1)  ex[0] = V(4.2)  ey[0] = V(3.5)  es[0] = #rand(V(11))  ep[0] = V(0)
+    )
+@end
+
+_ Layout 3: Split Fork Room (Fake Barred Door vs True Exit Door!) _
+@gen_room_split_fork
+    _ Entry leg _
+    Y = V(6)
+@gs_y
+    mp[5, Y] = V(0)  mp[6, Y] = V(0)  mp[7, Y] = V(0)
+    Y = Y W V(1)
+    (Y St V(12)) If J(gs_y)
+    _ Cross T-corridor _
+    X = V(2)
+@gs_x
+    mp[X, 5] = V(0)  mp[X, 6] = V(0)
+    X = X W V(1)
+    (X St V(11)) If J(gs_x)
+
+    _ Left branch door & Right branch door (one is fake/barred DOOR01B = 20!) _
+    mp[6, 5] = V(27)
+    N = #rand(V(2))
+    (N E V(0)) If(
+        dox = V(1)  doy = V(5)
+        mp[11, 5] = V(20)
+        mp[11, 6] = V(20)
+    )
+    (N E V(1)) If(
+        dox = V(11) dox = V(11) doy = V(5)
+        mp[1, 5] = V(20)
+        mp[1, 6] = V(20)
+    )
+    spawnx = V(6)  spawny = V(11)
+    pa = -V(1.5708)
+
+    (#rand(V(100)) St V(50)) If(
+        et[0] = V(1)  ex[0] = V(6.5)  ey[0] = V(6.2)  es[0] = #rand(V(11))  ep[0] = V(0)
+    )
+    _ Occasional Lab Tank prop _
+    et[3] = V(5)  ex[3] = V(6.5)  ey[3] = V(4.8)  es[3] = V(82)  ep[3] = V(0)
+@end
+
+_ Layout 4: Pillared Mansion Hall _
+@gen_room_pillars
+    Y = V(2)
+@gp_y
+    X = V(2)
+@gp_x
+    mp[X, Y] = V(0)
+    X = X W V(1)
+    (X St V(11)) If J(gp_x)
+    Y = Y W V(1)
+    (Y St V(11)) If J(gp_y)
+
+    mp[4, 4] = V(22) W (zone Mo V(5))
+    mp[8, 4] = V(22) W (zone Mo V(5))
+    mp[4, 8] = V(22) W (zone Mo V(5))
+    mp[8, 8] = V(22) W (zone Mo V(5))
+
+    spawnx = V(6)  spawny = V(10)
+    pa = -V(1.5708)
+    dox = V(6)     doy = V(1)
+
+    (#rand(V(100)) St V(48)) If(
+        et[0] = V(1)  ex[0] = V(6.5)  ey[0] = V(6.0)  es[0] = #rand(V(11))  ep[0] = V(0)
+    )
+@end
+
+_ Layout 5: Winding S-Corridor Maze _
+@gen_room_s_maze
+    Y = V(8)
+@gm1
+    mp[2, Y] = V(0)  mp[3, Y] = V(0)
+    Y = Y W V(1)
+    (Y St V(12)) If J(gm1)
+
+    X = V(2)
+@gm2
+    mp[X, 7] = V(0)  mp[X, 8] = V(0)
+    X = X W V(1)
+    (X St V(10)) If J(gm2)
+
+    Y = V(2)
+@gm3
+    mp[8, Y] = V(0)  mp[9, Y] = V(0)
+    Y = Y W V(1)
+    (Y St V(8)) If J(gm3)
+
+    spawnx = V(3)  spawny = V(11)
+    pa = -V(1.5708)
+    dox = V(9)     doy = V(1)
+
+    et[0] = V(1)  ex[0] = V(8.5)  ey[0] = V(7.5)  es[0] = #rand(V(11))  ep[0] = V(0)
+@end
+
+_ Layout 6: Safe Cat-DOS Shrine + Lore Note + Axe Arming Room _
+@gen_room_sanctuary
+    dark = V(0)
+    _ Clear active specimen temporarily at milestones _
+    (rn Ne V(190)) If( spid = V(0) )
+
+    Y = V(3)
+@gn_y
+    X = V(3)
+@gn_x
+    mp[X, Y] = V(0)
+    X = X W V(1)
+    (X St V(10)) If J(gn_x)
+    Y = Y W V(1)
+    (Y St V(10)) If J(gn_y)
+
+    mp[3, 5] = V(29)  mp[9, 5] = V(29)
+    mp[6, 3] = V(31)
+
+    spawnx = V(6)  spawny = V(9)
+    pa = -V(1.5708)
+    dox = V(6)     doy = V(2)
+
+    _ Put Cat-DOS save pedestal + Lore Note! _
+    et[2] = V(4)  ex[2] = V(4.8)  ey[2] = V(5.5)  es[2] = V(80)  ep[2] = V(2)
+    N = Fl(rn R V(50)) Mo V(12)
+    (rn St V(195) An rn Bt V(180) An hasaxe E V(0)) If(
+        et[3] = V(5)  ex[3] = V(7.8)  ey[3] = V(5.5)  es[3] = V(88)  ep[3] = V(2)
+    )
+    (et[3] E V(0)) If(
+        et[2] = V(3)  ex[2] = V(7.8)  ey[2] = V(5.5)  es[2] = N  ep[2] = V(2)
+    )
+    (et[3] E V(5)) If(
+        _ Put cat save at left _
+        et[2] = V(4)  ex[2] = V(4.8)  ey[2] = V(5.5)  es[2] = V(80)  ep[2] = V(2)
+    )
+    #sfx(V(46))
+@end
+
+_ --- Authentic Spooky Monster Spawn Table from SPOOKY.gmk --- _
+@roll_specimen_spawn
+    _ Early safe grace until Room 55 unless Endless Mode _
+    (rn St V(55) An endless E V(0)) If( spid = V(0)  J(rss_done) )
+    (rtype E V(6)) If( J(rss_done) )
+
+    _ If no specimen active, roll spawn chance ~22% per room (38% in Endless) _
+    (spid Bt V(0)) If(
+        _ 28% chance specimen despawns after 20+ rooms of chase _
+        (#rand(V(100)) St V(22)) If( spid = V(0) )
+        J(rss_done)
+    )
+
+    N = V(22)
+    (endless E V(1)) If( N = V(40) )
+    (#rand(V(100)) Bt N) If( J(rss_done) )
+
+    _ Unlock progressive Specimen pool by Room Number exactly like SPOOKY.gmk! _
+    Z = V(1)
+    (rn Bt V(130)) If( Z = V(2) )
+    (rn Bt V(175)) If( Z = V(3) )
+    (rn Bt V(210)) If( Z = V(4) )
+    (rn Bt V(310)) If( Z = V(5) )
+    (rn Bt V(450)) If( Z = V(6) )
+    (rn Bt V(550)) If( Z = V(7) )
+    (rn Bt V(610)) If( Z = V(8) )
+    (rn Bt V(710)) If( Z = V(9) )
+    (rn Bt V(810)) If( Z = V(10) )
+    (rn Bt V(900)) If( Z = V(11) )
+    (endless E V(1)) If( Z = V(13) )
+
+    spid = V(1) W #rand(Z)
+    (rn E V(60) An endless E V(0)) If( spid = V(1) )
+    spx = spawnx A (Co(pa) M V(4.0))
+    spy = spawny A (Si(pa) M V(4.0))
+    spcd = V(32)
+
+    _ Play authentic Specimen Wake Scream! _
+    (spid E V(1))  If( #sfx(V(31)) )
+    (spid E V(2))  If( #sfx(V(33)) )
+    (spid E V(3))  If( #sfx(V(35)) )
+    (spid E V(4))  If( #sfx(V(37)) )
+    (spid E V(5))  If( #sfx(V(39)) )
+    (spid E V(6))  If( #sfx(V(45)) )
+    (spid E V(7))  If( #sfx(V(41)) )
+    (spid E V(8))  If( #sfx(V(45)) )
+    (spid E V(9))  If( #sfx(V(41)) )
+    (spid E V(10)) If( #sfx(V(43)) )
+    (spid Bt V(10)) If( #sfx(V(10) W #rand(V(5))) )
+    msgcd = V(95)
+    msgid = V(10) W spid
+@rss_done @end
+
+_ --- Zone & Chase Music Coordinator --- _
+@update_music
+    N = V(3) W (zone Mo V(12))
+    (spid E V(1))  If( N = V(15) )
+    (spid E V(2))  If( N = V(15) )
+    (spid E V(3))  If( N = V(16) )
+    (spid E V(4))  If( N = V(15) )
+    (spid E V(5))  If( N = V(17) )
+    (spid E V(6))  If( N = V(19) )
+    (spid E V(7))  If( N = V(18) )
+    (spid E V(8))  If( N = V(18) )
+    (spid E V(9))  If( N = V(22) )
+    (spid E V(10)) If( N = V(19) )
+    (spid E V(11)) If( N = V(20) )
+    (spid E V(12)) If( N = V(21) )
+    (spid E V(13)) If( N = V(23) )
+    (N Ne curmus) If(
+        curmus = N
+        #mus(N)
+    )
+@end
+
+_ --- Update Cutouts & Bobbing Room Entities --- _
+@update_entities
+    _ Animate Spooky bobbing if present _
+    (et[1] E V(2)) If(
+        ey[1] = ey[1] W (Si(tk M V(0.12)) M V(0.015))
+    )
+    _ Check cardboard cutout proximity trigger! _
+    (et[0] E V(1) An ep[0] E V(0)) If(
+        N = px A ex[0]
+        X = py A ey[0]
+        ((N M N) W (X M X) St V(3.4)) If(
+            ep[0] = V(1)
+            scid = V(35) W (es[0] Mo V(6))
+            (#rand(V(2)) E V(1)) If( scid = V(16) W #rand(V(19)) )
+            sctm = V(24)
+            #sfx(V(10) W #rand(V(8)))
+        )
+    )
+@end
+
+_ --- Update Pursuing Specimen AI & Attacks --- _
+@update_specimen
+    (spid E V(0)) If( J(usp_done) )
+    (spcd Bt V(0)) If(
+        spcd = spcd A V(1)
+        J(usp_done)
+    )
+
+    N = px A spx
+    X = py A spy
+    Z = Sq((N M N) W (X M X))
+    (Z St V(0.05)) If( Z = V(0.05) )
+
+    _ Specimen speed scales smoothly with tier & endless rush _
+    Y = V(0.044) W (spid M V(0.0022))
+    (endless E V(1)) If( Y = Y W V(0.012) )
+    (Z Bt V(6.5)) If( Y = Y M V(1.35) )
+
+    spx = spx W ((N R Z) M Y)
+    spy = spy W ((X R Z) M Y)
+
+    _ Occasional menacing specimen vocalization _
+    ((tk Mo V(95)) E V(0)) If(
+        (spid E V(1))  If( #sfx(V(32)) )
+        (spid E V(2))  If( #sfx(V(34)) )
+        (spid E V(3))  If( #sfx(V(36)) )
+        (spid E V(4))  If( #sfx(V(38)) )
+        (spid E V(5))  If( #sfx(V(40)) )
+        (spid E V(7))  If( #sfx(V(42)) )
+        (spid E V(10)) If( #sfx(V(44)) )
+    )
+
+    _ Attack when catching the player! _
+    (Z St V(0.85) An hurtcd E V(0)) If(
+        hurtcd = V(38)
+        redtm = V(14)
+        scid = V(16) W ((spid W V(2)) Mo V(19))
+        sctm = V(22)
+        N = V(18) W (Fl(spid R V(2)) M V(3))
+        hp = hp A N
+        #sfx(V(10) W #rand(V(8)))
+        (hp St V(1)) If(
+            hp = V(0)
+            gm = V(2)
+            kcd = V(24)
+            #sfx(V(56))
+            #mus(V(24))
+        )
+    )
+@usp_done @end
+
+_ --- True-Color 3D Mansion PPU + Jump Scare & HUD Compositor --- _
+@render_mansion_frame
+    _ Lighting & Flashlight Distance Fog _
+    N = V(6.8)
+    X = V(8)  Y = V(6)  Z = V(12)
+    (zone E V(1)) If( X = V(4)  Y = V(12)  Z = V(6) )
+    (zone E V(4)) If( X = V(18) Y = V(4)   Z = V(6) )
+    (zone E V(5)) If( X = V(6)  Y = V(12)  Z = V(10) )
+    (dark E V(1)) If(
+        N = -V(2.0)
+        (flash E V(1)) If( N = -V(5.2) )
+        X = V(3)  Y = V(2)  Z = V(5)
+    )
+    #fog(N, X, Y, Z)
+
+    _ 1) Textured Floor & Ceiling Background _
+    N = zone Mo V(16)
+    Bg(pa, N, N)
+
+    _ 2) Wall Raycast with Sliding Exit Door & Stamped Room Plaque _
+    N = (rn Mo V(4096)) W (dropen M V(4096))
+    Rc(mp, zb, px, py W bob, pa, N)
+
+    _ 3) Draw 3D Billboard Props, Cutouts, Spooky & Specimem _
+    _ Cutout Scare _
+    (et[0] E V(1)) If(
+        X = V(4) W (es[0] Mo V(11))
+        N = V(0)
+        (ep[0] E V(1)) If( N = V(3) )
+        Sp(X, ex[0], ey[0], N)
+    )
+    _ Translucent Hovering Spooky _
+    (et[1] E V(2)) If(
+        X = Fl(tk R V(6)) Mo V(4)
+        Sp(X, ex[1], ey[1], V(3))
+    )
+    _ Note / Save Pedestal / Tank _
+    (et[2] Bt V(0)) If(
+        X = V(87)
+        (et[2] E V(4)) If( X = V(80) )
+        Sp(X, ex[2], ey[2], V(2))
+    )
+    (et[3] E V(5)) If(
+        Sp(es[3], ex[3], ey[3], ep[3])
+    )
+
+    _ Active Specimen Billboard Sprite Selection _
+    (spid Bt V(0)) If(
+        spfr = Fl(tk R V(4)) Mo V(4)
+        X = V(15) W spfr
+        (spid E V(2))  If( X = V(20) W spfr )
+        (spid E V(3))  If( X = V(26) W spfr )
+        (spid E V(4))  If( X = V(32) W spfr )
+        (spid E V(5))  If( X = V(38) W spfr )
+        (spid E V(6))  If( X = V(42) W spfr )
+        (spid E V(7))  If( X = V(46) W spfr )
+        (spid E V(8))  If( X = V(50) W spfr )
+        (spid E V(9))  If( X = V(54) W spfr )
+        (spid E V(10)) If( X = V(58) W spfr )
+        (spid E V(11)) If( X = V(62) W spfr )
+        (spid E V(12)) If( X = V(66) W spfr )
+        (spid E V(13)) If( X = V(70) W (spid Mo V(4)) )
+        N = V(0)
+        (spid Bt V(6)) If( N = V(1) )
+        Sp(X, spx, spy, N)
+    )
+
+    _ 4) First-Person Fire Axe (bottom right when unlocked) _
+    (hasaxe E V(1)) If(
+        X = V(10)
+        (axecd Bt V(0)) If(
+            X = V(10) W Fl((V(24) A axecd) R V(4))
+            (X Bt V(15)) If( X = V(15) )
+        )
+        #scare(X, V(380), V(185), V(92))
+    )
+
+    _ 5) Fullscreen Jump Scare & Blood / Lightning Flashes _
+    (sctm Bt V(0)) If(
+        X = (#rand(V(24)) A V(12))
+        Y = (#rand(V(24)) A V(12))
+        #scare(scid, X, Y, -V(125))
+    )
+    (redtm Bt V(0)) If(
+        #scare(-V(1), V(0), V(0), redtm M V(5))
+    )
+    (lghtm Bt V(0)) If(
+        #scare(-V(1), V(2), V(0), lghtm M V(14))
+    )
+
+    _ 6) Authentic HUD (portrait + HP/stamina bars + Yellow Room Number Counter) _
+    #scare(V(6), V(45), V(28), V(100))
+    #scare(V(8), V(49), V(31), hp)
+    #scare(V(7), V(49), V(48), stam)
+    #scare(V(5), V(18), V(17), V(100))
+
+    #rgb(V(30), V(0), V(50))
+    #w(V(114), V(7), "ROOM:")
+    #w(V(136), V(7), rn)
+    #rgb(V(255), V(230), V(55))
+    #w(V(114), V(6), "ROOM:")
+    #w(V(136), V(6), rn)
+
+    (spid Bt V(0)) If(
+        #rgb(V(255), V(85), V(85))
+        #w(V(4), V(110), "SPECIMEN ACTIVE - RUN!")
+    )
+    (et[2] E V(3)) If(
+        #rgb(V(255), V(240), V(160))
+        #w(V(4), V(100), "[E/N] READ NOTE")
+    )
+    (et[2] E V(4)) If(
+        #rgb(V(120), V(245), V(200))
+        #w(V(4), V(100), "[E] CAT-DOS SAVE")
+    )
+    (msgcd Bt V(0)) If(
+        #rgb(V(160), V(255), V(180))
+        (msgid E V(0)) If( #w(V(22), V(98), "SURVIVE 1000 ROOMS [SHIFT] SPRINT") )
+        (msgid E V(1)) If( #w(V(32), V(98), "GAME SAVED + HP RESTORED") )
+        (msgid E V(2)) If( #w(V(26), V(98), "AXE GET! [SPACE/CLICK] TO FIGHT") )
+    )
+@end
+
+_ --- Lore Note Reader Screen (gm=3) --- _
+@tick_note
+    #scare(-V(1), V(1), V(0), V(68))
+    #scare(V(9), V(0), V(0), V(100))
+    #rgb(V(22), V(16), V(12))
+    N = noteid Mo V(8)
+    (N E V(0)) If(
+        #w(V(48), V(24), "NOTE I")
+        #w(V(44), V(38), "AT FIRST CUTE...")
+        #w(V(44), V(50), "NOW DAYS PASS.")
+        #w(V(44), V(62), "SOMETHING WATCHES")
+        #w(V(44), V(74), "FROM THE HALLS.")
+    )
+    (N E V(1)) If(
+        #w(V(48), V(24), "NOTE II")
+        #w(V(44), V(38), "IT FOLLOWS ME")
+        #w(V(44), V(50), "ROOM TO ROOM.")
+        #w(V(44), V(62), "LEAVING INK SO")
+        #w(V(44), V(74), "I FIND AN EXIT.")
+    )
+    (N E V(2)) If(
+        #w(V(48), V(24), "NOTE III")
+        #w(V(44), V(38), "NOT WINE...")
+        #w(V(44), V(50), "TASTED METALLIC.")
+        #w(V(44), V(62), "GET OUT BEFORE")
+        #w(V(44), V(74), "ROOM 1000 CLOSES.")
+    )
+    (N E V(3)) If(
+        #w(V(48), V(24), "NOTE IV")
+        #w(V(44), V(38), "MONSTERS GROW")
+        #w(V(44), V(50), "FASTER & STRONGER")
+        #w(V(44), V(62), "HOLD [SHIFT] TO")
+        #w(V(44), V(74), "OUTRUN SPECIMENS!")
+    )
+    (N Bt V(3)) If(
+        #w(V(48), V(24), "LOG ENTRY")
+        #w(V(44), V(38), "SPECIMEN BREACH.")
+        #w(V(44), V(50), "FLASHLIGHT [F]")
+        #w(V(44), V(62), "AXE AT ROOM 190.")
+        #w(V(44), V(74), "KEEP MOVING DOWN.")
+    )
+    #rgb(V(120), V(25), V(25))
+    #w(V(44), V(94), "[ENTER / E] CLOSE")
+
+    IUC(Enter) If( (kcd E V(0)) If( kcd = V(16)  gm = V(1) ) )
+    IUC(E)     If( (kcd E V(0)) If( kcd = V(16)  gm = V(1) ) )
+    IUC(Space) If( (kcd E V(0)) If( kcd = V(16)  gm = V(1) ) )
+    IUC(Esc)   If( (kcd E V(0)) If( kcd = V(16)  gm = V(1) ) )
+@end
+
+_ --- Game Over Screen (gm=2) --- _
+@tick_gameover
+    #fog(V(4.0), V(10), V(2), V(4))
+    #scare(V(4), V(0), V(0), V(100))
+    #scare(-V(1), V(0), V(0), V(45))
+    #scare(V(2), V(0), -V(70), V(105))
+    #rgb(V(255), V(215), V(215))
+    #w(V(40), V(66), "DIED AT ROOM:")
+    #w(V(96), V(66), rn)
+    #rgb(V(220), V(230), V(255))
+    #w(V(24), V(82), "[ENTER] RETRY FROM SAVE ROOM")
+    #w(V(34), V(94), "[N] RESTART FROM ROOM 0")
+
+    IUC(Enter) If(
+        (kcd E V(0)) If(
+            kcd = V(18)
+            hp = V(100)  stam = V(100)  bat = V(100)
+            rn = svrn
+            spid = V(0)
+            J(build_room)
+            gm = V(1)
+            J(update_music)
+        )
+    )
+    IUC(N) If( (kcd E V(0)) If( J(start_new_run) ) )
+@end
+
+_ --- Escape Ending Screen (gm=4) --- _
+@tick_victory
+    #scare(V(0), V(0), V(0), V(100))
+    #scare(V(5), V(290), V(70), V(180))
+    #rgb(V(255), V(235), V(70))
+    #w(V(26), V(64), "YOU ESCAPED ROOM 1000!")
+    #rgb(V(160), V(255), V(200))
+    #w(V(28), V(80), "[ENTER] CONTINUE ENDLESS")
+    #w(V(34), V(92), "[N] MAIN TITLE SCREEN")
+
+    IUC(Enter) If(
+        (kcd E V(0)) If(
+            kcd = V(18)
+            endless = V(1)
+            hasaxe = V(1)
+            rn = V(1001)
+            J(build_room)
+            gm = V(1)
+            J(update_music)
+        )
+    )
+    IUC(N) If( (kcd E V(0)) If( kcd = V(18)  gm = V(0)  #mus(V(1)) ) )
+@end

@@ -354,7 +354,11 @@ class UcatGameStudioApp:
         for tname in GAME_TEMPLATES:
             tpl_menu.add_command(label=tname, command=lambda n=tname: self.load_template(n))
         tpl_menu.add_separator()
-        for label, fname in (("DOOM E1M1 HD", "doom_ti83ce.ucat"), ("TI-83 Snake", "snake_ti83ce.ucat")):
+        for label, fname in (
+            ("Spooky's Mansion (Horror HD)", "spooky_mansion.ucat"),
+            ("DOOM E1M1 HD", "doom_ti83ce.ucat"),
+            ("TI-83 Snake", "snake_ti83ce.ucat"),
+        ):
             fpath = os.path.join(EXAMPLES_DIR, fname)
             if os.path.exists(fpath):
                 tpl_menu.add_command(label=label, command=lambda p=fpath: self.load_file(p))
@@ -735,11 +739,13 @@ class UcatGameStudioApp:
         has_color = bool(vm.color_mode and vm.display_cfb is not None)
         has_mono_px = any(vm.display_fb)
         if has_color:
+            use_true_rgb = vm.pc_rgb_mode and (vm.display_rgb_fb is not None)
             if vm.hd_mode:
-                arr = vm._pack.PLAYPAL_RGB[vm.display_cfb]
+                arr = vm.display_rgb_fb if use_true_rgb else vm._pack.PLAYPAL_RGB[vm.display_cfb]
                 cw, ch = 560, 315
-                self.vp_title_var.set(f"PC HD DOOM WIDESCREEN ({arr.shape[1]}x{arr.shape[0]} -> {cw}x{ch})")
-            elif vm.pc_rgb_mode and vm.display_rgb_fb is not None:
+                title = "PC HD TRUE-RGB PPU" if getattr(vm, "ppu_pack", 0) >= 1 else "PC HD DOOM WIDESCREEN"
+                self.vp_title_var.set(f"{title} ({arr.shape[1]}x{arr.shape[0]} -> {cw}x{ch})")
+            elif use_true_rgb:
                 arr = vm.display_rgb_fb
                 cw, ch = 480, 360
                 self.vp_title_var.set(f"PC TRUE-RGB 16.7M ({arr.shape[1]}x{arr.shape[0]} -> {cw}x{ch})")

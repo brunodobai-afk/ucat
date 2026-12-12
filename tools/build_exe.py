@@ -48,8 +48,8 @@ def build_app(name: str, entry_script: str, extra_datas: List[str], hidden_impor
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Build UCAT Studio & UCAT Game Studio executables")
-    parser.add_argument("--only", choices=("studio", "game"), help="Build only one executable")
+    parser = argparse.ArgumentParser(description="Build UCAT Studio, Game Studio & Spooky executables")
+    parser.add_argument("--only", choices=("studio", "game", "spooky"), help="Build only one executable")
     args = parser.parse_args()
 
     if args.only in (None, "studio"):
@@ -60,6 +60,8 @@ def main() -> int:
             [("assets/doom_hd.npz", "assets")],
             ["ucat_tester", "ucat_studio", "ucat_silicon"],
         )
+    if args.only in (None, "spooky"):
+        build_app("SpookyMansionUCAT", "spooky_pc.py", [], ["ucat_tester"])
     return 0
 
 

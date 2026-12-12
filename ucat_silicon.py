@@ -910,7 +910,7 @@ def _detect_color_hint(prog: ucat.UcatProgram) -> bool:
             ucat.OP_CLR_COLOR, ucat.OP_SET_COLOR, ucat.OP_BG,
             ucat.OP_SET_RGB, ucat.OP_RECT, ucat.OP_BOX,
             ucat.OP_LINE, ucat.OP_CIRCLE, ucat.OP_WPRINT_STR, ucat.OP_WPRINT_VAL,
-            ucat.OP_CLS,
+            ucat.OP_CLS, ucat.OP_SET_PACK, ucat.OP_SET_FOG, ucat.OP_SCARE,
         ):
             return True
         pc = _next_bc_pc(code, pc)
@@ -926,7 +926,10 @@ def _next_bc_pc(code: bytes, pc: int) -> int:
         ucat.OP_WPRINT_VAL, ucat.OP_CIRCLE, ucat.OP_SOUND, ucat.OP_INPUT_VAL,
     ):
         return pc + 2
-    if op in (ucat.OP_PRINT_STR, ucat.OP_JMP, ucat.OP_JZ, ucat.OP_CALL, ucat.OP_UWC_JMP, ucat.OP_UWC_CALL):
+    if op in (
+        ucat.OP_PRINT_STR, ucat.OP_JMP, ucat.OP_JZ, ucat.OP_CALL,
+        ucat.OP_UWC_JMP, ucat.OP_UWC_CALL, ucat.OP_RAYCAST,
+    ):
         return pc + 3
     if op in (ucat.OP_SYSCALL, ucat.OP_WPRINT_STR):
         return pc + 4
@@ -2090,9 +2093,9 @@ def _emit_program_x64(
     pc_scan = 0
     while pc_scan < len(code):
         op_scan = code[pc_scan]
-        if op_scan in (ucat.OP_RAYCAST, ucat.OP_SPRITE3D, ucat.OP_BLIT2D):
+        if op_scan in (ucat.OP_RAYCAST, ucat.OP_SPRITE3D, ucat.OP_BLIT2D, ucat.OP_SET_PACK, ucat.OP_SET_FOG, ucat.OP_SCARE):
             raise ucat.UcatCompileError(
-                "Doom PPU opcodes (Rc/Sp/Bl) require `--target c-aot` (native x64 covers core + v4 graphics/sound)",
+                "2.5D PPU / Asset Pack opcodes (Rc/Sp/Bl/#pack/#fog/#scare) require `--target c-aot` (native x64 covers core + v4 graphics/sound)",
                 1, 1,
             )
         pc_scan = _next_bc_pc(code, pc_scan)
@@ -3687,11 +3690,11 @@ def translate_to_c_aot(prog: ucat.UcatProgram) -> SiliconBuild:
         else:
             if op in (ucat.OP_UH, ucat.OP_UV):
                 lines.append("    b = popf(); a = popf();")
-            elif op in (ucat.OP_LINE, ucat.OP_RECT, ucat.OP_BOX):
+            elif op in (ucat.OP_LINE, ucat.OP_RECT, ucat.OP_BOX, ucat.OP_SET_FOG, ucat.OP_SCARE):
                 lines.append("    d = popf(); c = popf(); b = popf(); a = popf();")
             elif op in (ucat.OP_SET_RGB, ucat.OP_BG, ucat.OP_CIRCLE):
                 lines.append("    c = popf(); b = popf(); a = popf();")
-            elif op in (ucat.OP_SET_COLOR, ucat.OP_CLR_COLOR, ucat.OP_UCW, ucat.OP_MUSIC, ucat.OP_UWC_JMP, ucat.OP_UWC_CALL):
+            elif op in (ucat.OP_SET_COLOR, ucat.OP_CLR_COLOR, ucat.OP_UCW, ucat.OP_MUSIC, ucat.OP_SET_PACK, ucat.OP_UWC_JMP, ucat.OP_UWC_CALL):
                 lines.append("    a = popf();")
             elif op == ucat.OP_KEY:
                 lines.append("    pushf(0.0f);")

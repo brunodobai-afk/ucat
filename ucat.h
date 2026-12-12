@@ -21,15 +21,15 @@ extern "C" {
  * -------------------------------------------------------------------------- */
 
 #ifndef UCAT_MAX_CODE_SIZE
-#define UCAT_MAX_CODE_SIZE 8192U
+#define UCAT_MAX_CODE_SIZE 32768U
 #endif
 
 #ifndef UCAT_MAX_STRINGS_SIZE
-#define UCAT_MAX_STRINGS_SIZE 2048U
+#define UCAT_MAX_STRINGS_SIZE 8192U
 #endif
 
 #ifndef UCAT_MAX_LABELS
-#define UCAT_MAX_LABELS 128U
+#define UCAT_MAX_LABELS 250U
 #endif
 
 #ifndef UCAT_MAX_NAME_LEN
@@ -37,15 +37,15 @@ extern "C" {
 #endif
 
 #ifndef UCAT_MAX_ARRAYS
-#define UCAT_MAX_ARRAYS 24U
+#define UCAT_MAX_ARRAYS 48U
 #endif
 
 #ifndef UCAT_MAX_ARRAY_POOL
-#define UCAT_MAX_ARRAY_POOL 2048U
+#define UCAT_MAX_ARRAY_POOL 16384U
 #endif
 
 #ifndef UCAT_MAX_ALIASES
-#define UCAT_MAX_ALIASES 64U
+#define UCAT_MAX_ALIASES 128U
 #endif
 
 #ifndef UCAT_MAX_ALIAS_LEN
@@ -65,7 +65,7 @@ extern "C" {
 #endif
 
 #ifndef UCAT_MAX_PATCHES
-#define UCAT_MAX_PATCHES 256U
+#define UCAT_MAX_PATCHES 1024U
 #endif
 
 #ifndef UCAT_MAX_NESTING
@@ -205,7 +205,10 @@ typedef enum ucat_opcode {
     OP_SOUND         = 0x47, /* [uint8_t mode]: 0=#sfx(id), 1=#beep(f,ms), 2=#tone(f,ms,wave) */
     OP_MUSIC         = 0x48, /* #mus(track): start/stop synthesized/MIDI soundtrack */
     OP_RAND          = 0x49, /* #rand(max): push pseudo-random number */
-    OP_INPUT_VAL     = 0x4A  /* [uint8_t kind]: 0=#time, 1=#mousex, 2=#mousey, 3=#lastkey */
+    OP_INPUT_VAL     = 0x4A, /* [uint8_t kind]: 0=#time, 1=#mousex, 2=#mousey, 3=#lastkey */
+    OP_SET_PACK      = 0x4B, /* #pack(id): select PPU asset pack (0=DOOM, 1=Spooky Mansion) */
+    OP_SET_FOG       = 0x4C, /* #fog(dist, r, g, b): atmospheric depth fog / flashlight */
+    OP_SCARE         = 0x4D  /* #scare(id, x, y, opt): fullscreen scare / HUD / FX overlay */
 } ucat_opcode_t;
 
 /* --------------------------------------------------------------------------
@@ -384,6 +387,9 @@ typedef enum ucat_tok_type {
     TOK_DIR_BEEP,        /* #beep */
     TOK_DIR_TONE,        /* #tone */
     TOK_DIR_MUS,         /* #mus */
+    TOK_DIR_PACK,        /* #pack */
+    TOK_DIR_FOG,         /* #fog */
+    TOK_DIR_SCARE,       /* #scare */
     TOK_DIR_RAND,        /* #rand */
     TOK_DIR_TIME,        /* #time */
     TOK_DIR_MOUSEX,      /* #mousex */
@@ -492,6 +498,9 @@ typedef struct ucat_vm {
     uint8_t           draw_r;
     uint8_t           draw_g;
     uint8_t           draw_b;
+    uint8_t           ppu_pack;
+    ucat_num_t        fog_dist;
+    uint8_t           fog_rgb[3];
     uint32_t          rng_state;
     uint32_t          start_ms;
     uint8_t           fb[UCAT_FB_BYTES];

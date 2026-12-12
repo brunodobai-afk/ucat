@@ -105,7 +105,7 @@ make -C ti83ce_doom    # Outputs ti83ce_doom/bin/UCATDOOM.8xp
 | **Logic & Branches** | `E` (`==`) · `Ne` (`!=`) · `St` (`<`) · `Bt` (`>`) · `An` (`&&`) · `Or` (`\|\|`) · `(cond) If( ... )` / `E( ... )` / `If J(lbl)` |
 | **Control Flow** | `@name ... @end` (subroutine) · `@label` (jump target) · `J(name)` (auto call/jump) · `(( ... ))` (main loop) · `#halt` |
 | **Keyboard & Mouse** | `UCW`/`#wait` · `UWC` · `IUC(Key)` (`Up..Right Space Enter Shift Ctrl Alt Tab F1..F12 Click RClick Any A..Z 0..9`) · `#mousex`/`#mousey`/`#lastkey` · `#IUCAT0/1` |
-| **Screen, RGB & Sound** | `#screen`/`#screenti83`/`#screenpc E(...)` · `#w(...)` · `#cls` · `#rgb(r,g,b)` · `#color(name)` · `#rect`/`#box`/`#line`/`#circle`/`#disc` · `DSP/UH/UV/U` · `#sfx`/`#beep`/`#tone`/`#mus` · `Cf/Cl/Bg/Rc/Sp/Bl` |
+| **Screen, RGB & Sound** | `#screen`/`#screenti83`/`#screenpc E(...)` · `#w(...)` · `#cls` · `#rgb(r,g,b)` · `#color(name)` · `#rect`/`#box`/`#line`/`#circle`/`#disc` · `DSP/UH/UV/U` · `#sfx`/`#beep`/`#tone`/`#mus` · `Cf/Cl/Bg/Rc/Sp/Bl` · `#pack(id)` · `#fog(d,r,g,b)` · `#scare(id,x,y,o)` |
 | **Hardware Bridge** | `O(#wlan)` · `O(#gpio)` · `O(#i2c)` · `O(#spi)` · `O(#uart)` · `O(#adc)` · `O(#pwm)` · `O(#ble)` · `O(#mus)` · `O(#custom)` |
 | **Comments** | `_anything inside underscores is ignored_` |
 
@@ -122,10 +122,11 @@ make -C ti83ce_doom    # Outputs ti83ce_doom/bin/UCATDOOM.8xp
 - `ucat_game_studio.py` — Dedicated PC Game Studio IDE with True 24-bit RGB graphics, Palette & Synth Audio studio, and full keyboard/mouse support
 - `ucat_tester.py`, `check_ucat.bat` — Core reference Python compiler, disassembler, self-tests & headless verifier
 - `doom_pc.py`, `doom_pc.bat` — PC 1080p HD & Classic Retro Doom runtime + multi-track `O(#mus)` MIDI Jukebox
-- `examples/` — `snake_ti83ce.ucat` and `doom_ti83ce.ucat`
+- `spooky_pc.py`, `spooky_pc.bat` — **Spooky's Jump Scare Mansion** UCAT v5 True-RGB 1080p HD horror runtime with flashlight fog, room plaques, cutout scares, all 13 specimens & multi-voice stereo PCM audio
+- `examples/` — `snake_ti83ce.ucat`, `doom_ti83ce.ucat`, and `spooky_mansion.ucat`
 - `ti83ce/`, `ti83ce_doom/` — CEdev C hardware wrappers & `.8xp` calculator builds
-- `tools/` — `export_precompiled.py`, `fetch_freedoom_assets.py`, `build_doom_assets.py`, `build_logo.py`
-- `assets/` — Official UCAT logo (`ucat_logo.svg/.png/.ico`), `doom_pack.py`, `doom_hd.npz`, and Freedoom BSD-3-Clause source assets
+- `tools/` — `import_spooky_assets.py` (extracts local user-owned Spooky's Steam copy into local ignored pack), `export_precompiled.py`, `fetch_freedoom_assets.py`, `build_doom_assets.py`, `build_logo.py`, `build_exe.py`
+- `assets/` — Official UCAT logo (`ucat_logo.svg/.png/.ico`), `doom_pack.py`, `doom_hd.npz`, and Freedoom BSD-3-Clause source assets (extracted Steam packs stay `.gitignore`d locally)
 
 ---
 
