@@ -32,7 +32,9 @@ jobs:
           if ($p1.ExitCode -ne 0) { exit $p1.ExitCode }
           $p2 = Start-Process -FilePath ".\dist\UCATGameStudio.exe" -ArgumentList "--smoke-test" -Wait -PassThru
           if ($p2.ExitCode -ne 0) { exit $p2.ExitCode }
-          Write-Host "Both EXE smoke-tests PASSED!"
+          $p3 = Start-Process -FilePath ".\dist\SpookyMansionUCAT.exe" -ArgumentList "--headless", "20" -Wait -PassThru
+          if ($p3.ExitCode -ne 0) { exit $p3.ExitCode }
+          Write-Host "All 3 EXE smoke-tests PASSED!"
 
       - name: Upload EXE Release Assets (on tag)
         if: startsWith(github.ref, 'refs/tags/v')
@@ -41,3 +43,4 @@ jobs:
           files: |
             dist/UCATStudio.exe
             dist/UCATGameStudio.exe
+            dist/SpookyMansionUCAT.exe

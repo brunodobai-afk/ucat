@@ -2,7 +2,7 @@
 """
 Spooky's Jump Scare Mansion (UCAT Edition - 1080p HD & True-RGB Horror Audio)
 ------------------------------------------------------------------------------
-Runs `examples/spooky_mansion.ucat` on the UCAT v5 VM with:
+Runs `examples/spooky_mansion.ucat` natively on x86-64 Silicon (Zero VM, with fallback) with:
   * Full 16:9 640x360 True-RGB PPU -> 1280x720 (720p) or 1920x1080 (F11)
     or classic 160x120 Retro (`--retro`)
   * Authentic textures, silhouettes, HUD, note parchment, jump scare portraits,
@@ -35,6 +35,10 @@ except ImportError:
     ImageTk = None
 
 import ucat_tester as ucat
+try:
+    import ucat_silicon
+except ImportError:
+    ucat_silicon = None
 
 
 ZONE_NAMES = {
@@ -96,7 +100,7 @@ TK_KEY_MAP = {
 
 
 class SpookyPCSession:
-    """Headless-safe session wrapper driving UCAT VM + multi-channel audio."""
+    """Headless-safe session wrapper driving Native x64 Silicon (or fallback) + audio."""
 
     def __init__(
         self,
@@ -104,12 +108,19 @@ class SpookyPCSession:
         enable_audio: bool = True,
         hd_mode: bool = True,
         verbose: bool = False,
+        use_native: bool = True,
     ) -> None:
         self.ucat_path = ucat_path
         with open(ucat_path, "r", encoding="utf-8") as f:
             self.source = f.read()
         self.prog = ucat.compile_ucat(self.source)
-        self.vm = ucat.UcatVM(self.prog, hd_mode=hd_mode)
+        self.native_active = bool(
+            use_native and ucat_silicon is not None and ucat_silicon.is_native_silicon_supported()
+        )
+        if self.native_active:
+            self.vm = ucat_silicon.NativeSiliconRunner(self.prog, hd_mode=hd_mode, no_sleep=True)
+        else:
+            self.vm = ucat.UcatVM(self.prog, hd_mode=hd_mode)
         self.audio = ucat.UcatAudioEngine(enabled=enable_audio)
         self.verbose = verbose
         self.paused = False
@@ -117,16 +128,28 @@ class SpookyPCSession:
         self._last_room = -1
         self._last_spec = 0
 
+    def close(self) -> None:
+        self.audio.stop_music()
+        if self.audio._mixer is not None:
+            self.audio._mixer.stop_all()
+        if hasattr(self.vm, "close"):
+            self.vm.close()
+
     def compile_summary(self) -> str:
         here = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
         has_real_pack = os.path.isfile(os.path.join(here, "assets", "spooky_pack.npz"))
         mode = "HD 640x360 True-RGB" if self.vm.hd_mode else "Retro 160x120"
         pack_tag = "Local Steam Assets Loaded" if has_real_pack else "Procedural Fallback Pack"
+        eng_tag = (
+            f"Native x64 Silicon (0 VM, {getattr(self.vm, 'native_code_bytes', 0)}B)"
+            if getattr(self.vm, "is_native", False)
+            else "UCAT Bytecode Fallback"
+        )
         return (
             f"Compiled {os.path.basename(self.ucat_path)} | "
             f"{len(self.prog.code)}B / {ucat.UCAT_MAX_CODE_SIZE}B | "
             f"Labels: {len(self.prog.labels)} | Pool: {self.prog.array_pool_used} | "
-            f"{mode} | {pack_tag}"
+            f"{mode} | {eng_tag} | {pack_tag}"
         )
 
     def read_telemetry(self) -> Dict[str, float]:
@@ -207,7 +230,8 @@ class SpookyPCApp:
         self.current_fps = 0.0
         self.last_fps_t = time.perf_counter()
 
-        self.root.title("Spooky's Jump Scare Mansion - UCAT 1080p PC Runtime (developed by deepdev)")
+        eng_title = "Native x64 Silicon" if getattr(session.vm, "is_native", False) else "UCAT 1080p PC Runtime"
+        self.root.title(f"Spooky's Jump Scare Mansion - {eng_title} (developed by deepdev)")
         self.root.configure(bg="#07060b")
         here = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
         ico = os.path.join(here, "assets", "ucat_logo.ico")
@@ -433,7 +457,7 @@ class SpookyPCApp:
                 self._render_fb()
                 self.fps_frames += 1
             elif res not in ("OK", "WAIT", "STEP_LIMIT"):
-                self._append_log("ALERT", f"VM Stopped: {res} ({self.session.vm.last_err})")
+                self._append_log("ALERT", f"Runtime Stopped: {res} ({self.session.vm.last_err})")
                 self.session.paused = True
             for tag, line in self.session.drain_events():
                 self._append_log(tag, line)
@@ -464,9 +488,7 @@ class SpookyPCApp:
         self.after_id = self.root.after(max(2, self.frame_interval_ms - elapsed_ms), self._tick)
 
     def on_close(self) -> None:
-        self.session.audio.stop_music()
-        if self.session.audio._mixer is not None:
-            self.session.audio._mixer.stop_all()
+        self.session.close()
         if self.after_id is not None:
             try:
                 self.root.after_cancel(self.after_id)
@@ -477,48 +499,53 @@ class SpookyPCApp:
 
 def run_headless(session: SpookyPCSession, frames: int) -> int:
     print(f"[BOOT] {session.compile_summary()}", flush=True)
-    for i in range(frames):
-        # Press Enter on frame 2 to start New Run from Title Screen
-        session.vm.keys[ucat.KEYS["enter"]] = (i == 2)
-        if i >= 6:
-            session.vm.keys[ord("W")] = True
-            session.vm.keys[ucat.KEYS["shift"]] = (i % 10 < 5)
-            session.vm.keys[ord("E")] = (i % 15 == 0)
-        if i == 25:
-            session.vm.keys[ord("F")] = True
-        else:
-            session.vm.keys[ord("F")] = False
-        res = session.step_frame()
-        if res != "FRAME":
-            print(f"[ERR] Frame {i}: {res} ({session.vm.last_err})", flush=True)
-            return 1
-        for _tag, line in session.drain_events():
-            print(line, flush=True)
+    try:
+        for i in range(frames):
+            # Press Enter on frame 2 to start New Run from Title Screen
+            session.vm.keys[ucat.KEYS["enter"]] = (i == 2)
+            if i >= 6:
+                session.vm.keys[ord("W")] = True
+                session.vm.keys[ucat.KEYS["shift"]] = (i % 10 < 5)
+                session.vm.keys[ord("E")] = (i % 15 == 0)
+            if i == 25:
+                session.vm.keys[ord("F")] = True
+            else:
+                session.vm.keys[ord("F")] = False
+            res = session.step_frame()
+            if res != "FRAME":
+                print(f"[ERR] Frame {i}: {res} ({session.vm.last_err})", flush=True)
+                return 1
+            for _tag, line in session.drain_events():
+                print(line, flush=True)
 
-    st = session.read_telemetry()
-    fb = session.vm.display_rgb_fb
-    assert session.vm.ppu_pack == 1, "Expected PPU Pack 1"
-    assert fb is not None and int(fb.max()) > 0, "Expected non-blank RGB framebuffer"
-    assert int(st["gm"]) >= 1, f"Expected active game mode, got {st['gm']}"
-    mode_tag = "640x360-HD-RGB" if session.vm.hd_mode else "160x120-RGB"
-    print(
-        f"[DONE] Headless {frames} frames ({mode_tag}) OK | "
-        f"room={int(st['rn'])} gm={int(st['gm'])} pos=({st['px']:.2f},{st['py']:.2f}) "
-        f"hp={st['hp']:.0f} stam={st['stam']:.0f}",
-        flush=True,
-    )
-    return 0
+        st = session.read_telemetry()
+        fb = session.vm.display_rgb_fb
+        assert session.vm.ppu_pack == 1, "Expected PPU Pack 1"
+        assert fb is not None and int(fb.max()) > 0, "Expected non-blank RGB framebuffer"
+        assert int(st["gm"]) >= 1, f"Expected active game mode, got {st['gm']}"
+        mode_tag = "640x360-HD-RGB" if session.vm.hd_mode else "160x120-RGB"
+        eng_tag = "Native-x64" if getattr(session.vm, "is_native", False) else "Bytecode-Fallback"
+        print(
+            f"[DONE] Headless {frames} frames ({mode_tag}, {eng_tag}) OK | "
+            f"room={int(st['rn'])} gm={int(st['gm'])} pos=({st['px']:.2f},{st['py']:.2f}) "
+            f"hp={st['hp']:.0f} stam={st['stam']:.0f}",
+            flush=True,
+        )
+        return 0
+    finally:
+        session.close()
 
 
 def main() -> int:
     here = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
     default_ucat = os.path.join(here, "examples", "spooky_mansion.ucat")
 
-    parser = argparse.ArgumentParser(description="Spooky's Jump Scare Mansion - UCAT v5 Runtime (developed by deepdev)")
+    parser = argparse.ArgumentParser(description="Spooky's Jump Scare Mansion - UCAT Native x64 Runtime (developed by deepdev)")
     parser.add_argument("file", nargs="?", default=default_ucat, help="Path to spooky_mansion.ucat")
     parser.add_argument("--fps", type=int, default=40, help="Target frame rate (default: 40)")
     parser.add_argument("--retro", action="store_true", help="Run at classic 160x120 resolution instead of 640x360 HD")
     parser.add_argument("--1080p", dest="fs_1080p", action="store_true", help="Launch in 1920x1080 fullscreen")
+    parser.add_argument("--vm", action="store_true", help="Use bytecode fallback instead of Zero-VM Native x64 Silicon")
     parser.add_argument("--verbose", action="store_true", help="Stream logs to stdout")
     parser.add_argument("--no-audio", action="store_true", help="Disable multi-voice PCM/ambient audio")
     parser.add_argument("--headless", type=int, default=0, help="Run N frames headlessly for verification")
@@ -529,6 +556,7 @@ def main() -> int:
         enable_audio=(not args.no_audio) and (args.headless == 0),
         hd_mode=(not args.retro) or args.fs_1080p,
         verbose=args.verbose or args.headless > 0,
+        use_native=not args.vm,
     )
 
     if args.headless > 0:

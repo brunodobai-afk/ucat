@@ -22,27 +22,27 @@ The exact same `.ucat` codebase runs on bare-metal calculators and in full **108
 
 ### Highlights
 - **Official Desktop IDEs ([`ucat_studio.py`](ucat_studio.py) & [`ucat_game_studio.py`](ucat_game_studio.py)):**
-  - **UCAT Studio (`UCATStudio.exe`):** Dual-output simulator (**PC Output** desktop display + **TI-83 Premium CE Emulator** LCD with per-panel **`✕`** buttons & **`? Which #screen`**), live **Corrector** (`#screen` -> `screenti83`/`screenpc` + 1-click Auto-Fix), **`Update`** downloader, strict verifier, disassembler, debugger, and C `.h` exporter.
-  - **UCAT Game Studio (`UCATGameStudio.exe`):** Dedicated PC 2D/3D Game IDE with True 24-bit RGB graphics (`#rgb` / `#color`), 640x360 HD DOOM, clickable Color Palette Swatches, real-time **Synth Audio & SFX Studio** (`#sfx` / `#tone` / `#mus`), and full Keyboard + Mouse tracking.
+  - **UCAT Studio (`UCATStudio.exe`):** Runs on **Zero-VM Native x64 Silicon** by default on 64-bit Windows (`NativeSiliconRunner`), with dual-output simulation (**PC Output** desktop display + **TI-83 Premium CE Emulator** LCD with per-panel **`✕`** buttons & **`? Which #screen`**), live **Corrector**, **`Update`** downloader, strict verifier, single-step disassembler (`F10`), and C `.h` / **`Silicon .EXE`** exporter.
+  - **UCAT Game Studio (`UCATGameStudio.exe`):** Native x64 PC 2D/3D Game IDE with True 24-bit RGB graphics (`#rgb` / `#color`), 640x360 HD DOOM, clickable Color Palette Swatches, real-time **Synth Audio & SFX Studio** (`#sfx` / `#tone` / `#mus`), and full Keyboard + Mouse tracking.
 - **Two-Pass Zero-Allocation Compiler & VM ([`ucat.h`](ucat.h) / [`ucat.c`](ucat.c)):**
   - Full pre-flight validation pass refuses to compile unclosed parentheses `( )`, loops `(( ))`, comments `_..._`, strings `"..."`, blocks `@name...@end`, or undefined labels/arrays.
   - `75` compact bytecode opcodes (`0x00`–`0x4A`), `4` CPU-register scalars (`N, X, Y, Z`), `#screenti83` / `#screenpc`, `#w` 5x7 bitmap text, `#rect`/`#box`/`#line`/`#circle`/`#disc`/`#cls`, `#rgb`/`#color`, `#sfx`/`#beep`/`#tone`/`#mus`, `#rand`/`#time`/`#mousex`/`#mousey`/`#lastkey`, full keyboard + mouse `IUC(...)`, IRQs (`#IUCAT0/1`), and `O(#cmd)`.
 - **TI-83 Plus CE Real-Hardware Ports:**
   - **Snake (`1,079 B` bytecode):** [`ti83ce/bin/UCATSNAK.8xp`](ti83ce/bin/UCATSNAK.8xp) (`examples/snake_ti83ce.ucat`)
   - **DOOM E1M1 256-Color (`7,381 B` bytecode):** [`ti83ce_doom/bin/UCATDOOM.8xp`](ti83ce_doom/bin/UCATDOOM.8xp) (`examples/doom_ti83ce.ucat`) — downscaled `80x50` native 24-bit `12.12` fixed-point renderer for smooth 48 MHz eZ80 speed with crisp `160x20` STBAR HUD (`2x` on `320x240`).
-- **PC 1080p HD DOOM Runtime & Classic MIDI Jukebox ([`doom_pc.py`](doom_pc.py)):**
-  - Vectorized `640x360` widescreen `16:9` renderer upscaled pixel-sharp `3x` to **`1920x1080`** (`F11` / `--1080p`), plus `1280x720` windowed HD and `160x120` Retro mode (`--retro`), live HAL/telemetry console, mouse-look aim, WAV SFX (`O(#pwm)`), and a 9-track General MIDI Jukebox (`O(#mus)`, press `N` to cycle).
+- **PC 1080p HD DOOM & Spooky's Mansion Runtimes ([`doom_pc.py`](doom_pc.py), [`spooky_pc.py`](spooky_pc.py)):**
+  - Both full games execute via **`NativeSiliconRunner` (Zero-VM raw x86-64 Silicon)** on 64-bit Windows (`--vm` optional fallback) with vectorized `640x360` widescreen `16:9` PPU upscaled pixel-sharp to **`1920x1080`** (`F11` / `--1080p`), plus `128x64` / `160x120` Retro mode (`--retro`), live HAL/telemetry console, mouse-look aim, WAV/PCM SFX (`O(#pwm)` / `#sfx`), and General MIDI / ambient audio (`O(#mus)` / `#mus`).
 
 ---
 
 ## Quick Start
 
-### 1. Download Ready-to-Run Windows Apps (`UCATStudio.exe` & `UCATGameStudio.exe`)
-No Python install required! Download **`UCATStudio.exe`** (dual PC + TI-83 CE Studio) and **`UCATGameStudio.exe`** (PC 2D/3D Game Studio with True RGB & Synth Pad) from **[GitHub Releases](https://github.com/brunodobai-afk/ucat/releases)** (or click the **`Update`** button inside either app).
+### 1. Download Ready-to-Run Windows Apps (`UCATStudio.exe`, `UCATGameStudio.exe` & `SpookyMansionUCAT.exe`)
+No Python install required! Download **`UCATStudio.exe`** (dual PC + TI-83 CE Studio), **`UCATGameStudio.exe`** (PC 2D/3D Game Studio), and **`SpookyMansionUCAT.exe`** (standalone Native x64 horror runtime) from **[GitHub Releases](https://github.com/brunodobai-afk/ucat/releases)** (or click the **`Update`** button inside either IDE).
 
 > **Windows SmartScreen Note:** Because the `.exe` files are unsigned indie PyInstaller builds, Windows may show *"Windows protected your PC"* on first run — click **More info -> Run anyway** (or run from Python source below).
 
-Or build both `dist/UCATStudio.exe` and `dist/UCATGameStudio.exe` yourself from source:
+Or build all three EXEs in `dist/` yourself from source:
 ```powershell
 pip install pillow numpy pyinstaller
 python tools/build_exe.py
@@ -65,7 +65,7 @@ python ucat_studio.py --export-c examples/snake_ti83ce.ucat -o my_app_precompile
 
 ### 3. Play UCAT DOOM E1M1 on PC (720p / 1080p HD + MIDI Jukebox)
 ```powershell
-python doom_pc.py --verbose            # Windowed 1280x720 HD + live VM logs
+python doom_pc.py --verbose            # Windowed 1280x720 HD on Native x64 Silicon + live logs
 python doom_pc.py --1080p --track 6    # Direct 1920x1080 fullscreen + Gate of Iron metal track
 python doom_pc.py --retro              # Classic 160x120 retro PPU
 python doom_pc.py --midi your.mid      # Load your own MIDI for Track 1
@@ -118,8 +118,9 @@ make -C ti83ce_doom    # Outputs ti83ce_doom/bin/UCATDOOM.8xp
 - `GUIDE.md` — Complete UCAT language, calculator screen, Studio IDE & hardware manual
 
 - `ucat.h`, `ucat.c` — Zero-malloc two-pass compiler, bytecode VM, and 256-color PPU engine (`UCAT_TI_FAST` supported)
-- `ucat_studio.py`, `ucat_studio.bat` — Official UCAT Studio IDE, dual PC/TI-83 outputs, Corrector, Updater, strict verifier & C exporter
-- `ucat_game_studio.py` — Dedicated PC Game Studio IDE with True 24-bit RGB graphics, Palette & Synth Audio studio, and full keyboard/mouse support
+- `ucat_silicon.py` — Direct-to-Silicon Zero-VM compiler (`x64-jit`, standalone `x64-exe`, `x64-asm`, `ez80`, `c-aot`) & `NativeSiliconRunner` engine driving all PC desktop apps without a bytecode VM loop
+- `ucat_studio.py`, `ucat_studio.bat` — Official UCAT Studio IDE (Native x64 Silicon), dual PC/TI-83 outputs, Corrector, Updater, strict verifier & C exporter
+- `ucat_game_studio.py` — Dedicated PC Game Studio IDE (Native x64 Silicon) with True 24-bit RGB graphics, Palette & Synth Audio studio, and full keyboard/mouse support
 - `ucat_tester.py`, `check_ucat.bat` — Core reference Python compiler, disassembler, self-tests & headless verifier
 - `doom_pc.py`, `doom_pc.bat` — PC 1080p HD & Classic Retro Doom runtime + multi-track `O(#mus)` MIDI Jukebox
 - `spooky_pc.py`, `spooky_pc.bat` — **Spooky's Jump Scare Mansion** UCAT v5 True-RGB 1080p HD horror runtime with flashlight fog, room plaques, cutout scares, all 13 specimens & multi-voice stereo PCM audio

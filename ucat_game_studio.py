@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-UCAT Game Studio — Dedicated PC 2D/3D Game IDE, True-RGB Renderer & Synth Engine.
+UCAT Game Studio — Native x64 PC 2D/3D Game IDE, True-RGB Renderer & Synth Engine.
 Developed by deepdev.
 
 Features:
@@ -223,7 +223,7 @@ class UcatGameStudioApp:
         self.messagebox = messagebox
         self.root = root
 
-        self.root.title("UCAT Game Studio — PC Game Engine, RGB & Synth | developed by deepdev")
+        self.root.title("UCAT Game Studio — Native x64 Game Engine, RGB & Synth | developed by deepdev")
         self.root.geometry("1400x860")
         self.root.minsize(1160, 720)
         self.root.configure(bg="#040608")
@@ -305,7 +305,7 @@ class UcatGameStudioApp:
         tcol.pack(side=tk.LEFT)
         tk.Label(tcol, text="UCAT GAME STUDIO", fg="#38bdf8", bg="#070a0f", font=("Consolas", 14, "bold")).pack(anchor="w")
         tk.Label(
-            tcol, text="PC 2D/3D Game Engine · True-RGB Color · Synth SFX/Music · Full Keyboard & Mouse",
+            tcol, text="Native x64 Silicon Engine (Zero VM) · True-RGB Color · Synth SFX/Music · Full Keyboard & Mouse",
             fg="#7d8590", bg="#070a0f", font=("Segoe UI", 9),
         ).pack(anchor="w")
 
@@ -802,6 +802,11 @@ class UcatGameStudioApp:
             self.tick_job = None
         self.audio.stop_music()
 
+    def _dispose_vm(self) -> None:
+        self.stop_vm()
+        if self.vm is not None and hasattr(self.vm, "close"):
+            self.vm.close()
+
     def toggle_pause(self) -> None:
         if self.vm is None:
             self.compile_and_run()
@@ -839,13 +844,19 @@ class UcatGameStudioApp:
                 self.status_var.set(f"RUNTIME ERROR: {res}")
 
     def compile_and_run(self) -> None:
-        self.stop_vm()
+        self._dispose_vm()
         prog = self.verify_now(False)
         if prog is None:
             return
         use_hd = bool(self.hd_doom.get()) and ("doom_ti83ce" in (self.file_path or "").lower() or "Rc(" in self.editor.get("1.0", "end-1c"))
         self.prog = prog
-        self.vm = ucat.UcatVM(prog, hd_mode=use_hd)
+        if ucat_silicon.is_native_silicon_supported():
+            self.vm = ucat_silicon.NativeSiliconRunner(prog, hd_mode=use_hd, no_sleep=True)
+            self.status_var.set(
+                f"NATIVE x64 (0 VM, {self.vm.native_code_bytes} B) | Code: {len(prog.code)} B | Pool: {prog.array_pool_used} floats"
+            )
+        else:
+            self.vm = ucat.UcatVM(prog, hd_mode=use_hd)
         self.log_cursor = 0
         self.sys_cursor = 0
         self.console_txt.configure(state=self.tk.NORMAL)
@@ -856,7 +867,7 @@ class UcatGameStudioApp:
         self._vm_tick()
 
     def load_template(self, name: str) -> None:
-        self.stop_vm()
+        self._dispose_vm()
         self.vm = None
         self.file_path = None
         self.file_badge_var.set(name.split("(")[0].strip())
@@ -866,7 +877,7 @@ class UcatGameStudioApp:
         self.verify_now(False)
 
     def load_file(self, path: str) -> None:
-        self.stop_vm()
+        self._dispose_vm()
         self.vm = None
         self.file_path = os.path.abspath(path)
         self.file_badge_var.set(os.path.basename(path))
@@ -919,7 +930,7 @@ class UcatGameStudioApp:
         return None
 
     def on_close(self) -> None:
-        self.stop_vm()
+        self._dispose_vm()
         if self.check_job is not None:
             try:
                 self.root.after_cancel(self.check_job)
@@ -947,6 +958,8 @@ def main() -> int:
         app.compile_and_run()
         app.stop_vm()
         assert app.vm is not None and app.vm.frames >= 1 and app.vm.pc_rgb_mode
+        if ucat_silicon.is_native_silicon_supported():
+            assert getattr(app.vm, "is_native", False)
         assert app.btn_update.cget("text") == "Update"
         assert app.btn_silicon.cget("text") == "Native .EXE"
         gb = ucat_silicon.compile_to_silicon(GAME_TEMPLATES[next(iter(GAME_TEMPLATES))], target="x64-exe", subsystem=2)

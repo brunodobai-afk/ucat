@@ -37,7 +37,7 @@ import webbrowser
 import ucat_tester as ucat
 import ucat_silicon
 
-STUDIO_VERSION = "v1.2.0"
+STUDIO_VERSION = "v1.3.0"
 GITHUB_RELEASES_API = "https://api.github.com/repos/brunodobai-afk/ucat/releases/latest"
 GITHUB_RELEASES_WEB = "https://github.com/brunodobai-afk/ucat/releases"
 
@@ -1017,7 +1017,7 @@ class UcatStudioApp:
         self.messagebox = messagebox
         self.root = root
 
-        self.root.title("UCAT Studio — Compiler, Verifier & TI-83 Premium CE Emulator | developed by deepdev")
+        self.root.title("UCAT Studio — Native x64 Compiler, Verifier & TI-83 CE Emulator | developed by deepdev")
         self.root.geometry("1380x850")
         self.root.minsize(1140, 700)
         self.root.configure(bg="#040608")
@@ -1462,7 +1462,7 @@ class UcatStudioApp:
 
         self.nb.add(self.tab_verify, text="Verifier & Audit")
         self.nb.add(self.tab_console, text="#screen & HAL")
-        self.nb.add(self.tab_regs, text="Registers & VM")
+        self.nb.add(self.tab_regs, text="Registers & Silicon")
         self.nb.add(self.tab_disasm, text="Disassembler")
         self.nb.add(self.tab_docs, text="UCAT Docs")
 
@@ -2083,18 +2083,29 @@ class UcatStudioApp:
 
         self.regs_txt.configure(state=tk.NORMAL)
         self.regs_txt.delete("1.0", tk.END)
-        timers_active = [f"0x{t['target_pc']:04X}" for t in vm.timers if t["active"]]
-        self.regs_txt.insert(
-            "1.0",
-            f"CPU Register Variables:\n"
-            f"  N = {vm.regs[0]:<12g}  X = {vm.regs[1]:<12g}\n"
-            f"  Y = {vm.regs[2]:<12g}  Z = {vm.regs[3]:<12g}\n\n"
-            f"VM Internals:\n"
-            f"  PC = 0x{vm.pc:04X} | SP = {len(vm.stack)} | CSP = {len(vm.call_stack)} | Status = {vm.last_err}\n"
-            f"  Frames = {vm.frames} | Last DSP = ({vm.last_x}, {vm.last_y}) | Halted = {vm.halted}\n"
-            f"  Operand Stack : {[round(v, 4) for v in vm.stack[-10:]]}\n"
-            f"  Active Timers : {timers_active}\n",
-        )
+        if getattr(vm, "is_native", False):
+            self.regs_txt.insert(
+                "1.0",
+                f"CPU Register Variables (XMM12..XMM15 Native x64):\n"
+                f"  N = {vm.regs[0]:<12g}  X = {vm.regs[1]:<12g}\n"
+                f"  Y = {vm.regs[2]:<12g}  Z = {vm.regs[3]:<12g}\n\n"
+                f"Native x64 Silicon Engine (Zero VM):\n"
+                f"  Machine Code = {getattr(vm, 'native_code_bytes', 0)} B | Status = {vm.last_err}\n"
+                f"  Frames = {vm.frames} | Last DSP = ({vm.last_x}, {vm.last_y}) | Halted = {vm.halted}\n",
+            )
+        else:
+            timers_active = [f"0x{t['target_pc']:04X}" for t in vm.timers if t["active"]]
+            self.regs_txt.insert(
+                "1.0",
+                f"CPU Register Variables:\n"
+                f"  N = {vm.regs[0]:<12g}  X = {vm.regs[1]:<12g}\n"
+                f"  Y = {vm.regs[2]:<12g}  Z = {vm.regs[3]:<12g}\n\n"
+                f"VM Internals (Single-Step / Fallback):\n"
+                f"  PC = 0x{vm.pc:04X} | SP = {len(vm.stack)} | CSP = {len(vm.call_stack)} | Status = {vm.last_err}\n"
+                f"  Frames = {vm.frames} | Last DSP = ({vm.last_x}, {vm.last_y}) | Halted = {vm.halted}\n"
+                f"  Operand Stack : {[round(v, 4) for v in vm.stack[-10:]]}\n"
+                f"  Active Timers : {timers_active}\n",
+            )
         if vm.prog.arrays:
             self.regs_txt.insert(tk.END, "\nArray Memory Pool:\n")
             for a in vm.prog.arrays:
@@ -2119,6 +2130,11 @@ class UcatStudioApp:
             self.tick_job = None
         self.audio.stop_music()
 
+    def _dispose_vm(self) -> None:
+        self.stop_vm()
+        if self.vm is not None and hasattr(self.vm, "close"):
+            self.vm.close()
+
     def toggle_pause(self) -> None:
         if self.vm is None:
             self.compile_and_run()
@@ -2133,6 +2149,8 @@ class UcatStudioApp:
     def _flush_unbuffered_preview(self) -> bool:
         if self.vm is None or self.vm.frames > 0:
             return False
+        if hasattr(self.vm, "sync_unbuffered_fb"):
+            self.vm.sync_unbuffered_fb()
         if self.vm.color_mode and self.vm.cfb is not None and self.vm.display_cfb is not None:
             self.vm._np.copyto(self.vm.display_cfb, self.vm.cfb)
             if self.vm.pc_rgb_mode and self.vm.rgb_fb is not None and self.vm.display_rgb_fb is not None:
@@ -2186,13 +2204,19 @@ class UcatStudioApp:
         self.pc_img_ref = None
 
     def compile_and_run(self) -> None:
-        self.stop_vm()
+        self._dispose_vm()
         prog = self.verify_now(False)
         if prog is None:
             self.nb.select(self.tab_verify)
             return
         self.prog = prog
-        self.vm = ucat.UcatVM(prog)
+        if ucat_silicon.is_native_silicon_supported():
+            self.vm = ucat_silicon.NativeSiliconRunner(prog, no_sleep=True)
+            self.status_var.set(
+                f"NATIVE x64 (0 VM, {self.vm.native_code_bytes} B) | Code: {len(prog.code)} B"
+            )
+        else:
+            self.vm = ucat.UcatVM(prog)
         self.log_cursor = 0
         self.sys_cursor = 0
         self._reset_screen_preview()
@@ -2205,7 +2229,8 @@ class UcatStudioApp:
 
     def step_vm(self) -> None:
         self.stop_vm()
-        if self.vm is None:
+        if self.vm is None or getattr(self.vm, "is_native", False):
+            self._dispose_vm()
             prog = self.verify_now(False)
             if prog is None:
                 return
@@ -2219,7 +2244,7 @@ class UcatStudioApp:
         self.render_vm_ui()
 
     def load_template(self, name: str) -> None:
-        self.stop_vm()
+        self._dispose_vm()
         self.vm = None
         self._reset_screen_preview()
         self.file_path = None
@@ -2230,7 +2255,7 @@ class UcatStudioApp:
         self.verify_now(False)
 
     def load_file(self, path: str) -> None:
-        self.stop_vm()
+        self._dispose_vm()
         self.vm = None
         self._reset_screen_preview()
         self.file_path = os.path.abspath(path)
@@ -2318,7 +2343,7 @@ class UcatStudioApp:
         return None
 
     def on_close(self) -> None:
-        self.stop_vm()
+        self._dispose_vm()
         if self.check_job is not None:
             try:
                 self.root.after_cancel(self.check_job)
@@ -2391,6 +2416,8 @@ def main() -> int:
         app.editor.insert("1.0", '#screenti83 E(TI ONLY)\n#screenpc E(PC ONLY)\n#color(cyan)\n#rect(4,4,10,10)\n#w(4, 20, "HI")\n#sfx(1)\nU')
         app.compile_and_run()
         app.stop_vm()
+        if ucat_silicon.is_native_silicon_supported():
+            assert getattr(app.vm, "is_native", False)
         assert app._visible_logs_for(app.vm, "ti") == ["TI ONLY"]
         assert app._visible_logs_for(app.vm, "pc") == ["PC ONLY"]
         assert app.vm.pc_rgb_mode and len(app.vm.audio_events) >= 0

@@ -2,7 +2,7 @@
 """
 UCAT DOOM (v3 HD 1080p + MIDI Jukebox) - Genuine PC Runtime & Live Telemetry
 -----------------------------------------------------------------------------
-Executes `examples/doom_ti83ce.ucat` on UCAT v3 with:
+Executes `examples/doom_ti83ce.ucat` natively on x86-64 Silicon (Zero VM, with fallback) with:
   * Widescreen 640x360 HD PPU -> crisp 1280x720 (720p) or 1920x1080 (1080p F11)
     via ImageTk.PhotoImage fast native paste (~40-50 FPS), plus 160x120 Retro
   * Real-time Windows winmm General MIDI Jukebox driven by UCAT `O(#mus)`
@@ -44,6 +44,10 @@ except ImportError:
     winsound = None
 
 import ucat_tester as ucat
+try:
+    import ucat_silicon
+except ImportError:
+    ucat_silicon = None
 
 
 DISP_W = ucat.UCAT_DISP_W
@@ -411,7 +415,7 @@ def build_mono_lut() -> List[bytes]:
 
 
 class DoomPCSession:
-    """Wraps UCAT compilation, HD/Classic VM execution, telemetry, audio, and MIDI."""
+    """Wraps UCAT compilation, Native x64 Silicon (or fallback) execution, telemetry, and MIDI."""
 
     _PWM_RE = re.compile(r"O\(#pwm\).*?N=([-\d.]+)")
     _MUS_RE = re.compile(r"O\(#mus\).*?N=([-\d.]+)")
@@ -425,6 +429,7 @@ class DoomPCSession:
         custom_midi: Optional[str] = None,
         hd_mode: bool = True,
         default_track: int = 1,
+        use_native: bool = True,
     ):
         self.ucat_path = ucat_path
         self.verbose = verbose
@@ -441,9 +446,15 @@ class DoomPCSession:
             self.source = f.read()
 
         self.prog = ucat.compile_ucat(self.source)
-        self.vm = ucat.UcatVM(self.prog, hd_mode=hd_mode)
-        self.vm.now_ms_fn = lambda: int((time.perf_counter() - self.t_start) * 1000.0)
-        self.vm.sleep_ms_fn = lambda _ms: None
+        self.native_active = bool(
+            use_native and ucat_silicon is not None and ucat_silicon.is_native_silicon_supported()
+        )
+        if self.native_active:
+            self.vm = ucat_silicon.NativeSiliconRunner(self.prog, hd_mode=hd_mode, no_sleep=True)
+        else:
+            self.vm = ucat.UcatVM(self.prog, hd_mode=hd_mode)
+            self.vm.now_ms_fn = lambda: int((time.perf_counter() - self.t_start) * 1000.0)
+            self.vm.sleep_ms_fn = lambda _ms: None
 
         self.v_base = self._find_array_base("v")
         self.log_cursor = 0
@@ -452,6 +463,11 @@ class DoomPCSession:
         self.paused = False
         self.last_sfx_ms = 0.0
         self.last_msg_banner = "UCAT DOOM READY"
+
+    def close(self) -> None:
+        self.midi.close()
+        if hasattr(self.vm, "close"):
+            self.vm.close()
 
     def _find_array_base(self, name: str) -> int:
         for a in self.prog.arrays:
@@ -466,9 +482,15 @@ class DoomPCSession:
         except ValueError:
             rel = self.ucat_path
         res_mode = "640x360 HD (1080p-ready)" if self.vm.hd_mode else "160x120 Retro"
+        eng = (
+            f"Native x64 Silicon (0 VM, {getattr(self.vm, 'native_code_bytes', 0)}B)"
+            if getattr(self.vm, "is_native", False)
+            else "UCAT Bytecode Fallback"
+        )
         return (
             f"Compiled {rel} | bytecode={len(self.prog.code)}B, "
-            f"labels={len(self.prog.labels)}, strings={len(self.prog.string_bytes)}B | PPU={res_mode}"
+            f"labels={len(self.prog.labels)}, strings={len(self.prog.string_bytes)}B | "
+            f"PPU={res_mode} | Engine={eng}"
         )
 
     def read_telemetry(self) -> Dict[str, float]:
@@ -581,7 +603,8 @@ class DoomPCApp:
         self.session = session
         self.frame_interval_ms = max(10, int(1000 / max(1, fps_target)))
 
-        self.root.title("UCAT DOOM E1M1 — HD 1080p & Classic MIDI Jukebox")
+        eng_title = "Native x64 Silicon" if getattr(session.vm, "is_native", False) else "PC Runtime"
+        self.root.title(f"UCAT DOOM E1M1 ({eng_title}) — HD 1080p & Classic MIDI Jukebox")
         self.root.configure(bg="#0d1117")
         self.root.resizable(False, False)
 
@@ -716,7 +739,7 @@ class DoomPCApp:
         self.log_panel.pack(fill=tk.BOTH)
         log_hdr = tk.Frame(self.log_panel, bg="#161b22", padx=10, pady=2)
         log_hdr.pack(fill=tk.X, pady=(2, 0))
-        self.track_var = tk.StringVar(value="LIVE UCAT VM LOGS (#screen / O(#mus) OST / O(#pwm) SFX)")
+        self.track_var = tk.StringVar(value="LIVE UCAT LOGS (#screen / O(#mus) OST / O(#pwm) SFX)")
         tk.Label(
             log_hdr, textvariable=self.track_var,
             bg="#161b22", fg="#8b949e", font=("Consolas", 9, "bold"),
@@ -997,7 +1020,7 @@ class DoomPCApp:
         self.canvas.tag_raise(self.fs_overlay_id)
 
     def on_close(self) -> None:
-        self.session.midi.close()
+        self.session.close()
         if self.after_id is not None:
             try:
                 self.root.after_cancel(self.after_id)
@@ -1014,7 +1037,7 @@ class DoomPCApp:
                 self._render_fb()
                 self.fps_frames += 1
             elif res not in ("OK", "WAIT", "STEP_LIMIT"):
-                self._append_log("ALERT", f"VM Stopped: {res} ({self.session.vm.last_err})")
+                self._append_log("ALERT", f"Runtime Stopped: {res} ({self.session.vm.last_err})")
                 self.session.paused = True
 
             for tag, line in self.session.drain_events():
@@ -1053,38 +1076,43 @@ class DoomPCApp:
 
 def run_headless(session: DoomPCSession, frames: int) -> int:
     print(f"[BOOT] {session.compile_summary()}", flush=True)
-    for i in range(frames):
-        session.vm.keys[ord("3")] = (i == 1)
-        session.vm.keys[ucat.KEYS["space"]] = i in (3, 19)
-        if i == 19:
-            session.vm.trigger_irq(0)
-        if i >= 22:
-            session.vm.keys[ord("W")] = True
-        res = session.step_frame()
-        if res != "FRAME":
-            print(f"[ERR] Frame {i}: {res} {session.vm.last_err}", flush=True)
-            return 1
-        for _tag, line in session.drain_events():
-            print(line, flush=True)
-    st = session.read_telemetry()
-    mode_tag = "640x360-HD" if session.vm.hd_mode else "160x120"
-    print(
-        f"[DONE] Headless {frames} frames ({mode_tag}) OK | pos=({st['px']:.2f},{st['py']:.2f}) "
-        f"hp={st['hp']:.0f} ar={st['ar']:.0f} wp={int(st['wp'])} am={st['am']:.0f} kills={st['kl']:.0f}",
-        flush=True,
-    )
-    return 0
+    try:
+        for i in range(frames):
+            session.vm.keys[ord("3")] = (i == 1)
+            session.vm.keys[ucat.KEYS["space"]] = i in (3, 19)
+            if i == 19:
+                session.vm.trigger_irq(0)
+            if i >= 22:
+                session.vm.keys[ord("W")] = True
+            res = session.step_frame()
+            if res != "FRAME":
+                print(f"[ERR] Frame {i}: {res} {session.vm.last_err}", flush=True)
+                return 1
+            for _tag, line in session.drain_events():
+                print(line, flush=True)
+        st = session.read_telemetry()
+        mode_tag = "640x360-HD" if session.vm.hd_mode else "160x120"
+        eng_tag = "Native-x64" if getattr(session.vm, "is_native", False) else "Bytecode-Fallback"
+        print(
+            f"[DONE] Headless {frames} frames ({mode_tag}, {eng_tag}) OK | pos=({st['px']:.2f},{st['py']:.2f}) "
+            f"hp={st['hp']:.0f} ar={st['ar']:.0f} wp={int(st['wp'])} am={st['am']:.0f} kills={st['kl']:.0f}",
+            flush=True,
+        )
+        return 0
+    finally:
+        session.close()
 
 
 def main() -> int:
     here = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
     default_doom = os.path.join(here, "examples", "doom_ti83ce.ucat")
 
-    parser = argparse.ArgumentParser(description="UCAT DOOM v3 - HD 1080p PC Runtime, Classic MIDI Jukebox & Live Logs")
+    parser = argparse.ArgumentParser(description="UCAT DOOM v3 - Native x64 Runtime, Classic MIDI Jukebox & Live Logs")
     parser.add_argument("file", nargs="?", default=default_doom, help="Path to .ucat program")
     parser.add_argument("--fps", type=int, default=40, help="Target frame rate (default: 40)")
     parser.add_argument("--retro", action="store_true", help="Use classic 160x120 render mode instead of 640x360 HD")
     parser.add_argument("--1080p", dest="fs_1080p", action="store_true", help="Launch directly in 1920x1080 borderless fullscreen HD")
+    parser.add_argument("--vm", action="store_true", help="Use bytecode fallback instead of Zero-VM Native x64 Silicon")
     parser.add_argument("--track", type=int, default=1, help="Initial OST track ID (1=D_E1M1, 4=D_MAP01, 5=D_E1M8, 6=Gate Thrash, 7=D_E2M1, 8=D_E1M4, 9=D_MAP09)")
     parser.add_argument("--verbose", action="store_true", help="Stream telemetry and O(#pwm) SFX logs")
     parser.add_argument("--no-audio", action="store_true", help="Disable winsound SFX playback")
@@ -1101,6 +1129,7 @@ def main() -> int:
         custom_midi=args.midi,
         hd_mode=(not args.retro) or args.fs_1080p,
         default_track=args.track,
+        use_native=not args.vm,
     )
 
     if args.headless > 0:

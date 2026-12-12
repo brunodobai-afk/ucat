@@ -37,6 +37,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional, Tuple
@@ -548,6 +549,11 @@ class X64Asm:
         self.u8(0x85)
         self._modrm_reg_reg(b, a)
 
+    def test_r64_r64(self, a: int, b: int) -> None:
+        self._emit_rex(1, b, 0, a)
+        self.u8(0x85)
+        self._modrm_reg_reg(b, a)
+
     def test_r32_i32(self, a: int, imm: int) -> None:
         self._emit_rex(0, 0, 0, a)
         self.u8(0xF7)
@@ -848,7 +854,12 @@ OFF_TEXT_BUF = 368        # 128 bytes scratch formatting buffer
 OFF_LOG_LAST = 496        # 128 bytes last #screen message
 OFF_SAVED_RSP = 624       # u64: saved RSP for clean JIT exit from OP_HALT
 OFF_MAX_FLUSHES = 632     # i32: clean frame budget limit in JIT mode
-RT_STATE_SIZE = 640
+OFF_JIT_PPU_FN = 640      # u64 (void (*)(void *ctx, int cmd, const float *args, int packed_i0_i1))
+OFF_JIT_DRAW_FN = 648     # u64 (void (*)(void *ctx, int op, const int32_t *args, const void *ptr))
+OFF_JIT_SYS_FN = 656      # u64 (void (*)(void *ctx, int sys_id, int str_off))
+OFF_PPU_ARGS = 664        # 16 bytes (4 x float32 or 4 x int32 scratch for PPU/draw thunks)
+OFF_CLEARED_BITS_HI = 680 # 16 bytes (CR labels 128..255)
+RT_STATE_SIZE = 704
 
 # Shared array offsets in .data (PE64) or Python buffers (JIT)
 # Also Win32 structs packed inside .data after RT_STATE:
@@ -977,6 +988,62 @@ def _emit_win32_pe_helpers(a: X64Asm, color_hint: bool, sfx_wav_labels: Dict[int
         a.mov_r64_r64(RSP, RBP)
         a.pop_r64(RBP)
         a.ret()
+
+    def save_xmm_regs() -> None:
+        for ri in range(4):
+            a.movss_mem_xmm(R15, OFF_TEMP_REGS + ri * 4, UCAT_XMM_REGS[ri])
+
+    def load_xmm_regs() -> None:
+        for ri in range(4):
+            a.movss_xmm_mem(UCAT_XMM_REGS[ri], R15, OFF_TEMP_REGS + ri * 4)
+
+    if not is_pe_exe:
+        # rt_jit_ppu(ecx=cmd, r8d=i0, r9d=i1): invokes OFF_JIT_PPU_FN(ctx, cmd, &OFF_PPU_ARGS, i0|(i1<<16))
+        a.align(16, 0x90)
+        a.label("rt_jit_ppu")
+        a.mov_r64_mem(RAX, R15, OFF_JIT_PPU_FN)
+        a.test_r64_r64(RAX, RAX)
+        a.jne("rt_jppu_go")
+        a.ret()
+        a.label("rt_jppu_go")
+        enter_aligned(0x40)
+        save_xmm_regs()
+        a.shl_r32_i8(R9, 16)
+        a.and_r32_i32(R8, 0xFFFF)
+        a.or_r32_r32(R9, R8)
+        a.mov_r32_r32(RDX, RCX)
+        a.mov_r64_mem(RCX, R15, OFF_JIT_CTX)
+        a.lea_r64_mem(R8, R15, OFF_PPU_ARGS)
+        a.call_reg(RAX)
+        load_xmm_regs()
+        leave_aligned()
+
+        # rt_jit_draw(edx=op, r9=ptr): calls OFF_JIT_DRAW_FN(ctx, op, &OFF_PPU_ARGS, ptr)
+        a.align(16, 0x90)
+        a.label("rt_jit_draw")
+        a.mov_r64_mem(RAX, R15, OFF_JIT_DRAW_FN)
+        a.test_r64_r64(RAX, RAX)
+        a.jne("rt_jdrw_go")
+        a.ret()
+        a.label("rt_jdrw_go")
+        enter_aligned(0x40)
+        save_xmm_regs()
+        a.mov_r64_mem(RCX, R15, OFF_JIT_CTX)
+        a.lea_r64_mem(R8, R15, OFF_PPU_ARGS)
+        a.call_reg(RAX)
+        load_xmm_regs()
+        leave_aligned()
+
+        # rt_jit_sys(edx=sys_id, r8d=str_off): aligned syscall bridge
+        a.align(16, 0x90)
+        a.label("rt_jit_sys")
+        enter_aligned(0x40)
+        save_xmm_regs()
+        a.mov_r64_mem(RCX, R15, OFF_JIT_CTX)
+        a.mov_r64_mem(RAX, R15, OFF_JIT_SYS_FN)
+        a.call_reg(RAX)
+        load_xmm_regs()
+        leave_aligned()
 
     # ------------------------------------------------------------------
     # rt_check_jit_or_win32 conventions:
@@ -1117,6 +1184,14 @@ def _emit_win32_pe_helpers(a: X64Asm, color_hint: bool, sfx_wav_labels: Dict[int
     # 4) rt_cls(): clears fb with bg_argb, resets cursors (no N,X,Y,Z reset)
     a.align(16, 0x90)
     a.label("rt_cls")
+    if not is_pe_exe:
+        a.mov_r64_mem(RAX, R15, OFF_JIT_DRAW_FN)
+        a.test_r64_r64(RAX, RAX)
+        a.je("rt_cls_native")
+        a.xor_r32_r32(RDX, RDX)
+        a.xor_r32_r32(R9, R9)
+        a.jmp("rt_jit_draw")
+        a.label("rt_cls_native")
     a.push_r64(RDI)
     a.mov_mem32_i32(R15, OFF_TEXT_X, 2)
     a.mov_mem32_i32(R15, OFF_TEXT_Y, 2)
@@ -1143,6 +1218,16 @@ def _emit_win32_pe_helpers(a: X64Asm, color_hint: bool, sfx_wav_labels: Dict[int
     # 6) rt_pixel(ecx=x, edx=y): clip against [0, disp_w) x [0, disp_h) and store draw_argb
     a.align(16, 0x90)
     a.label("rt_pixel")
+    if not is_pe_exe:
+        a.mov_r64_mem(RAX, R15, OFF_JIT_DRAW_FN)
+        a.test_r64_r64(RAX, RAX)
+        a.je("rt_px_native")
+        a.mov_mem_r32(R15, OFF_PPU_ARGS + 0, RCX)
+        a.mov_mem_r32(R15, OFF_PPU_ARGS + 4, RDX)
+        a.mov_r32_i32(RDX, 5)
+        a.xor_r32_r32(R9, R9)
+        a.jmp("rt_jit_draw")
+        a.label("rt_px_native")
     a.cmp_r32_i32(RCX, 0)
     a.jl("rt_px_skip")
     a.cmp_r32_i32(RDX, 0)
@@ -1165,6 +1250,17 @@ def _emit_win32_pe_helpers(a: X64Asm, color_hint: bool, sfx_wav_labels: Dict[int
     # 7) rt_hline(ecx=x0, edx=x1, r8d=y)
     a.align(16, 0x90)
     a.label("rt_hline")
+    if not is_pe_exe:
+        a.mov_r64_mem(RAX, R15, OFF_JIT_DRAW_FN)
+        a.test_r64_r64(RAX, RAX)
+        a.je("rt_hl_native")
+        a.mov_mem_r32(R15, OFF_PPU_ARGS + 0, RCX)
+        a.mov_mem_r32(R15, OFF_PPU_ARGS + 4, RDX)
+        a.mov_mem_r32(R15, OFF_PPU_ARGS + 8, R8)
+        a.mov_r32_i32(RDX, 10)
+        a.xor_r32_r32(R9, R9)
+        a.jmp("rt_jit_draw")
+        a.label("rt_hl_native")
     a.push_r64(RBX)
     a.push_r64(RSI)
     a.push_r64(RDI)
@@ -1194,6 +1290,17 @@ def _emit_win32_pe_helpers(a: X64Asm, color_hint: bool, sfx_wav_labels: Dict[int
     # 8) rt_vline(ecx=x, edx=y0, r8d=y1)
     a.align(16, 0x90)
     a.label("rt_vline")
+    if not is_pe_exe:
+        a.mov_r64_mem(RAX, R15, OFF_JIT_DRAW_FN)
+        a.test_r64_r64(RAX, RAX)
+        a.je("rt_vl_native")
+        a.mov_mem_r32(R15, OFF_PPU_ARGS + 0, RCX)
+        a.mov_mem_r32(R15, OFF_PPU_ARGS + 4, RDX)
+        a.mov_mem_r32(R15, OFF_PPU_ARGS + 8, R8)
+        a.mov_r32_i32(RDX, 11)
+        a.xor_r32_r32(R9, R9)
+        a.jmp("rt_jit_draw")
+        a.label("rt_vl_native")
     a.push_r64(RBX)
     a.push_r64(RSI)
     a.push_r64(RDI)
@@ -1223,6 +1330,18 @@ def _emit_win32_pe_helpers(a: X64Asm, color_hint: bool, sfx_wav_labels: Dict[int
     # 9) rt_rect(ecx=x, edx=y, r8d=w, r9d=h) — filled rectangle
     a.align(16, 0x90)
     a.label("rt_rect")
+    if not is_pe_exe:
+        a.mov_r64_mem(RAX, R15, OFF_JIT_DRAW_FN)
+        a.test_r64_r64(RAX, RAX)
+        a.je("rt_rc_native")
+        a.mov_mem_r32(R15, OFF_PPU_ARGS + 0, RCX)
+        a.mov_mem_r32(R15, OFF_PPU_ARGS + 4, RDX)
+        a.mov_mem_r32(R15, OFF_PPU_ARGS + 8, R8)
+        a.mov_mem_r32(R15, OFF_PPU_ARGS + 12, R9)
+        a.mov_r32_i32(RDX, 2)
+        a.xor_r32_r32(R9, R9)
+        a.jmp("rt_jit_draw")
+        a.label("rt_rc_native")
     a.push_r64(RBX)
     a.push_r64(RSI)
     a.push_r64(RDI)
@@ -1257,6 +1376,18 @@ def _emit_win32_pe_helpers(a: X64Asm, color_hint: bool, sfx_wav_labels: Dict[int
     # 10) rt_box(ecx=x, edx=y, r8d=w, r9d=h) — outline
     a.align(16, 0x90)
     a.label("rt_box")
+    if not is_pe_exe:
+        a.mov_r64_mem(RAX, R15, OFF_JIT_DRAW_FN)
+        a.test_r64_r64(RAX, RAX)
+        a.je("rt_bx_native")
+        a.mov_mem_r32(R15, OFF_PPU_ARGS + 0, RCX)
+        a.mov_mem_r32(R15, OFF_PPU_ARGS + 4, RDX)
+        a.mov_mem_r32(R15, OFF_PPU_ARGS + 8, R8)
+        a.mov_mem_r32(R15, OFF_PPU_ARGS + 12, R9)
+        a.mov_r32_i32(RDX, 3)
+        a.xor_r32_r32(R9, R9)
+        a.jmp("rt_jit_draw")
+        a.label("rt_bx_native")
     a.push_r64(RBX)
     a.push_r64(RSI)
     a.push_r64(RDI)
@@ -1299,6 +1430,18 @@ def _emit_win32_pe_helpers(a: X64Asm, color_hint: bool, sfx_wav_labels: Dict[int
     # 11) rt_line(ecx=x0, edx=y0, r8d=x1, r9d=y1) — Bresenham integer line
     a.align(16, 0x90)
     a.label("rt_line")
+    if not is_pe_exe:
+        a.mov_r64_mem(RAX, R15, OFF_JIT_DRAW_FN)
+        a.test_r64_r64(RAX, RAX)
+        a.je("rt_ln_native")
+        a.mov_mem_r32(R15, OFF_PPU_ARGS + 0, RCX)
+        a.mov_mem_r32(R15, OFF_PPU_ARGS + 4, RDX)
+        a.mov_mem_r32(R15, OFF_PPU_ARGS + 8, R8)
+        a.mov_mem_r32(R15, OFF_PPU_ARGS + 12, R9)
+        a.mov_r32_i32(RDX, 4)
+        a.xor_r32_r32(R9, R9)
+        a.jmp("rt_jit_draw")
+        a.label("rt_ln_native")
     a.push_r64(RBX)
     a.push_r64(RSI)
     a.push_r64(RDI)
@@ -1386,6 +1529,18 @@ def _emit_win32_pe_helpers(a: X64Asm, color_hint: bool, sfx_wav_labels: Dict[int
     # 12) rt_circle(ecx=cx, edx=cy, r8d=r, r9d=filled)
     a.align(16, 0x90)
     a.label("rt_circle")
+    if not is_pe_exe:
+        a.mov_r64_mem(RAX, R15, OFF_JIT_DRAW_FN)
+        a.test_r64_r64(RAX, RAX)
+        a.je("rt_ci_native")
+        a.mov_mem_r32(R15, OFF_PPU_ARGS + 0, RCX)
+        a.mov_mem_r32(R15, OFF_PPU_ARGS + 4, RDX)
+        a.mov_mem_r32(R15, OFF_PPU_ARGS + 8, R8)
+        a.mov_mem_r32(R15, OFF_PPU_ARGS + 12, R9)
+        a.mov_r32_i32(RDX, 6)
+        a.xor_r32_r32(R9, R9)
+        a.jmp("rt_jit_draw")
+        a.label("rt_ci_native")
     a.push_r64(RBX)
     a.push_r64(RSI)
     a.push_r64(RDI)
@@ -1495,6 +1650,17 @@ def _emit_win32_pe_helpers(a: X64Asm, color_hint: bool, sfx_wav_labels: Dict[int
     # 13) rt_wprint_str(rcx=str_ptr, edx=has_xy, r8d=x, r9d=y) — 5x7 bitmap text
     a.align(16, 0x90)
     a.label("rt_wprint_str")
+    if not is_pe_exe:
+        a.mov_r64_mem(RAX, R15, OFF_JIT_DRAW_FN)
+        a.test_r64_r64(RAX, RAX)
+        a.je("rt_wp_native")
+        a.mov_mem_r32(R15, OFF_PPU_ARGS + 0, RDX)
+        a.mov_mem_r32(R15, OFF_PPU_ARGS + 4, R8)
+        a.mov_mem_r32(R15, OFF_PPU_ARGS + 8, R9)
+        a.mov_r64_r64(R9, RCX)
+        a.mov_r32_i32(RDX, 1)
+        a.jmp("rt_jit_draw")
+        a.label("rt_wp_native")
     a.push_r64(RBX)
     a.push_r64(RSI)
     a.push_r64(RDI)
@@ -1771,21 +1937,35 @@ def _emit_win32_pe_helpers(a: X64Asm, color_hint: bool, sfx_wav_labels: Dict[int
     a.mov_mem_r32(R15, OFF_FLUSH_COUNT, RAX)
     if not is_pe_exe:
         enter_aligned(0x40)
+        save_xmm_regs()
         a.mov_r64_mem(RCX, R15, OFF_JIT_CTX)
         a.mov_r64_mem(RDX, R15, OFF_FB_PTR)
         a.mov_r32_mem(R8, R15, OFF_DISP_W)
         a.mov_r32_mem(R9, R15, OFF_DISP_H)
         a.mov_r64_mem(RAX, R15, OFF_JIT_FLUSH_FN)
         a.call_reg(RAX)
+        load_xmm_regs()
         a.mov_r64_r64(RSP, RBP)
         a.pop_r64(RBP)
+        a.mov_r32_mem(RAX, R15, OFF_QUIT_FLAG)
+        a.test_r32_r32(RAX, RAX)
+        a.jne("jit_exit_clean")
         a.mov_r32_mem(RAX, R15, OFF_FLUSH_COUNT)
         a.mov_r32_mem(RCX, R15, OFF_MAX_FLUSHES)
         a.test_r32_r32(RCX, RCX)
-        a.jle("rt_fl_jit_ret")
+        a.jle("rt_fl_jit_irq")
         a.cmp_r32_r32(RAX, RCX)
-        a.jl("rt_fl_jit_ret")
+        a.jl("rt_fl_jit_irq")
         a.jmp("jit_exit_clean")
+        a.label("rt_fl_jit_irq")
+        a.mov_r32_mem(RAX, R15, OFF_PREV_F1)
+        a.cmp_r32_i32(RAX, 2)
+        a.jne("rt_fl_jit_ret")
+        a.mov_mem32_i32(R15, OFF_PREV_F1, 0)
+        a.mov_r64_mem(RAX, R15, OFF_ISR0_ADDR)
+        a.test_r64_r64(RAX, RAX)
+        a.je("rt_fl_jit_ret")
+        a.call_reg(RAX)
         a.label("rt_fl_jit_ret")
         a.ret()
     else:
@@ -2093,7 +2273,7 @@ def _emit_program_x64(
     pc_scan = 0
     while pc_scan < len(code):
         op_scan = code[pc_scan]
-        if op_scan in (ucat.OP_RAYCAST, ucat.OP_SPRITE3D, ucat.OP_BLIT2D, ucat.OP_SET_PACK, ucat.OP_SET_FOG, ucat.OP_SCARE):
+        if is_pe_exe and op_scan in (ucat.OP_RAYCAST, ucat.OP_SPRITE3D, ucat.OP_BLIT2D, ucat.OP_SET_PACK, ucat.OP_SET_FOG, ucat.OP_SCARE):
             raise ucat.UcatCompileError(
                 "2.5D PPU / Asset Pack opcodes (Rc/Sp/Bl/#pack/#fog/#scare) require `--target c-aot` (native x64 covers core + v4 graphics/sound)",
                 1, 1,
@@ -2225,7 +2405,9 @@ def _emit_program_x64(
         a.label(f"uc_{pc}")
         if pc in pc_to_cr_lid:
             lid = pc_to_cr_lid[pc]
-            a.bt_mem32_i8(R15, OFF_CLEARED_BITS + (lid >> 5) * 4, lid & 31)
+            base_off = OFF_CLEARED_BITS if lid < 128 else OFF_CLEARED_BITS_HI
+            adj_lid = lid if lid < 128 else (lid - 128)
+            a.bt_mem32_i8(R15, base_off + (adj_lid >> 5) * 4, adj_lid & 31)
             a.jc("uc_cleared_trap")
 
         op = code[pc]
@@ -2381,7 +2563,9 @@ def _emit_program_x64(
 
         elif op == ucat.OP_CR_BLOCK:
             lid = code[pc + 1]
-            a.bts_mem32_i8(R15, OFF_CLEARED_BITS + (lid >> 5) * 4, lid & 31)
+            base_off = OFF_CLEARED_BITS if lid < 128 else OFF_CLEARED_BITS_HI
+            adj_lid = lid if lid < 128 else (lid - 128)
+            a.bts_mem32_i8(R15, base_off + (adj_lid >> 5) * 4, adj_lid & 31)
             pc += 2
 
         elif op == ucat.OP_ADD:
@@ -2635,24 +2819,108 @@ def _emit_program_x64(
             a.mov_r32_i32(RCX, -16777216)  # 0xFF000000
             a.or_r32_r32(RAX, RCX)
             a.mov_mem_r32(R15, OFF_DRAW_ARGB, RAX)
+            if not is_pe_exe:
+                a.mov_r64_mem(RAX, R15, OFF_JIT_DRAW_FN)
+                a.test_r64_r64(RAX, RAX)
+                a.je(f"rgb_nd_{pc}")
+                a.cvttss2si(RAX, XMM0)
+                a.mov_mem_r32(R15, OFF_PPU_ARGS + 0, RAX)
+                a.cvttss2si(RAX, XMM1)
+                a.mov_mem_r32(R15, OFF_PPU_ARGS + 4, RAX)
+                a.cvttss2si(RAX, XMM2)
+                a.mov_mem_r32(R15, OFF_PPU_ARGS + 8, RAX)
+                a.mov_r32_i32(RDX, 7)
+                a.xor_r32_r32(R9, R9)
+                a.call("rt_jit_draw")
+                a.label(f"rgb_nd_{pc}")
             pc += 1
 
         elif op in (ucat.OP_SET_COLOR, ucat.OP_CLR_COLOR):
             a.ucat_pop_xmm(XMM0)
             a.cvttss2si(RAX, XMM0)
             a.and_r32_i32(RAX, 0xFF)
+            if not is_pe_exe:
+                a.mov_mem_r32(R15, OFF_PPU_ARGS + 0, RAX)
             a.lea_r64_rip(RCX, "DATA_COLOR_LUT")
             a.mov_r32_idx4(RAX, RCX, RAX, 0)
             a.mov_mem_r32(R15, OFF_DRAW_ARGB, RAX)
+            if not is_pe_exe:
+                a.mov_r64_mem(RCX, R15, OFF_JIT_DRAW_FN)
+                a.test_r64_r64(RCX, RCX)
+                a.je(f"col_nd_{pc}")
+                a.mov_r32_i32(RDX, 9 if op == ucat.OP_CLR_COLOR else 8)
+                a.xor_r32_r32(R9, R9)
+                a.call("rt_jit_draw")
+                a.jmp(f"col_dn_{pc}")
+                a.label(f"col_nd_{pc}")
             if op == ucat.OP_CLR_COLOR:
                 a.mov_mem_r32(R15, OFF_BG_ARGB, RAX)
                 a.call("rt_cls")
+            if not is_pe_exe:
+                a.label(f"col_dn_{pc}")
             pc += 1
 
         elif op == ucat.OP_BG:
             a.ucat_pop_xmm(XMM2)
             a.ucat_pop_xmm(XMM1)
             a.ucat_pop_xmm(XMM0)
+            if not is_pe_exe:
+                a.movss_mem_xmm(R15, OFF_PPU_ARGS + 0, XMM0)
+                a.movss_mem_xmm(R15, OFF_PPU_ARGS + 4, XMM1)
+                a.movss_mem_xmm(R15, OFF_PPU_ARGS + 8, XMM2)
+                a.mov_r32_i32(RCX, 1)
+                a.xor_r32_r32(R8, R8)
+                a.xor_r32_r32(R9, R9)
+                a.call("rt_jit_ppu")
+            pc += 1
+
+        elif op == ucat.OP_RAYCAST:
+            map_id = code[pc + 1]
+            zb_id = code[pc + 2]
+            a.ucat_pop_xmm(XMM3)  # anim
+            a.ucat_pop_xmm(XMM2)  # pa
+            a.ucat_pop_xmm(XMM1)  # py
+            a.ucat_pop_xmm(XMM0)  # px
+            if not is_pe_exe:
+                a.movss_mem_xmm(R15, OFF_PPU_ARGS + 0, XMM0)
+                a.movss_mem_xmm(R15, OFF_PPU_ARGS + 4, XMM1)
+                a.movss_mem_xmm(R15, OFF_PPU_ARGS + 8, XMM2)
+                a.movss_mem_xmm(R15, OFF_PPU_ARGS + 12, XMM3)
+                a.mov_r32_i32(RCX, 2)
+                a.mov_r32_i32(R8, map_id)
+                a.mov_r32_i32(R9, zb_id)
+                a.call("rt_jit_ppu")
+            pc += 3
+
+        elif op in (ucat.OP_SPRITE3D, ucat.OP_BLIT2D, ucat.OP_SET_FOG, ucat.OP_SCARE):
+            cmd_map = {
+                ucat.OP_SPRITE3D: 3,
+                ucat.OP_BLIT2D: 4,
+                ucat.OP_SET_FOG: 6,
+                ucat.OP_SCARE: 7,
+            }
+            a.ucat_pop_xmm(XMM3)
+            a.ucat_pop_xmm(XMM2)
+            a.ucat_pop_xmm(XMM1)
+            a.ucat_pop_xmm(XMM0)
+            if not is_pe_exe:
+                a.movss_mem_xmm(R15, OFF_PPU_ARGS + 0, XMM0)
+                a.movss_mem_xmm(R15, OFF_PPU_ARGS + 4, XMM1)
+                a.movss_mem_xmm(R15, OFF_PPU_ARGS + 8, XMM2)
+                a.movss_mem_xmm(R15, OFF_PPU_ARGS + 12, XMM3)
+                a.mov_r32_i32(RCX, cmd_map[op])
+                a.xor_r32_r32(R8, R8)
+                a.xor_r32_r32(R9, R9)
+                a.call("rt_jit_ppu")
+            pc += 1
+
+        elif op == ucat.OP_SET_PACK:
+            a.ucat_pop_xmm(XMM0)
+            if not is_pe_exe:
+                a.cvttss2si(R8, XMM0)
+                a.mov_r32_i32(RCX, 5)
+                a.xor_r32_r32(R9, R9)
+                a.call("rt_jit_ppu")
             pc += 1
 
         elif op == ucat.OP_DSP:
@@ -2858,13 +3126,24 @@ def _emit_program_x64(
 
         elif op == ucat.OP_SYSCALL:
             sys_id = code[pc + 1]
-            # O(#gpio) returns 1.0 in N if custom hardware pin is queried; all others pass through
-            if sys_id == ucat.UCAT_SYS_MUS:
+            str_off = struct.unpack_from("<H", code, pc + 2)[0]
+            if not is_pe_exe:
+                a.mov_r64_mem(RAX, R15, OFF_JIT_SYS_FN)
+                a.test_r64_r64(RAX, RAX)
+                a.je(f"sys_fb_{pc}")
+                a.mov_r32_i32(RDX, sys_id)
+                a.mov_r32_i32(R8, str_off)
+                a.call("rt_jit_sys")
+                a.jmp(f"sys_dn_{pc}")
+                a.label(f"sys_fb_{pc}")
+            if sys_id == ucat.SYSCALLS["mus"]:
                 a.cvttss2si(RDX, XMM12)
                 a.mov_r32_i32(RCX, 3)
                 a.xor_r32_r32(R8, R8)
                 a.xor_r32_r32(R9, R9)
                 a.call("rt_sound")
+            if not is_pe_exe:
+                a.label(f"sys_dn_{pc}")
             pc += 4
 
         else:
@@ -3158,7 +3437,7 @@ def run_x64_jit(
     # Backing buffers for native execution
     rt_buf = (ctypes.c_uint8 * RT_DATA_TOTAL_FIXED)()
     stack_buf = (ctypes.c_float * 1024)()
-    ary_buf = (ctypes.c_float * 2048)()
+    ary_buf = (ctypes.c_float * max(2048, ucat.UCAT_MAX_ARRAY_POOL))()
     fb_buf = (ctypes.c_uint32 * RT_MAX_FB_PIXELS)()
     str_bytes = bytes(prog.string_bytes) if prog.string_bytes else b"\x00"
     str_buf = ctypes.create_string_buffer(str_bytes)
@@ -3252,6 +3531,443 @@ def run_x64_jit(
         }
     finally:
         kernel32.VirtualFree(code_ptr, 0, 0x8000)
+
+
+# ---------------------------------------------------------------------------
+# Zero-VM Native x86-64 Silicon Interactive Engine (Full PPU + 2D + Audio)
+# ---------------------------------------------------------------------------
+
+def is_native_silicon_supported() -> bool:
+    return sys.platform == "win32" and struct.calcsize("P") == 8
+
+
+def _detect_uses_ppu(prog: ucat.UcatProgram) -> bool:
+    code = prog.code
+    pc = 0
+    while pc < len(code):
+        if code[pc] in (
+            ucat.OP_BG, ucat.OP_RAYCAST, ucat.OP_SPRITE3D, ucat.OP_BLIT2D,
+            ucat.OP_SET_PACK, ucat.OP_SET_FOG, ucat.OP_SCARE,
+        ):
+            return True
+        pc = _next_bc_pc(code, pc)
+    return False
+
+
+class NativeSiliconRunner:
+    """
+    Executes ANY compiled UcatProgram (including Spooky's Mansion, DOOM E1M1,
+    Snake, and Game Studio apps) natively on x86-64 CPU machine code (`VirtualAlloc`)
+    with ZERO bytecode switch interpreter loop!
+    """
+
+    def __init__(
+        self,
+        prog: ucat.UcatProgram,
+        hd_mode: bool = False,
+        no_sleep: bool = True,
+    ) -> None:
+        if not is_native_silicon_supported():
+            raise RuntimeError("NativeSiliconRunner requires 64-bit Windows")
+        if not prog.valid:
+            raise RuntimeError("Cannot execute invalid UcatProgram natively")
+
+        import numpy as np
+        self.np = np
+        self.prog = prog
+        self.is_native = True
+        self.no_sleep = bool(no_sleep)
+        self.uses_ppu = _detect_uses_ppu(prog)
+        self.color_hint = _detect_color_hint(prog)
+
+        # Host PPU/framebuffer/sprite container ONLY (host.run() is NEVER invoked!)
+        self.host = ucat.UcatVM(prog, hd_mode=hd_mode)
+        if self.color_hint:
+            self.host.color_mode = True
+            self.host._ensure_color()
+
+        pool_len = max(2048, ucat.UCAT_MAX_ARRAY_POOL)
+        self._ary_np = np.zeros(pool_len, dtype=np.float32)
+        self.host.ary_pool = self._ary_np
+
+        a = X64Asm()
+        self.entry_off, self.warnings = _emit_program_x64(
+            a, prog, is_pe_exe=False, sfx_wav_labels={}
+        )
+        self.raw_code = a.resolve_fixups()
+        self.native_code_bytes = len(self.raw_code)
+
+        self._kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        self._kernel32.VirtualAlloc.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_uint32, ctypes.c_uint32]
+        self._kernel32.VirtualAlloc.restype = ctypes.c_void_p
+        self._kernel32.VirtualFree.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_uint32]
+        self._kernel32.VirtualFree.restype = ctypes.c_int
+
+        code_size = max(4096, _align_up(len(self.raw_code), 4096))
+        self._code_ptr = self._kernel32.VirtualAlloc(None, code_size, 0x3000, 0x40)
+        if not self._code_ptr:
+            raise OSError("VirtualAlloc(PAGE_EXECUTE_READWRITE) failed")
+        ctypes.memmove(self._code_ptr, self.raw_code, len(self.raw_code))
+
+        self._rt_buf = (ctypes.c_uint8 * RT_DATA_TOTAL_FIXED)()
+        self._rt_addr = ctypes.addressof(self._rt_buf)
+        self._stack_buf = (ctypes.c_float * 1024)()
+        self._fb_buf = (ctypes.c_uint32 * RT_MAX_FB_PIXELS)()
+        self._fb_np = np.ctypeslib.as_array(self._fb_buf)
+        str_bytes = bytes(prog.string_bytes) if prog.string_bytes else b"\x00"
+        self._str_buf = ctypes.create_string_buffer(str_bytes)
+
+        self.halted = False
+        self.last_err = "OK"
+        self.wait_remaining_ms = 0
+        self._started = False
+        self._closed = False
+        self._has_yielded_frame = False
+        self._frame_ready = threading.Event()
+        self._next_frame = threading.Event()
+        self._thread: Optional[threading.Thread] = None
+        self._t_start = time.monotonic()
+
+        self._init_callbacks()
+        self._write_rt_pointers()
+
+    def _w64(self, off: int, val: int) -> None:
+        ctypes.c_uint64.from_address(self._rt_addr + off).value = val
+
+    def _w32(self, off: int, val: int) -> None:
+        ctypes.c_int32.from_address(self._rt_addr + off).value = val
+
+    def _r32(self, off: int) -> int:
+        return int(ctypes.c_int32.from_address(self._rt_addr + off).value)
+
+    def _rf32(self, off: int) -> float:
+        return float(ctypes.c_float.from_address(self._rt_addr + off).value)
+
+    def _init_callbacks(self) -> None:
+        h = self.host
+        np = self.np
+
+        @ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_char_p)
+        def cb_print_str(_ctx, s_ptr):
+            tgt = self._r32(OFF_SCREEN_TARGET)
+            self._w32(OFF_SCREEN_TARGET, 3)
+            msg = s_ptr.decode("utf-8", errors="replace") if s_ptr else ""
+            h.logs.append(msg)
+            h.log_targets.append(tgt)
+
+        @ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_float)
+        def cb_print_num(_ctx, val):
+            tgt = self._r32(OFF_SCREEN_TARGET)
+            self._w32(OFF_SCREEN_TARGET, 3)
+            msg = h._fmt_num(float(val))
+            h.logs.append(msg)
+            h.log_targets.append(tgt)
+
+        @ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_int)
+        def cb_key(_ctx, kid):
+            if kid == 255:
+                for kidx in range(1, 255):
+                    if h.keys[kidx] or h.latched_keys[kidx]:
+                        h.latched_keys[kidx] = False
+                        h.last_key = kidx
+                        self._w32(OFF_LAST_KEY, kidx)
+                        return 1
+                return 0
+            if 0 <= kid < 256:
+                pressed = h.keys[kid] or h.latched_keys[kid]
+                h.latched_keys[kid] = False
+                if pressed:
+                    h.last_key = kid
+                    self._w32(OFF_LAST_KEY, kid)
+                    return 1
+            return 0
+
+        @ctypes.CFUNCTYPE(ctypes.c_uint32, ctypes.c_void_p)
+        def cb_time(_ctx):
+            return int((time.monotonic() - self._t_start) * 1000.0) & 0xFFFFFFFF
+
+        @ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_uint32)
+        def cb_delay(_ctx, ms):
+            if not self.no_sleep and not self._closed:
+                time.sleep(min(int(ms), 120) / 1000.0)
+
+        @ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int)
+        def cb_sound(_ctx, mode, a0, b0, c0):
+            if mode == 0:
+                h.audio_events.append(("sfx", int(a0)))
+                h.syscalls.append(f"#sfx({int(a0)})")
+            elif mode == 1:
+                h.audio_events.append(("tone", float(a0), float(b0), 0))
+                h.syscalls.append(f"#beep({int(a0)}, {int(b0)})")
+            elif mode == 2:
+                h.audio_events.append(("tone", float(a0), float(b0), int(c0)))
+                h.syscalls.append(f"#tone({int(a0)}, {int(b0)}, w={int(c0)})")
+            elif mode == 3:
+                h.music_track = int(a0)
+                h.audio_events.append(("mus", int(a0)))
+                h.syscalls.append(f"#mus({int(a0)})")
+
+        @ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_int, ctypes.POINTER(ctypes.c_float), ctypes.c_int)
+        def cb_ppu(_ctx, cmd, args, packed):
+            if cmd == 1:  # Bg(pa, mode, tint)
+                h._ppu_bg(float(args[0]), int(args[1]), int(args[2]))
+            elif cmd == 2:  # Rc(map, zb, px, py, pa, anim)
+                mid = packed & 0xFFFF
+                zid = (packed >> 16) & 0xFFFF
+                h._ppu_raycast(mid, zid, float(args[0]), float(args[1]), float(args[2]), int(args[3]))
+            elif cmd == 3:  # Sp(sid, wx, wy, shade)
+                h._ppu_sprite3d(int(args[0]), float(args[1]), float(args[2]), int(args[3]))
+            elif cmd == 4:  # Bl(iid, sx, sy, opt)
+                h._ppu_blit2d(int(args[0]), int(args[1]), int(args[2]), int(args[3]))
+            elif cmd == 5:  # #pack(id)
+                pid = max(0, packed & 0xFFFF)
+                old = h.ppu_pack
+                h.ppu_pack = pid
+                if pid != old:
+                    h.cfb = None
+                    h.display_cfb = None
+                    h.rgb_fb = None
+                    h.display_rgb_fb = None
+                    if pid == 1:
+                        h._ensure_spooky_pack()
+                        h._init_grid_cache()
+                    h.audio_events.append(("pack", pid))
+            elif cmd == 6:  # #fog(dist, r, g, b)
+                h.fog_dist = float(args[0])
+                h.fog_rgb = (
+                    max(0, min(255, int(args[1]))),
+                    max(0, min(255, int(args[2]))),
+                    max(0, min(255, int(args[3]))),
+                )
+            elif cmd == 7:  # #scare(uid, sx, sy, opt)
+                h._sp_scare(int(args[0]), int(args[1]), int(args[2]), int(args[3]))
+
+        @ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_int, ctypes.POINTER(ctypes.c_int32), ctypes.c_void_p)
+        def cb_draw(_ctx, op, args, ptr):
+            if op == 0:  # cls
+                h.text_x, h.text_y, h.last_x, h.last_y = 2, 2, 0, 0
+                h.fb[:] = b"\x00" * len(h.fb)
+                if h.color_mode and h.cfb is not None:
+                    h.cfb.fill(0)
+                    if h.pc_rgb_mode and h.rgb_fb is not None:
+                        h.rgb_fb.fill(0)
+            elif op == 1:  # wprint_str
+                has_xy = int(args[0])
+                sx = int(args[1]) if has_xy else h.text_x
+                sy = int(args[2]) if has_xy else h.text_y
+                s = ctypes.cast(ptr, ctypes.c_char_p).value.decode("utf-8", errors="replace") if ptr else ""
+                h._draw_text(sx, sy, s, advance_cursor=(has_xy == 0))
+            elif op == 2:  # rect
+                h._draw_rect(int(args[0]), int(args[1]), int(args[2]), int(args[3]))
+            elif op == 3:  # box
+                h._draw_box(int(args[0]), int(args[1]), int(args[2]), int(args[3]))
+            elif op == 4:  # line
+                h._draw_line(int(args[0]), int(args[1]), int(args[2]), int(args[3]))
+                h.last_x, h.last_y = int(args[2]), int(args[3])
+            elif op == 5:  # pixel
+                h.last_x, h.last_y = int(args[0]), int(args[1])
+                h._set_pixel(h.last_x, h.last_y)
+            elif op == 6:  # circle
+                h._draw_circle(int(args[0]), int(args[1]), int(args[2]), bool(args[3]))
+            elif op == 7:  # set_rgb
+                h._set_rgb_color(int(args[0]), int(args[1]), int(args[2]))
+            elif op == 8:  # set_color
+                h.color_mode = True
+                h.draw_color = int(args[0]) & 0xFF
+                h._ensure_color()
+                h.draw_rgb = tuple(int(c) for c in h._pack.PLAYPAL_RGB[h.draw_color])
+            elif op == 9:  # clr_color
+                cf = int(args[0]) & 0xFF
+                h.color_mode = True
+                h._ensure_color()
+                h.cfb.fill(cf)
+                if h.pc_rgb_mode and h.rgb_fb is not None:
+                    h.rgb_fb[:, :] = h._pack.PLAYPAL_RGB[cf]
+            elif op == 10:  # hline (DSP -> UH)
+                x0, x1, y = int(args[0]), int(args[1]), int(args[2])
+                h._draw_hline(x0, x1, y)
+                h.last_x = x1
+            elif op == 11:  # vline (DSP -> UV)
+                x, y0, y1 = int(args[0]), int(args[1]), int(args[2])
+                if y0 > y1:
+                    y0, y1 = y1, y0
+                for py in range(y0, y1 + 1):
+                    h._set_pixel(x, py)
+                h.last_y = int(args[2])
+
+        @ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_int, ctypes.c_int)
+        def cb_sys(_ctx, sys_id, str_off):
+            n_val = self._rf32(OFF_TEMP_REGS + 0)
+            x_val = self._rf32(OFF_TEMP_REGS + 4)
+            y_val = self._rf32(OFF_TEMP_REGS + 8)
+            z_val = self._rf32(OFF_TEMP_REGS + 12)
+            sname = {
+                1: "wlan", 2: "gpio", 3: "i2c", 4: "spi", 5: "uart",
+                6: "adc", 7: "pwm", 8: "ble", 9: "mus", 0: "custom",
+            }.get(sys_id, "custom")
+            if sys_id == 0:
+                sname = h._read_str(str_off)
+            if sys_id == ucat.SYSCALLS["pwm"]:
+                sid = int(round(n_val))
+                if sid > 0:
+                    h.audio_events.append(("sfx", sid))
+            elif sys_id == ucat.SYSCALLS["mus"]:
+                tid = int(round(n_val))
+                h.music_track = tid
+                h.audio_events.append(("mus", tid))
+            h.syscalls.append(f"O(#{sname}) [id={sys_id}] N={n_val:g} X={x_val:g} Y={y_val:g} Z={z_val:g}")
+
+        @ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int, ctypes.c_int)
+        def cb_flush(_ctx, _fb_p, disp_w, disp_h):
+            if self._closed:
+                self._w32(OFF_QUIT_FLAG, 1)
+                return
+            if self.uses_ppu or self.color_hint:
+                if h.color_mode and h.cfb is not None:
+                    if h.display_cfb is None or h.display_cfb.shape != h.cfb.shape:
+                        h.display_cfb = h.cfb.copy()
+                    else:
+                        np.copyto(h.display_cfb, h.cfb)
+                    if h.pc_rgb_mode and h.rgb_fb is not None:
+                        if h.display_rgb_fb is None or h.display_rgb_fb.shape != h.rgb_fb.shape:
+                            h.display_rgb_fb = h.rgb_fb.copy()
+                        else:
+                            np.copyto(h.display_rgb_fb, h.rgb_fb)
+                elif self.color_hint:
+                    # Copy 32-bit 0xFFRRGGBB native buffer directly into True-RGB display array
+                    w = disp_w or RT_DISP_CW
+                    ht = disp_h or RT_DISP_CH
+                    arr32 = self._fb_np[:w * ht].reshape((ht, w))
+                    r = ((arr32 >> 16) & 0xFF).astype(np.uint8)
+                    g = ((arr32 >> 8) & 0xFF).astype(np.uint8)
+                    b = (arr32 & 0xFF).astype(np.uint8)
+                    rgb = np.stack([r, g, b], axis=2)
+                    h.color_mode = True
+                    h.pc_rgb_mode = True
+                    if h.cfb is None or h.cfb.shape != (ht, w):
+                        h.cfb = np.where((r | g | b) > 0, np.uint8(1), np.uint8(0))
+                        h.display_cfb = h.cfb.copy()
+                    else:
+                        h.display_cfb[:] = np.where((r | g | b) > 0, 1, 0)
+                    h.display_rgb_fb = rgb
+            else:
+                # Monochrome 128x64 native ARGB -> 1-bit host.display_fb
+                self._sync_mono_to_host_fb(to_display=True)
+            h.frames += 1
+            self._next_frame.clear()
+            self._frame_ready.set()
+            # Park native thread cleanly until caller requests the next frame
+            while not self._closed and not self._next_frame.wait(timeout=0.05):
+                pass
+            if self._closed:
+                self._w32(OFF_QUIT_FLAG, 1)
+
+        self._cbs = (cb_print_str, cb_print_num, cb_key, cb_flush, cb_time, cb_delay, cb_sound, cb_ppu, cb_draw, cb_sys)
+
+    def _sync_mono_to_host_fb(self, to_display: bool = False) -> None:
+        arr32 = self._fb_np[:RT_DISP_W * RT_DISP_H].reshape((RT_DISP_H, RT_DISP_W))
+        bits = (arr32 & 0x00FFFFFF) != 0
+        packed = self.np.packbits(bits.reshape((-1, 8)), axis=1, bitorder="little").tobytes()
+        if to_display:
+            self.host.display_fb[:] = packed
+        else:
+            self.host.fb[:] = packed
+
+    def sync_unbuffered_fb(self) -> None:
+        """Copy monochrome native framebuffer into host.fb when halted before first U flush."""
+        if self.halted and self.host.frames == 0 and not (self.uses_ppu or self.color_hint):
+            self._sync_mono_to_host_fb(to_display=False)
+
+    def _write_rt_pointers(self) -> None:
+        self._w64(OFF_OP_STACK_PTR, ctypes.addressof(self._stack_buf))
+        self._w64(OFF_STRINGS_PTR, ctypes.addressof(self._str_buf))
+        self._w64(OFF_ARY_PTR, int(self._ary_np.ctypes.data))
+        self._w64(OFF_FB_PTR, ctypes.addressof(self._fb_buf))
+        self._w32(OFF_IS_JIT, 1)
+        self._w32(OFF_MAX_FLUSHES, 0)  # Infinite interactive frames until halted/closed
+        cb_pstr, cb_pnum, cb_k, cb_f, cb_t, cb_d, cb_s, cb_ppu, cb_drw, cb_sys = self._cbs
+        self._w64(OFF_JIT_PRINT_STR, ctypes.cast(cb_pstr, ctypes.c_void_p).value)
+        self._w64(OFF_JIT_PRINT_NUM, ctypes.cast(cb_pnum, ctypes.c_void_p).value)
+        self._w64(OFF_JIT_KEY_FN, ctypes.cast(cb_k, ctypes.c_void_p).value)
+        self._w64(OFF_JIT_FLUSH_FN, ctypes.cast(cb_f, ctypes.c_void_p).value)
+        self._w64(OFF_JIT_TIME_FN, ctypes.cast(cb_t, ctypes.c_void_p).value)
+        self._w64(OFF_JIT_DELAY_FN, ctypes.cast(cb_d, ctypes.c_void_p).value)
+        self._w64(OFF_JIT_SOUND_FN, ctypes.cast(cb_s, ctypes.c_void_p).value)
+        self._w64(OFF_JIT_PPU_FN, ctypes.cast(cb_ppu, ctypes.c_void_p).value)
+        self._w64(OFF_JIT_DRAW_FN, ctypes.cast(cb_drw, ctypes.c_void_p).value if (self.uses_ppu or self.color_hint) else 0)
+        self._w64(OFF_JIT_SYS_FN, ctypes.cast(cb_sys, ctypes.c_void_p).value)
+
+    def _native_worker(self) -> None:
+        try:
+            entry_fn = ctypes.CFUNCTYPE(None, ctypes.c_void_p)(self._code_ptr + self.entry_off)
+            entry_fn(self._rt_addr)
+        except Exception as exc:
+            self.last_err = f"SILICON_TRAP: {exc}"
+        finally:
+            self.halted = True
+            self._frame_ready.set()
+
+    def _sync_registers(self) -> None:
+        for i in range(4):
+            self.host.regs[i] = self._rf32(OFF_TEMP_REGS + i * 4)
+
+    def step_frame(self, max_steps: int = 0, yield_on_frame: bool = True) -> str:
+        _ = (max_steps, yield_on_frame)
+        if self._closed or self.halted:
+            return self.last_err
+        # Sync host input cursor directly into native state
+        self._w32(OFF_MOUSE_X, int(self.host.mouse_x))
+        self._w32(OFF_MOUSE_Y, int(self.host.mouse_y))
+        self._frame_ready.clear()
+        if not self._started:
+            self._started = True
+            self._thread = threading.Thread(target=self._native_worker, name="UCATNativeSilicon", daemon=True)
+            self._thread.start()
+        else:
+            self._next_frame.set()
+        self._frame_ready.wait(timeout=3.0)
+        self._sync_registers()
+        if self.halted:
+            return "OK" if self.last_err == "OK" else self.last_err
+        return "FRAME"
+
+    def run(self, max_steps: int = 0, yield_on_frame: bool = True) -> str:
+        if yield_on_frame:
+            return self.step_frame(max_steps=max_steps, yield_on_frame=True)
+        # Run until halt or frame cap (non-yielding mode)
+        for _ in range(10000):
+            res = self.step_frame(yield_on_frame=True)
+            if res != "FRAME":
+                return res
+        return "STEP_LIMIT"
+
+    def trigger_irq(self, irq_num: int = 0) -> None:
+        if int(irq_num) == 0:
+            self._w32(OFF_PREV_F1, 2)
+
+    def set_hd_mode(self, enabled: bool) -> None:
+        self.host.set_hd_mode(enabled)
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        self._w32(OFF_QUIT_FLAG, 1)
+        self._next_frame.set()
+        if self._thread is not None and self._thread.is_alive():
+            self._thread.join(timeout=0.5)
+        if getattr(self, "_code_ptr", 0):
+            self._kernel32.VirtualFree(self._code_ptr, 0, 0x8000)
+            self._code_ptr = 0
+
+    def __del__(self) -> None:
+        try:
+            self.close()
+        except Exception:
+            pass
+
+    def __getattr__(self, name: str):
+        return getattr(self.host, name)
 
 
 # ---------------------------------------------------------------------------
@@ -3898,6 +4614,32 @@ def run_self_tests() -> int:
         assert res_gui_jit["flushes"] == 1 and res_gui_jit["sounds"] == [(0, 2, 0, 0)], res_gui_jit["sounds"]
         assert res_gui_jit["fb"][10 * RT_DISP_CW + 10] != 0
         print("  [PASS] x64-jit Win64 RGB framebuffer & audio callback verification")
+
+        spooky_p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "examples", "spooky_mansion.ucat")
+        if os.path.exists(spooky_p):
+            sp_prog = ucat.compile_ucat(open(spooky_p, encoding="utf-8").read())
+            runner = NativeSiliconRunner(sp_prog, hd_mode=True, no_sleep=True)
+            try:
+                assert runner.run(yield_on_frame=True) == "FRAME"
+                runner.keys[ucat.KEYS["enter"]] = True
+                for _ in range(5):
+                    assert runner.run(yield_on_frame=True) == "FRAME"
+                assert runner.ppu_pack == 1 and runner.display_rgb_fb is not None
+                assert runner.display_rgb_fb.shape == (360, 640, 3) and int(runner.display_rgb_fb.max()) > 10
+                print(f"  [PASS] Zero-VM Native x64 Spooky's Mansion execution ({runner.native_code_bytes}B native x64)")
+            finally:
+                runner.close()
+
+        doom_p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "examples", "doom_ti83ce.ucat")
+        if os.path.exists(doom_p):
+            dm_prog = ucat.compile_ucat(open(doom_p, encoding="utf-8").read())
+            d_runner = NativeSiliconRunner(dm_prog, hd_mode=True, no_sleep=True)
+            try:
+                assert d_runner.run(yield_on_frame=True) == "FRAME"
+                assert d_runner.display_cfb is not None and int(d_runner.display_cfb.max()) > 0
+                print(f"  [PASS] Zero-VM Native x64 DOOM E1M1 execution ({d_runner.native_code_bytes}B native x64)")
+            finally:
+                d_runner.close()
 
     # 4. eZ80 & C-AOT & x64-asm listing checks
     dis = compile_to_silicon(math_src, target="x64-asm").format_disassembly()

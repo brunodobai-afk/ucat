@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Build standalone UCATStudio.exe and UCATGameStudio.exe (with Big-U + Pixel Cat app icon) via PyInstaller.
+Build standalone UCATStudio.exe, UCATGameStudio.exe, and SpookyMansionUCAT.exe via PyInstaller.
 Developed by deepdev.
 """
 
@@ -61,7 +61,7 @@ def main() -> int:
             ["ucat_tester", "ucat_studio", "ucat_silicon"],
         )
     if args.only in (None, "spooky"):
-        build_app("SpookyMansionUCAT", "spooky_pc.py", [], ["ucat_tester"])
+        build_app("SpookyMansionUCAT", "spooky_pc.py", [], ["ucat_tester", "ucat_silicon"])
     return 0
 
 
