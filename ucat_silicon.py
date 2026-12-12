@@ -4530,7 +4530,10 @@ def translate_to_c_aot(prog: ucat.UcatProgram) -> SiliconBuild:
     ]
     for ary in prog.arrays:
         for d_i, dv in enumerate(ary.init_data):
-            lines.append(f"    ary_pool[{ary.base + d_i}] = {float(dv):.9g}f;")
+            _lit = f"{float(dv):.9g}"
+            if not any(ch in _lit for ch in ".eE"):
+                _lit += ".0"  # C99 requires a decimal point before the 'f' suffix
+            lines.append(f"    ary_pool[{ary.base + d_i}] = {_lit}f;")
 
     # Pre-scan exact branch/call targets so zero unused labels trigger -Wunused-label
     targets = set()
