@@ -100,7 +100,7 @@ _ 5. Print a #De compile-time alias expression _
 ```
 
 **Where does `#screen E(...)` appear?**
-- In **UCAT Studio (`UCATStudio.exe`):** In the **`#screen & HAL`** tab in the bottom-right inspector (`[#screen] ...`).
+- In **UCAT Studio (`UCATStudio.exe`):** Directly on the **TI-83 Premium CE LCD screen** (when no pixels are drawn yet), in the live `[#screen]` ticker directly beneath `(TI-83 Premium CE Emulator)`, and logged in full inside the **`#screen & HAL`** tab. (Single-shot `DSP`/`UH`/`UV` drawings also auto-flush to the LCD at program end even if you forget `U`!)
 - On a **real TI-83 Premium CE (`ti83ce/` & `ti83ce_doom/`):** Rendered at the top status banner of the calculator screen.
 - In **custom C firmware (`ucat.c`):** Routed to `hal->print_str` and `hal->print_num` (defaulting to `stdout` if no custom HAL is supplied).
 

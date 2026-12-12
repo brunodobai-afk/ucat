@@ -737,6 +737,13 @@ class UcatStudioApp:
             bg="#020305", fg="#79c0ff", font=("Consolas", 9, "bold"),
         ).pack(pady=(0, 2))
 
+        self.screen_banner_var = tk.StringVar(value="")
+        tk.Label(
+            bezel, textvariable=self.screen_banner_var,
+            bg="#020305", fg="#7ee787", font=("Consolas", 9),
+            anchor="w",
+        ).pack(fill=tk.X, pady=(0, 1))
+
         self.mode_var = tk.StringVar(value="Editor Focus (Press F5 or click LCD to send keys)")
         tk.Label(bezel, textvariable=self.mode_var, bg="#020305", fg="#58a6ff", font=("Segoe UI", 9)).pack(anchor="w")
 
@@ -1038,7 +1045,12 @@ class UcatStudioApp:
         if vm is None:
             return
 
-        if vm.color_mode and vm.display_cfb is not None:
+        self.canvas.delete("screen_text")
+        has_color = bool(vm.color_mode and vm.display_cfb is not None)
+        has_mono_px = any(vm.display_fb)
+        has_pixels = has_color or has_mono_px
+
+        if has_color:
             self.lcd_title_var.set("UCAT COLOR PPU (160x120 PLAYPAL -> 480x360)")
             rgb_arr = vm._pack.PLAYPAL_RGB[vm.display_cfb]
             if Image is not None and ImageTk is not None:
@@ -1053,7 +1065,7 @@ class UcatStudioApp:
             self.canvas.configure(width=480, height=360, bg="#020305")
             self.canvas.itemconfigure(self.canvas_img_id, image=ph)
         else:
-            self.lcd_title_var.set("UCAT VIRTUAL LCD (128x64 MONO)")
+            self.lcd_title_var.set("UCAT VIRTUAL LCD (128x64 #screen)" if (vm.logs and not has_mono_px) else "UCAT VIRTUAL LCD (128x64 MONO)")
             w, h = ucat.UCAT_DISP_W * self.SCALE, ucat.UCAT_DISP_H * self.SCALE
             self.canvas.configure(width=w, height=h, bg=self.LCD_BG)
             rgb = bytearray(self.PPM_MONO_HDR)
@@ -1063,6 +1075,18 @@ class UcatStudioApp:
             ph = raw.zoom(self.SCALE)
             self.img_ref = (raw, ph)
             self.canvas.itemconfigure(self.canvas_img_id, image=ph)
+            if vm.logs and not has_mono_px:
+                for row_i, line_txt in enumerate(vm.logs[-7:]):
+                    self.canvas.create_text(
+                        10, 12 + row_i * 25, anchor="nw",
+                        text=line_txt[:34], fill="#0e1610",
+                        font=("Consolas", 12, "bold"), tags=("screen_text",),
+                    )
+
+        if vm.logs:
+            self.screen_banner_var.set(f"[#screen] {vm.logs[-1][:52]}")
+        else:
+            self.screen_banner_var.set("")
 
         self.fps_var.set(f"FRAMES: {vm.frames}")
 
@@ -1131,10 +1155,24 @@ class UcatStudioApp:
             self.running = True
             self._vm_tick()
 
+    def _flush_unbuffered_preview(self) -> bool:
+        if self.vm is None or self.vm.frames > 0:
+            return False
+        if self.vm.color_mode and self.vm.cfb is not None and self.vm.display_cfb is not None:
+            self.vm._np.copyto(self.vm.display_cfb, self.vm.cfb)
+            return True
+        if any(self.vm.fb):
+            self.vm.display_fb[:] = self.vm.fb
+            return True
+        return False
+
     def _vm_tick(self) -> None:
         if not self.running or self.vm is None:
             return
         res = self.vm.run(40000, yield_on_frame=True)
+        auto_flushed = False
+        if res in ("OK", "STEP_LIMIT"):
+            auto_flushed = self._flush_unbuffered_preview()
         self.render_vm_ui()
         if res == "FRAME":
             self.tick_job = self.root.after(1, self._vm_tick)
@@ -1146,9 +1184,23 @@ class UcatStudioApp:
             self.tick_job = self.root.after(1, self._vm_tick)
         else:
             self.running = False
-            if res != "OK":
+            if res == "OK":
+                if self.vm.logs and self.vm.frames == 0 and not auto_flushed:
+                    self.nb.select(self.tab_console)
+                if auto_flushed:
+                    self.status_lbl.configure(fg="#3fb950", bg="#09170e")
+                    self.status_var.set("Program finished OK (LCD updated — add 'U' after drawing in loops)")
+            else:
                 self.status_lbl.configure(fg="#ff7b72", bg="#1f0b0e")
                 self.status_var.set(f"RUNTIME ERROR: {res} at PC=0x{self.vm.pc:04X}")
+
+    def _reset_screen_preview(self) -> None:
+        self.screen_banner_var.set("")
+        self.fps_var.set("FRAMES: 0")
+        self.canvas.delete("screen_text")
+        self.canvas.configure(width=ucat.UCAT_DISP_W * self.SCALE, height=ucat.UCAT_DISP_H * self.SCALE, bg=self.LCD_BG)
+        self.canvas.itemconfigure(self.canvas_img_id, image="")
+        self.img_ref = None
 
     def compile_and_run(self) -> None:
         self.stop_vm()
@@ -1160,6 +1212,7 @@ class UcatStudioApp:
         self.vm = ucat.UcatVM(prog)
         self.log_cursor = 0
         self.sys_cursor = 0
+        self._reset_screen_preview()
         self.console_txt.configure(state=self.tk.NORMAL)
         self.console_txt.delete("1.0", self.tk.END)
         self.console_txt.configure(state=self.tk.DISABLED)
@@ -1177,6 +1230,7 @@ class UcatStudioApp:
             self.vm = ucat.UcatVM(prog)
             self.log_cursor = 0
             self.sys_cursor = 0
+            self._reset_screen_preview()
         self.vm.run(1, yield_on_frame=False)
         self.nb.select(self.tab_disasm)
         self.render_vm_ui()
@@ -1184,6 +1238,7 @@ class UcatStudioApp:
     def load_template(self, name: str) -> None:
         self.stop_vm()
         self.vm = None
+        self._reset_screen_preview()
         self.file_path = None
         self.file_badge_var.set(f"{name} (Template)")
         self.editor.delete("1.0", self.tk.END)
@@ -1194,6 +1249,7 @@ class UcatStudioApp:
     def load_file(self, path: str) -> None:
         self.stop_vm()
         self.vm = None
+        self._reset_screen_preview()
         self.file_path = os.path.abspath(path)
         self.file_badge_var.set(os.path.basename(path))
         with open(path, "r", encoding="utf-8") as f:
@@ -1319,6 +1375,18 @@ def main() -> int:
         app.vm = ucat.UcatVM(app.verify_now(False))
         assert app.vm.run(100000, yield_on_frame=True) == "FRAME"
         app.render_vm_ui()
+        # Also verify #screen text renders onto the LCD when no pixels are drawn, and DSP auto-flushes without U
+        app.editor.delete("1.0", tk.END)
+        app.editor.insert("1.0", "#screen E(SCREEN OK)")
+        app.compile_and_run()
+        app.stop_vm()
+        assert len(app.canvas.find_withtag("screen_text")) == 1
+        app.editor.delete("1.0", tk.END)
+        app.editor.insert("1.0", "DSP(X=10 Y=10) UH(X=20 Y=10)")
+        app.compile_and_run()
+        app.stop_vm()
+        assert any(app.vm.display_fb)
+        assert not app.canvas.find_withtag("screen_text")
         root.update_idletasks()
         app.on_close()
         return 0
