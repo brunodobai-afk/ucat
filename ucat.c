@@ -5689,10 +5689,12 @@ ucat_err_t ucat_vm_run(ucat_vm_t *vm, uint32_t max_steps) {
                 int32_t mode = (int32_t)modf;
                 int32_t cnt  = (int32_t)lenf;
                 const ucat_array_info_t *ary = (aid < prog->array_count) ? &prog->arrays[aid] : NULL;
-                vm->regs[UCAT_REG_N] = modf;
-                vm->regs[UCAT_REG_X] = (ucat_num_t)aid;
-                vm->regs[UCAT_REG_Y] = lenf;
-                vm->regs[UCAT_REG_Z] = chf;
+                /* Scratch argument block for the HAL hook: user N/X/Y/Z stay untouched, only N gets the result. */
+                ucat_num_t comm_regs[4];
+                comm_regs[UCAT_REG_N] = modf;
+                comm_regs[UCAT_REG_X] = (ucat_num_t)aid;
+                comm_regs[UCAT_REG_Y] = lenf;
+                comm_regs[UCAT_REG_Z] = chf;
                 if (mode == 1 && ary) {
                     uint16_t ncpy = (cnt <= 0) ? 0U : ((uint16_t)cnt > ary->size ? ary->size : (uint16_t)cnt);
                     if (ncpy > 64U) ncpy = 64U;
@@ -5700,7 +5702,7 @@ ucat_err_t ucat_vm_run(ucat_vm_t *vm, uint32_t max_steps) {
                         memcpy(g_ucat_comm_ring[bus], vm->ary_pool + ary->base, (size_t)ncpy * sizeof(ucat_num_t));
                     }
                     g_ucat_comm_len[bus] = ncpy;
-                    vm->regs[UCAT_REG_N] = (ucat_num_t)ncpy;
+                    comm_regs[UCAT_REG_N] = (ucat_num_t)ncpy;
                 } else if (mode == 2 && ary) {
                     uint16_t avail = g_ucat_comm_len[bus];
                     uint16_t lim = (cnt <= 0) ? 0U : ((uint16_t)cnt > ary->size ? ary->size : (uint16_t)cnt);
@@ -5709,19 +5711,16 @@ ucat_err_t ucat_vm_run(ucat_vm_t *vm, uint32_t max_steps) {
                         memcpy(vm->ary_pool + ary->base, g_ucat_comm_ring[bus], (size_t)avail * sizeof(ucat_num_t));
                     }
                     g_ucat_comm_len[bus] = 0U;
-                    vm->regs[UCAT_REG_N] = (ucat_num_t)avail;
+                    comm_regs[UCAT_REG_N] = (ucat_num_t)avail;
                 } else {
                     if (mode == 3) g_ucat_comm_len[bus] = 0U;
-                    vm->regs[UCAT_REG_N] = 1.0f;
+                    comm_regs[UCAT_REG_N] = 1.0f;
                 }
                 if (hal && hal->syscall) {
                     hal->syscall(vm->user_ctx, (bus == 0U) ? UCAT_SYS_WLAN : UCAT_SYS_UART,
-                                 (bus == 0U) ? "net" : "ser", vm->regs);
+                                 (bus == 0U) ? "net" : "ser", comm_regs);
                 }
-                reg_n = vm->regs[UCAT_REG_N];
-                reg_x = vm->regs[UCAT_REG_X];
-                reg_y = vm->regs[UCAT_REG_Y];
-                reg_z = vm->regs[UCAT_REG_Z];
+                reg_n = comm_regs[UCAT_REG_N];
                 break;
             }
 
