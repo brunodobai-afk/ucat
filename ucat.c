@@ -5669,13 +5669,16 @@ ucat_err_t ucat_vm_run(ucat_vm_t *vm, uint32_t max_steps) {
                 pc = (uint16_t)(pc + 2U);
                 const char *mml = prog->strings + soff;
                 vm->mml_active = (uc_strcasecmp_n(mml, (uint16_t)strlen(mml), "stop") == 0) ? 0U : 1U;
-                vm->regs[UCAT_REG_N] = (ucat_num_t)vm->mml_active;
                 if (hal && hal->syscall) {
-                    vm->regs[UCAT_REG_X] = (ucat_num_t)soff;
-                    hal->syscall(vm->user_ctx, UCAT_SYS_MUS, "mml", vm->regs);
+                    /* Scratch block for the HAL hook so the live X/Y/Z registers are never clobbered. */
+                    ucat_num_t mml_regs[4];
+                    mml_regs[UCAT_REG_N] = (ucat_num_t)vm->mml_active;
+                    mml_regs[UCAT_REG_X] = (ucat_num_t)soff;
+                    mml_regs[UCAT_REG_Y] = 0.0f;
+                    mml_regs[UCAT_REG_Z] = 0.0f;
+                    hal->syscall(vm->user_ctx, UCAT_SYS_MUS, "mml", mml_regs);
                 }
-                reg_n = vm->regs[UCAT_REG_N];
-                reg_x = vm->regs[UCAT_REG_X];
+                reg_n = (ucat_num_t)vm->mml_active;
                 break;
             }
 
