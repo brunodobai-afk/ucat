@@ -1117,13 +1117,10 @@ class UcatStudioApp:
         m_ex = tk.Menu(mb, tearoff=0, bg="#080b10", fg="#c9d1d9", activebackground="#141b26", activeforeground="#ffffff")
         snake_p = os.path.join(EXAMPLES_DIR, "snake_ti83ce.ucat")
         doom_p = os.path.join(EXAMPLES_DIR, "doom_ti83ce.ucat")
-        msc_p = os.path.join(EXAMPLES_DIR, "my_summer_car.ucat")
         if os.path.exists(snake_p):
             m_ex.add_command(label="TI-83 CE Snake (128x64)", command=lambda: self.load_file(snake_p))
         if os.path.exists(doom_p):
             m_ex.add_command(label="TI-83 CE DOOM E1M1 (256-Color PPU)", command=lambda: self.load_file(doom_p))
-        if os.path.exists(msc_p):
-            m_ex.add_command(label="My Summer Car: Satsuma 100A (160x120 RGB)", command=lambda: self.load_file(msc_p))
         mb.add_cascade(label="Examples", menu=m_ex)
 
         m_run = tk.Menu(mb, tearoff=0, bg="#080b10", fg="#c9d1d9", activebackground="#141b26", activeforeground="#ffffff")
