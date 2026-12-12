@@ -764,43 +764,6 @@ static ucat_err_t add_patch(ucat_parser_t *p, uint16_t patch_pc, uint8_t label_i
 static ucat_err_t parse_expr(ucat_parser_t *p, uint8_t stmt_top, uint16_t depth);
 static ucat_err_t parse_statement(ucat_parser_t *p, uint16_t depth);
 
-/* Helper: check whether `((` at cur is a loop scope `(( ... ))` rather than
- * nested arithmetic grouping like `((V(1) W V(2)) M V(3))`.
- * Precondition: cur == TOK_LPAREN and peek_next == TOK_LPAREN with adjacent offset. */
-static int is_loop_scope_open(ucat_parser_t *p) {
-    ucat_token_t nxt = parser_peek_next(p);
-    ucat_lexer_t scan;
-    lexer_init(&scan, p->lex.src, p->lex.len);
-    scan.pos  = (uint16_t)(nxt.offset + nxt.len);
-    scan.line = nxt.line;
-    scan.col  = (uint16_t)(nxt.col + nxt.len);
-
-    uint16_t depth = 2;
-    while (depth > 0) {
-        ucat_token_t t = lexer_next(&scan);
-        if (t.type == TOK_EOF || t.type == TOK_ERR) {
-            /* Unclosed paren/loop will be diagnosed cleanly by statement parser */
-            return 1;
-        }
-        if (t.type == TOK_LPAREN) {
-            depth++;
-        } else if (t.type == TOK_RPAREN) {
-            depth--;
-            if (depth == 1) {
-                /* Wait for the matching outer ')' right after this inner ')' */
-                ucat_token_t after = lexer_next(&scan);
-                if (after.type == TOK_RPAREN && after.offset == (uint16_t)(t.offset + 1U)) {
-                    /* If followed by an arithmetic/comparison op, it is a grouped expr */
-                    ucat_token_t after2 = lexer_next(&scan);
-                    if (after2.type == TOK_KW_W || after2.type == TOK_KW_A ||
-                        after2.type == TOK_KW_M || after2.type == TOK_KW_R ||
-                        after2.type == TOK_KW_MO ||
-                        after2.type == TOK_KW_E || after2.type == TOK_KW_NE ||
-                        after2.type == TOK_KW_ST || after2.type == TOK_KW_BT ||
-                        after2.type == TOK_KW_AN || after2.type == TOK_KW_OR) {
-                        return 0;
-                    }
-                    return 1;
 static int is_stmt_tok_type(ucat_tok_type_t tt) {
     switch (tt) {
         case TOK_EQ_ASSIGN:
@@ -848,6 +811,43 @@ static int is_stmt_tok_type(ucat_tok_type_t tt) {
     }
 }
 
+/* Helper: check whether `((` at cur is a loop scope `(( ... ))` rather than
+ * nested arithmetic grouping like `((V(1) W V(2)) M V(3))`.
+ * Precondition: cur == TOK_LPAREN and peek_next == TOK_LPAREN with adjacent offset. */
+static int is_loop_scope_open(ucat_parser_t *p) {
+    ucat_token_t nxt = parser_peek_next(p);
+    ucat_lexer_t scan;
+    lexer_init(&scan, p->lex.src, p->lex.len);
+    scan.pos  = (uint16_t)(nxt.offset + nxt.len);
+    scan.line = nxt.line;
+    scan.col  = (uint16_t)(nxt.col + nxt.len);
+
+    uint16_t depth = 2;
+    while (depth > 0) {
+        ucat_token_t t = lexer_next(&scan);
+        if (t.type == TOK_EOF || t.type == TOK_ERR) {
+            /* Unclosed paren/loop will be diagnosed cleanly by statement parser */
+            return 1;
+        }
+        if (t.type == TOK_LPAREN) {
+            depth++;
+        } else if (t.type == TOK_RPAREN) {
+            depth--;
+            if (depth == 1) {
+                /* Wait for the matching outer ')' right after this inner ')' */
+                ucat_token_t after = lexer_next(&scan);
+                if (after.type == TOK_RPAREN && after.offset == (uint16_t)(t.offset + 1U)) {
+                    /* If followed by an arithmetic/comparison op, it is a grouped expr */
+                    ucat_token_t after2 = lexer_next(&scan);
+                    if (after2.type == TOK_KW_W || after2.type == TOK_KW_A ||
+                        after2.type == TOK_KW_M || after2.type == TOK_KW_R ||
+                        after2.type == TOK_KW_MO ||
+                        after2.type == TOK_KW_E || after2.type == TOK_KW_NE ||
+                        after2.type == TOK_KW_ST || after2.type == TOK_KW_BT ||
+                        after2.type == TOK_KW_AN || after2.type == TOK_KW_OR) {
+                        return 0;
+                    }
+                    return 1;
                 }
                 /* Inner closed, outer still open (e.g. ((a W b) M c)) */
                 return 0;
@@ -3908,6 +3908,21 @@ static UCAT_NOINLINE void ppu_blit2d(ucat_vm_t *vm, int32_t img_id, int32_t sx, 
  * Virtual Machine Initialization, Interrupts & Execution Loop
  * -------------------------------------------------------------------------- */
 
+static uint32_t vm_now_ms(ucat_vm_t *vm) {
+    if (vm->hal && vm->hal->millis) {
+        return vm->hal->millis(vm->user_ctx);
+    }
+    return default_millis(vm->user_ctx);
+}
+
+static void vm_sleep_ms(ucat_vm_t *vm, uint32_t ms) {
+    if (vm->hal && vm->hal->delay_ms) {
+        vm->hal->delay_ms(vm->user_ctx, ms);
+    } else {
+        default_delay_ms(vm->user_ctx, ms);
+    }
+}
+
 void ucat_vm_init(ucat_vm_t *vm, ucat_program_t *prog, const ucat_hal_t *hal, void *user_ctx) {
     if (!vm) return;
     memset(vm, 0, sizeof(*vm));
@@ -3933,21 +3948,6 @@ void ucat_vm_init(ucat_vm_t *vm, ucat_program_t *prog, const ucat_hal_t *hal, vo
 void ucat_vm_trigger_irq(ucat_vm_t *vm, uint8_t irq_num) {
     if (vm && irq_num < 2U) {
         vm->irq_req[irq_num] = 1U;
-    }
-}
-
-static uint32_t vm_now_ms(ucat_vm_t *vm) {
-    if (vm->hal && vm->hal->millis) {
-        return vm->hal->millis(vm->user_ctx);
-    }
-    return default_millis(vm->user_ctx);
-}
-
-static void vm_sleep_ms(ucat_vm_t *vm, uint32_t ms) {
-    if (vm->hal && vm->hal->delay_ms) {
-        vm->hal->delay_ms(vm->user_ctx, ms);
-    } else {
-        default_delay_ms(vm->user_ctx, ms);
     }
 }
 
