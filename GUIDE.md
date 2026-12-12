@@ -55,6 +55,7 @@ python ucat_studio.py
 | `F6` | Pause / Resume VM execution |
 | `F7` | Run strict static verification without starting the VM |
 | `F10` | Single-step one bytecode instruction (live registers & disassembler update) |
+| **Silicon .EXE / Native .EXE** | Compiles `.ucat` straight to native x86-64 PE64 `.exe`, live CPU JIT, eZ80 `.asm`, or Zero-VM C99 (no VM!) |
 | **Click inside the LCD** | Switches keyboard focus to the calculator keypad (`Arrows`, `Enter`, `Space`, `Clear`, `Esc`, `1`–`4`, `A`–`Z`, `0`–`9`) |
 
 ---

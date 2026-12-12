@@ -35,8 +35,9 @@ import urllib.request
 import webbrowser
 
 import ucat_tester as ucat
+import ucat_silicon
 
-STUDIO_VERSION = "v1.1.0"
+STUDIO_VERSION = "v1.2.0"
 GITHUB_RELEASES_API = "https://api.github.com/repos/brunodobai-afk/ucat/releases/latest"
 GITHUB_RELEASES_WEB = "https://github.com/brunodobai-afk/ucat/releases"
 
@@ -532,6 +533,170 @@ def open_update_dialog(root, app_label: str, asset_name: str, filedialog_mod=Non
     threading.Thread(target=_fetch, daemon=True).start()
 
 
+def open_silicon_dialog(
+    root,
+    get_source_fn,
+    filedialog_mod=None,
+    default_stem: str = "ucat_program",
+) -> None:
+    """Open Direct-to-Silicon Zero-VM Compiler dialog (PE64 .exe, JIT, x64-asm, eZ80, C99 AOT)."""
+    import tkinter as tk
+    from tkinter import messagebox
+
+    dlg = tk.Toplevel(root)
+    dlg.title("Direct-to-Silicon Compiler (No VM) — developed by deepdev")
+    dlg.geometry("760x540")
+    dlg.configure(bg="#040608")
+    dlg.transient(root)
+
+    ico = os.path.join(ASSETS_DIR, "ucat_logo.ico")
+    if os.path.exists(ico):
+        try:
+            dlg.iconbitmap(ico)
+        except Exception:
+            pass
+
+    tk.Label(
+        dlg,
+        text="UCAT Direct-to-Silicon Compiler (Zero VM / Direct Hardware Instructions)",
+        fg="#f59e0b", bg="#040608", font=("Consolas", 11, "bold"),
+    ).pack(anchor="w", padx=14, pady=(12, 2))
+    tk.Label(
+        dlg,
+        text="Pins N, X, Y, Z to XMM12..XMM15 | Uses x87 FSIN/FCOS/FPTAN, RDTSC, and native PE64/eZ80/C99.",
+        fg="#8b949e", bg="#040608", font=("Segoe UI", 9),
+    ).pack(anchor="w", padx=14, pady=(0, 8))
+
+    ctrl = tk.Frame(dlg, bg="#080b10", padx=10, pady=8)
+    ctrl.pack(fill=tk.X, padx=14, pady=4)
+
+    gui_only_var = tk.BooleanVar(value=False)
+    status_var = tk.StringVar(value="Select an action or inspect bare-silicon code below.")
+
+    out_txt = tk.Text(
+        dlg, bg="#0d1117", fg="#c9d1d9", font=("Consolas", 9),
+        relief=tk.FLAT, wrap=tk.NONE, state=tk.NORMAL,
+    )
+    current_target = ["x64-asm"]
+
+    def show_target(tgt: str) -> None:
+        current_target[0] = tgt
+        src = get_source_fn()
+        out_txt.configure(state=tk.NORMAL)
+        out_txt.delete("1.0", tk.END)
+        try:
+            b = ucat_silicon.compile_to_silicon(src, target=tgt)
+            txt = b.format_disassembly() if tgt == "x64-asm" else b.source_text
+            out_txt.insert("1.0", txt)
+            status_var.set(f"Translated to {tgt} cleanly ({len(txt)} chars, 0 VM overhead).")
+        except Exception as exc:
+            out_txt.insert("1.0", f"Silicon compilation error:\n{exc}\n")
+            status_var.set(f"Compile error: {exc}")
+        out_txt.configure(state=tk.DISABLED)
+
+    def build_native_exe() -> None:
+        src = get_source_fn()
+        try:
+            subsys = 2 if gui_only_var.get() else 3
+            build = ucat_silicon.compile_to_silicon(src, target="x64-exe", subsystem=subsys)
+        except Exception as exc:
+            messagebox.showerror("Silicon Build Failed", str(exc), parent=dlg)
+            return
+        if filedialog_mod is None:
+            return
+        save_p = filedialog_mod.asksaveasfilename(
+            parent=dlg,
+            defaultextension=".exe",
+            initialfile=f"{default_stem}_silicon.exe",
+            filetypes=[("Windows PE64 Executable", "*.exe")],
+            title="Save Standalone Zero-VM Windows Executable",
+        )
+        if not save_p:
+            return
+        with open(save_p, "wb") as f:
+            f.write(build.output_bytes)
+        status_var.set(
+            f"Built {os.path.basename(save_p)} ({len(build.output_bytes)} bytes, "
+            f"{len(build.native_bytes)}B x64 machine code — ZERO VM!)"
+        )
+        messagebox.showinfo(
+            "Native Executable Ready",
+            f"Compiled straight to x86-64 PE64 silicon executable:\n\n{save_p}\n"
+            f"Size: {len(build.output_bytes)} bytes ({len(build.native_bytes)} bytes machine code)\n"
+            "Runtime dependencies: Windows OS DLLs only (No Python, No UCAT VM).",
+            parent=dlg,
+        )
+
+    def run_live_jit() -> None:
+        src = get_source_fn()
+        try:
+            prog = ucat.compile_ucat(src)
+            res = ucat_silicon.run_x64_jit(prog, max_ticks=60)
+        except Exception as exc:
+            out_txt.configure(state=tk.NORMAL)
+            out_txt.delete("1.0", tk.END)
+            out_txt.insert("1.0", f"Silicon JIT notice:\n{exc}\n")
+            out_txt.configure(state=tk.DISABLED)
+            status_var.set(str(exc))
+            return
+        logs = "\n".join(res["logs"]) if res["logs"] else "(no text output)"
+        r = res["regs"]
+        summary = (
+            f"=== EXECUTED DIRECTLY ON HOST x86-64 CPU SILICON (NO VM) ===\n"
+            f"Machine Code : {res['code_bytes']} bytes\n"
+            f"Elapsed Time : {res['elapsed_ms']:.4f} ms | U Flushes: {res['flushes']}\n"
+            f"Hardware Regs: N(XMM12)={r['N']:g}  X(XMM13)={r['X']:g}  Y(XMM14)={r['Y']:g}  Z(XMM15)={r['Z']:g}\n\n"
+            f"--- Console Output ---\n{logs}\n"
+        )
+        out_txt.configure(state=tk.NORMAL)
+        out_txt.delete("1.0", tk.END)
+        out_txt.insert("1.0", summary)
+        out_txt.configure(state=tk.DISABLED)
+        status_var.set(f"Executed {res['code_bytes']}B native machine code in {res['elapsed_ms']:.3f} ms.")
+
+    def save_listing() -> None:
+        tgt = current_target[0]
+        ext = ".c" if tgt == "c-aot" else ".asm"
+        if filedialog_mod is None:
+            return
+        save_p = filedialog_mod.asksaveasfilename(
+            parent=dlg,
+            defaultextension=ext,
+            initialfile=f"{default_stem}_{tgt}{ext}",
+            filetypes=[("Source / Assembly", f"*{ext}"), ("All Files", "*.*")],
+        )
+        if save_p:
+            with open(save_p, "w", encoding="utf-8") as f:
+                f.write(out_txt.get("1.0", "end-1c"))
+            status_var.set(f"Saved {tgt} output to {os.path.basename(save_p)}")
+
+    for text, cmd, bg, fg in [
+        ("Build Native .EXE", build_native_exe, "#9a3412", "#ffffff"),
+        ("Run Live JIT", run_live_jit, "#164e27", "#ffffff"),
+        ("x86-64 Machine Code", lambda: show_target("x64-asm"), "#141b26", "#79c0ff"),
+        ("TI-83 CE eZ80", lambda: show_target("ez80"), "#141b26", "#d2a8ff"),
+        ("Zero-VM C99", lambda: show_target("c-aot"), "#141b26", "#7ee787"),
+        ("Save Listing", save_listing, "#1f2937", "#e6edf3"),
+    ]:
+        tk.Button(
+            ctrl, text=text, command=cmd, bg=bg, fg=fg, relief=tk.FLAT,
+            padx=8, pady=4, font=("Segoe UI", 9, "bold"), takefocus=0,
+        ).pack(side=tk.LEFT, padx=3)
+
+    tk.Checkbutton(
+        dlg, text="Windowed-only .EXE (hide console terminal)", variable=gui_only_var,
+        bg="#040608", fg="#8b949e", selectcolor="#0d1117", activebackground="#040608",
+        font=("Segoe UI", 8),
+    ).pack(anchor="w", padx=14, pady=(2, 2))
+
+    tk.Label(
+        dlg, textvariable=status_var, fg="#38bdf8", bg="#040608", font=("Consolas", 9),
+    ).pack(anchor="w", padx=14, pady=(0, 4))
+
+    out_txt.pack(fill=tk.BOTH, expand=True, padx=14, pady=(0, 12))
+    show_target("x64-asm")
+
+
 # ---------------------------------------------------------------------------
 # Strict Verifier & Static Analyzer
 # ---------------------------------------------------------------------------
@@ -963,6 +1128,11 @@ class UcatStudioApp:
         m_run.add_command(label="Compile & Run      (F5)", command=self.compile_and_run)
         m_run.add_command(label="Pause / Resume     (F6)", command=self.toggle_pause)
         m_run.add_command(label="Step 1 Instruction (F10)", command=self.step_vm)
+        m_run.add_separator()
+        m_run.add_command(
+            label="Silicon Compiler (.EXE / No VM)",
+            command=lambda: open_silicon_dialog(self.root, lambda: self.editor.get("1.0", "end-1c"), self.filedialog),
+        )
         mb.add_cascade(label="Run", menu=m_run)
 
         m_help = tk.Menu(mb, tearoff=0, bg="#080b10", fg="#c9d1d9", activebackground="#141b26", activeforeground="#ffffff")
@@ -1049,6 +1219,14 @@ class UcatStudioApp:
                 activebackground="#1e293b", activeforeground="#ffffff",
                 padx=8, pady=3, font=("Segoe UI", 9, "bold"), takefocus=0,
             ).pack(side=tk.LEFT, padx=2)
+        self.btn_silicon = tk.Button(
+            tb, text="Silicon .EXE",
+            command=lambda: open_silicon_dialog(self.root, lambda: self.editor.get("1.0", "end-1c"), self.filedialog),
+            bg="#9a3412", fg="#ffffff", relief=tk.FLAT,
+            activebackground="#c2410c", activeforeground="#ffffff",
+            padx=8, pady=3, font=("Segoe UI", 9, "bold"), takefocus=0,
+        )
+        self.btn_silicon.pack(side=tk.LEFT, padx=2)
 
         self.cursor_var = tk.StringVar(value="Ln 1, Col 1")
         tk.Label(tb, textvariable=self.cursor_var, bg="#0b1017", fg="#7d8590", font=("Consolas", 9)).pack(side=tk.RIGHT, padx=6)
@@ -2207,6 +2385,9 @@ def main() -> int:
         assert app._visible_logs_for(app.vm, "ti") == ["TI ONLY"]
         assert app._visible_logs_for(app.vm, "pc") == ["PC ONLY"]
         assert app.vm.pc_rgb_mode and len(app.vm.audio_events) >= 0
+        assert app.btn_silicon.cget("text") == "Silicon .EXE"
+        pe_chk = ucat_silicon.compile_to_silicon("N = V(7) W V(5)\n#screen E(N)\n#halt\n", target="x64-exe")
+        assert pe_chk.output_bytes[:2] == b"MZ" and len(pe_chk.native_bytes) > 64
         root.update_idletasks()
         app.on_close()
         return 0

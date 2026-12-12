@@ -27,6 +27,7 @@ from typing import Dict, Optional, Tuple
 
 import ucat_tester as ucat
 import ucat_studio as studio
+import ucat_silicon
 
 try:
     from PIL import Image, ImageTk
@@ -372,6 +373,15 @@ class UcatGameStudioApp:
                 tb, text=lbl, command=cmd, bg=bg, fg=fg, relief=tk.FLAT,
                 padx=7, pady=3, font=("Segoe UI", 9, "bold"), takefocus=0,
             ).pack(side=tk.LEFT, padx=2)
+        self.btn_silicon = tk.Button(
+            tb, text="Native .EXE",
+            command=lambda: studio.open_silicon_dialog(
+                self.root, lambda: self.editor.get("1.0", "end-1c"), self.filedialog, default_stem="ucat_game"
+            ),
+            bg="#9a3412", fg="#ffffff", relief=tk.FLAT,
+            padx=7, pady=3, font=("Segoe UI", 9, "bold"), takefocus=0,
+        )
+        self.btn_silicon.pack(side=tk.LEFT, padx=2)
 
         self.cursor_var = tk.StringVar(value="Ln 1, Col 1")
         tk.Label(tb, textvariable=self.cursor_var, bg="#0b1017", fg="#7d8590", font=("Consolas", 9)).pack(side=tk.RIGHT, padx=4)
@@ -932,6 +942,9 @@ def main() -> int:
         app.stop_vm()
         assert app.vm is not None and app.vm.frames >= 1 and app.vm.pc_rgb_mode
         assert app.btn_update.cget("text") == "Update"
+        assert app.btn_silicon.cget("text") == "Native .EXE"
+        gb = ucat_silicon.compile_to_silicon(GAME_TEMPLATES[next(iter(GAME_TEMPLATES))], target="x64-exe", subsystem=2)
+        assert gb.output_bytes[:2] == b"MZ" and len(gb.native_bytes) > 256
         root.update_idletasks()
         app.on_close()
         return 0

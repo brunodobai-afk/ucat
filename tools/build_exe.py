@@ -53,12 +53,12 @@ def main() -> int:
     args = parser.parse_args()
 
     if args.only in (None, "studio"):
-        build_app("UCATStudio", "ucat_studio.py", [], ["ucat_tester"])
+        build_app("UCATStudio", "ucat_studio.py", [], ["ucat_tester", "ucat_silicon"])
     if args.only in (None, "game"):
         build_app(
             "UCATGameStudio", "ucat_game_studio.py",
             [("assets/doom_hd.npz", "assets")],
-            ["ucat_tester", "ucat_studio"],
+            ["ucat_tester", "ucat_studio", "ucat_silicon"],
         )
     return 0
 

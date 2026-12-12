@@ -72,7 +72,17 @@ python doom_pc.py --midi your.mid      # Load your own MIDI for Track 1
 ```
 **Controls:** `WASD` / `Up`/`Down` move · `Left`/`Right` or `Q`/`E` or click view to mouse-turn · `Space`/`Ctrl`/Click fire · `1`–`4` weapons · `M` automap (`#IUCAT0`) · `N` next soundtrack track · `F11` 1080p toggle · `R` restart.
 
-### 4. Build & Run C99 Engine or TI-83 Plus CE `.8xp` Programs
+### 4. Direct-to-Silicon Zero-VM Compiler (`ucat_silicon.py`)
+Run UCAT **completely standalone without any VM or Python runtime** — translated directly into bare CPU silicon:
+```powershell
+python ucat_silicon.py build examples/snake_ti83ce.ucat -o snake_native.exe   # Standalone PE64 .exe (23.5 KB, 0 VM)
+python ucat_silicon.py run prog.ucat                                         # Execute straight on x86-64 host CPU (JIT)
+python ucat_silicon.py asm prog.ucat --target ez80 -o prog.asm               # TI-83 CE Zilog eZ80 ADL assembly
+python ucat_silicon.py asm prog.ucat --target c-aot -o prog_native.c         # Zero-VM bare-metal C99 source
+```
+In **UCAT Studio** and **UCAT Game Studio**, click **`Silicon .EXE`** / **`Native .EXE`** to export a standalone executable directly from the editor.
+
+### 5. Build & Run C99 Engine or TI-83 Plus CE `.8xp` Programs
 **Standard C99 Test Suite:**
 ```bash
 gcc -std=c99 -Wall -Wextra -Werror ucat.c test_ucat.c -lm -o test_ucat
