@@ -18,13 +18,21 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import io
 import math
 import os
 import struct
 import sys
+import threading
 import time
+import wave
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
+
+try:
+    import winsound
+except ImportError:
+    winsound = None
 
 # ---------------------------------------------------------------------------
 # Constants matching ucat.h
@@ -111,6 +119,19 @@ OP_BG = 0x3A
 OP_RAYCAST = 0x3B
 OP_SPRITE3D = 0x3C
 OP_BLIT2D = 0x3D
+OP_SCREEN_TARGET = 0x3E
+OP_CLS = 0x3F
+OP_SET_RGB = 0x40
+OP_WPRINT_STR = 0x41
+OP_WPRINT_VAL = 0x42
+OP_LINE = 0x43
+OP_RECT = 0x44
+OP_BOX = 0x45
+OP_CIRCLE = 0x46
+OP_SOUND = 0x47
+OP_MUSIC = 0x48
+OP_RAND = 0x49
+OP_INPUT_VAL = 0x4A
 
 OP_NAMES = {
     OP_NOP: "OP_NOP", OP_HALT: "OP_HALT", OP_CLEARED: "OP_CLEARED",
@@ -134,18 +155,116 @@ OP_NAMES = {
     OP_CLR_COLOR: "OP_CLR_COLOR", OP_SET_COLOR: "OP_SET_COLOR",
     OP_BG: "OP_BG", OP_RAYCAST: "OP_RAYCAST",
     OP_SPRITE3D: "OP_SPRITE3D", OP_BLIT2D: "OP_BLIT2D",
+    OP_SCREEN_TARGET: "OP_SCREEN_TARGET", OP_CLS: "OP_CLS", OP_SET_RGB: "OP_SET_RGB",
+    OP_WPRINT_STR: "OP_WPRINT_STR", OP_WPRINT_VAL: "OP_WPRINT_VAL",
+    OP_LINE: "OP_LINE", OP_RECT: "OP_RECT", OP_BOX: "OP_BOX", OP_CIRCLE: "OP_CIRCLE",
+    OP_SOUND: "OP_SOUND", OP_MUSIC: "OP_MUSIC", OP_RAND: "OP_RAND", OP_INPUT_VAL: "OP_INPUT_VAL",
 }
 
 REG_N, REG_X, REG_Y, REG_Z = 0, 1, 2, 3
 
 KEYS = {
-    "up": 1, "down": 2, "left": 3, "right": 4, "enter": 5, "space": 6,
-    "esc": 7, "back": 8, "clear": 9, "2nd": 10, "alpha": 11, "mode": 12,
-    "del": 13, "f1": 14, "f2": 15, "f3": 16, "f4": 17,
+    "up": 1, "down": 2, "left": 3, "right": 4, "enter": 5, "return": 5, "space": 6,
+    "esc": 7, "escape": 7, "back": 8, "backspace": 8, "clear": 9, "2nd": 10, "alpha": 11,
+    "mode": 12, "del": 13, "delete": 13,
+    "f1": 14, "f2": 15, "f3": 16, "f4": 17,
+    "shift": 18, "ctrl": 19, "control": 19, "alt": 20, "tab": 21, "caps": 22, "capslock": 22,
+    "f5": 23, "f6": 24, "f7": 25, "f8": 26, "f9": 27, "f10": 28, "f11": 29, "f12": 30,
+    "ins": 31, "insert": 31, "home": 32, "end": 33, "pgup": 34, "pageup": 34, "pgdn": 35, "pagedown": 35,
+    "click": 36, "mouseleft": 36, "rclick": 37, "mouseright": 37,
+    "any": 255,
+    "plus": ord("+"), "minus": ord("-"), "comma": ord(","), "period": ord("."), "dot": ord("."),
+    "slash": ord("/"), "equal": ord("="), "semi": ord(";"),
 }
 
 SYSCALLS = {
     "wlan": 1, "gpio": 2, "i2c": 3, "spi": 4, "uart": 5, "adc": 6, "pwm": 7, "ble": 8, "mus": 9
+}
+
+COLOR_PRESETS: Dict[str, Tuple[int, int, int]] = {
+    "black": (0, 0, 0), "white": (255, 255, 255), "red": (235, 55, 55),
+    "green": (48, 209, 88), "blue": (56, 139, 253), "cyan": (56, 189, 248),
+    "yellow": (255, 214, 10), "orange": (255, 140, 26), "purple": (168, 85, 247),
+    "pink": (247, 120, 186), "magenta": (232, 62, 255), "lime": (126, 231, 135),
+    "gold": (242, 204, 96), "gray": (130, 139, 150), "grey": (130, 139, 150),
+    "brown": (150, 90, 48), "sky": (96, 178, 255), "navy": (22, 48, 96),
+    "crimson": (200, 28, 48), "mint": (88, 240, 180),
+}
+
+FONT_5X7: Tuple[Tuple[int, ...], ...] = (
+    (0x00, 0x00, 0x00, 0x00, 0x00), (0x00, 0x00, 0x5F, 0x00, 0x00),
+    (0x00, 0x07, 0x00, 0x07, 0x00), (0x14, 0x7F, 0x14, 0x7F, 0x14),
+    (0x24, 0x2A, 0x7F, 0x2A, 0x12), (0x23, 0x13, 0x08, 0x64, 0x62),
+    (0x36, 0x49, 0x55, 0x22, 0x50), (0x00, 0x05, 0x03, 0x00, 0x00),
+    (0x00, 0x1C, 0x22, 0x41, 0x00), (0x00, 0x41, 0x22, 0x1C, 0x00),
+    (0x14, 0x08, 0x3E, 0x08, 0x14), (0x08, 0x08, 0x3E, 0x08, 0x08),
+    (0x00, 0x50, 0x30, 0x00, 0x00), (0x08, 0x08, 0x08, 0x08, 0x08),
+    (0x00, 0x60, 0x60, 0x00, 0x00), (0x20, 0x10, 0x08, 0x04, 0x02),
+    (0x3E, 0x51, 0x49, 0x45, 0x3E), (0x00, 0x42, 0x7F, 0x40, 0x00),
+    (0x42, 0x61, 0x51, 0x49, 0x46), (0x21, 0x41, 0x45, 0x4B, 0x31),
+    (0x18, 0x14, 0x12, 0x7F, 0x10), (0x27, 0x45, 0x45, 0x45, 0x39),
+    (0x3C, 0x4A, 0x49, 0x49, 0x30), (0x01, 0x71, 0x09, 0x05, 0x03),
+    (0x36, 0x49, 0x49, 0x49, 0x36), (0x06, 0x49, 0x49, 0x29, 0x1E),
+    (0x00, 0x36, 0x36, 0x00, 0x00), (0x00, 0x56, 0x36, 0x00, 0x00),
+    (0x08, 0x14, 0x22, 0x41, 0x00), (0x14, 0x14, 0x14, 0x14, 0x14),
+    (0x00, 0x41, 0x22, 0x14, 0x08), (0x02, 0x01, 0x51, 0x09, 0x06),
+    (0x32, 0x49, 0x79, 0x41, 0x3E), (0x7E, 0x11, 0x11, 0x11, 0x7E),
+    (0x7F, 0x49, 0x49, 0x49, 0x36), (0x3E, 0x41, 0x41, 0x41, 0x22),
+    (0x7F, 0x41, 0x41, 0x22, 0x1C), (0x7F, 0x49, 0x49, 0x49, 0x41),
+    (0x7F, 0x09, 0x09, 0x09, 0x01), (0x3E, 0x41, 0x49, 0x49, 0x7A),
+    (0x7F, 0x08, 0x08, 0x08, 0x7F), (0x00, 0x41, 0x7F, 0x41, 0x00),
+    (0x20, 0x40, 0x41, 0x3F, 0x01), (0x7F, 0x08, 0x14, 0x22, 0x41),
+    (0x7F, 0x40, 0x40, 0x40, 0x40), (0x7F, 0x02, 0x0C, 0x02, 0x7F),
+    (0x7F, 0x04, 0x08, 0x10, 0x7F), (0x3E, 0x41, 0x41, 0x41, 0x3E),
+    (0x7F, 0x09, 0x09, 0x09, 0x06), (0x3E, 0x41, 0x51, 0x21, 0x5E),
+    (0x7F, 0x09, 0x19, 0x29, 0x46), (0x46, 0x49, 0x49, 0x49, 0x31),
+    (0x01, 0x01, 0x7F, 0x01, 0x01), (0x3F, 0x40, 0x40, 0x40, 0x3F),
+    (0x1F, 0x20, 0x40, 0x20, 0x1F), (0x3F, 0x40, 0x38, 0x40, 0x3F),
+    (0x63, 0x14, 0x08, 0x14, 0x63), (0x07, 0x08, 0x70, 0x08, 0x07),
+    (0x61, 0x51, 0x49, 0x45, 0x43), (0x00, 0x7F, 0x41, 0x41, 0x00),
+    (0x02, 0x04, 0x08, 0x10, 0x20), (0x00, 0x41, 0x41, 0x7F, 0x00),
+    (0x04, 0x02, 0x01, 0x02, 0x04), (0x40, 0x40, 0x40, 0x40, 0x40),
+)
+
+HASH_DIRECTIVES = {
+    "ARY": "DIR_ARY",
+    "De": "DIR_DE",
+    "screen": "DIR_SCREEN",
+    "screenti83": "DIR_SCREENTI83",
+    "screenpc": "DIR_SCREENPC",
+    "IUCAT0": "DIR_IUCAT0",
+    "IUCAT1": "DIR_IUCAT1",
+    "w": "DIR_W",
+    "cls": "DIR_CLS",
+    "rgb": "DIR_RGB",
+    "color": "DIR_COLOR",
+    "rect": "DIR_RECT",
+    "box": "DIR_BOX",
+    "line": "DIR_LINE",
+    "circle": "DIR_CIRCLE",
+    "disc": "DIR_DISC",
+    "sfx": "DIR_SFX",
+    "beep": "OP_BEEP_KW",
+    "tone": "DIR_TONE",
+    "mus": "DIR_MUS",
+    "rand": "DIR_RAND",
+    "time": "DIR_TIME",
+    "mousex": "DIR_MOUSEX",
+    "mousey": "DIR_MOUSEY",
+    "lastkey": "DIR_LASTKEY",
+    "halt": "DIR_HALT",
+    "stop": "DIR_HALT",
+    "wait": "DIR_WAIT",
+}
+
+STMT_TOKS = {
+    "EQ_ASSIGN", "DIR_SCREEN", "DIR_SCREENTI83", "DIR_SCREENPC",
+    "DIR_ARY", "DIR_DE", "DIR_W", "DIR_CLS", "DIR_RGB", "DIR_COLOR",
+    "DIR_RECT", "DIR_BOX", "DIR_LINE", "DIR_CIRCLE", "DIR_DISC",
+    "DIR_SFX", "OP_BEEP_KW", "DIR_TONE", "DIR_MUS", "DIR_HALT", "DIR_WAIT",
+    "KW_CRA", "KW_CR", "KW_DSP", "KW_UH", "KW_UV", "KW_CF", "KW_CL",
+    "KW_BG", "KW_RC", "KW_SP", "KW_BL", "KW_U", "KW_UCW", "KW_UWC",
+    "KW_J", "KW_O", "KW_IF", "AT_LABEL",
 }
 
 
@@ -308,16 +427,8 @@ class Lexer:
                         self.advance()
                     _, pend, _ = self._cur_buf()
                     ident = s2[ident_start:pend]
-                    if ident == "ARY":
-                        return Token("DIR_ARY", off, pend - off, line, col, "#ARY")
-                    if ident == "De":
-                        return Token("DIR_DE", off, pend - off, line, col, "#De")
-                    if ident == "screen":
-                        return Token("DIR_SCREEN", off, pend - off, line, col, "#screen")
-                    if ident == "IUCAT0":
-                        return Token("DIR_IUCAT0", off, pend - off, line, col, "#IUCAT0")
-                    if ident == "IUCAT1":
-                        return Token("DIR_IUCAT1", off, pend - off, line, col, "#IUCAT1")
+                    if ident in HASH_DIRECTIVES:
+                        return Token(HASH_DIRECTIVES[ident], off, pend - off, line, col, f"#{ident}")
                     if self.exp:
                         self.exp[-1][2] = tp
                     else:
@@ -555,12 +666,6 @@ class Compiler:
         scan.line = nxt.line
         scan.col = nxt.col + nxt.length
         depth = 2
-        stmt_toks = {
-            "EQ_ASSIGN", "DIR_SCREEN", "DIR_ARY", "DIR_DE", "KW_CRA", "KW_CR",
-            "KW_DSP", "KW_UH", "KW_UV", "KW_CF", "KW_CL", "KW_BG", "KW_RC", "KW_SP", "KW_BL",
-            "KW_U", "KW_UCW", "KW_UWC",
-            "KW_J", "KW_O", "KW_IF", "AT_LABEL"
-        }
         while depth > 0:
             try:
                 t = scan.next_token()
@@ -583,7 +688,7 @@ class Compiler:
                             return False
                         return True
                     return False
-            elif t.type in stmt_toks:
+            elif t.type in STMT_TOKS:
                 return True
         return False
 
@@ -593,19 +698,9 @@ class Compiler:
             t = scan.next_token()
         except UcatError:
             return False
-        if t.type in (
-            "RPAREN", "DIR_SCREEN", "DIR_ARY", "DIR_DE", "KW_CRA", "KW_CR", "KW_DSP",
-            "KW_UH", "KW_UV", "KW_CF", "KW_CL", "KW_BG", "KW_RC", "KW_SP", "KW_BL",
-            "KW_U", "KW_UCW", "KW_UWC", "KW_J", "KW_O", "KW_IF",
-            "AT_LABEL", "AT_END"
-        ):
+        if t.type in STMT_TOKS or t.type in ("RPAREN", "AT_END"):
             return True
         pdepth = 1
-        stmt_toks = {
-            "EQ_ASSIGN", "KW_J", "DIR_SCREEN", "DIR_ARY", "DIR_DE", "KW_CRA", "KW_CR",
-            "KW_DSP", "KW_UH", "KW_UV", "KW_CF", "KW_CL", "KW_BG", "KW_RC", "KW_SP", "KW_BL",
-            "KW_U", "KW_UCW", "KW_UWC", "KW_O", "KW_IF", "AT_LABEL"
-        }
         while pdepth > 0:
             if t.type == "EOF":
                 return False
@@ -615,7 +710,7 @@ class Compiler:
                 pdepth -= 1
                 if pdepth == 0:
                     break
-            elif t.type in stmt_toks:
+            elif t.type in STMT_TOKS:
                 return True
             try:
                 t = scan.next_token()
@@ -659,7 +754,7 @@ class Compiler:
             self.lex.advance()
         kl, kc = self.lex.line, self.lex.col
         ks = self.lex.pos
-        while self.lex.pos < self.lex.n and is_ident_cont(self.lex.peek()):
+        while self.lex.pos < self.lex.n and not is_space(self.lex.peek()) and self.lex.peek() != ")":
             self.lex.advance()
         kname = self.src[ks:self.lex.pos]
         if not kname:
@@ -676,7 +771,7 @@ class Compiler:
         low = kname.lower()
         if low in KEYS:
             return KEYS[low]
-        if len(kname) == 1 and (is_alpha(kname) or is_digit(kname)):
+        if len(kname) == 1 and 33 <= ord(kname) <= 126:
             return ord(kname.upper())
         if kname.isdigit() and int(kname) <= 255:
             return int(kname)
@@ -738,6 +833,26 @@ class Compiler:
             key = self.parse_iuc_key()
             self.emit_u8(OP_KEY)
             self.emit_u8(key)
+        elif t == "DIR_RAND":
+            self.advance()
+            lp = self.cur
+            self.expect("LPAREN", "UCAT_ERR_SYNTAX", "Expected '(' after #rand")
+            if self.cur.type == "RPAREN":
+                self.emit_u8(OP_PUSH_0)
+            else:
+                self.parse_expr(False, depth + 1)
+            if self.cur.type == "EOF":
+                raise UcatError("UCAT_ERR_UNCLOSED_PAREN", lp.line, lp.col, "Unclosed '(' in #rand")
+            self.expect("RPAREN", "UCAT_ERR_SYNTAX", "Expected ')' after #rand()")
+            self.emit_u8(OP_RAND)
+        elif t in ("DIR_TIME", "DIR_MOUSEX", "DIR_MOUSEY", "DIR_LASTKEY"):
+            kind = {"DIR_TIME": 0, "DIR_MOUSEX": 1, "DIR_MOUSEY": 2, "DIR_LASTKEY": 3}[t]
+            self.advance()
+            if self.cur.type == "LPAREN":
+                self.advance()
+                self.expect("RPAREN", "UCAT_ERR_SYNTAX", "Expected ')'")
+            self.emit_u8(OP_INPUT_VAL)
+            self.emit_u8(kind)
         elif t in ("KW_SI", "KW_CO", "KW_TA", "KW_SQ", "KW_FL", "KW_AB", "KW_R"):
             self.advance()
             if self.cur.type == "LPAREN":
@@ -848,13 +963,7 @@ class Compiler:
             self.emit_u16(0)
             self.patches.append((patch_pc, lid))
 
-    def parse_screen(self) -> None:
-        self.advance()  # #screen
-        self.expect("KW_E", "UCAT_ERR_SYNTAX", "Expected 'E' after #screen")
-        if self.cur.type != "LPAREN":
-            raise UcatError("UCAT_ERR_SYNTAX", self.cur.line, self.cur.col, "Expected '(' after #screen E")
-        lp = self.cur
-        self.rewind(lp.offset + lp.length, lp.line, lp.col + lp.length)
+    def _parse_screen_body(self, lp: Token, is_w: bool) -> None:
         while self.lex.pos < self.lex.n and self.lex.peek() in (" ", "\t"):
             self.lex.advance()
 
@@ -872,15 +981,17 @@ class Compiler:
                     closed = True
                     break
             if not closed:
-                raise UcatError("UCAT_ERR_UNCLOSED_STRING", ql, qc, "Unclosed string in #screen E()")
+                raise UcatError("UCAT_ERR_UNCLOSED_STRING", ql, qc, "Unclosed string literal")
             raw = self.src[ss:self.lex.pos - 1]
             while self.lex.pos < self.lex.n and is_space(self.lex.peek()):
                 self.lex.advance()
             if self.lex.pos >= self.lex.n or self.lex.peek() != ")":
-                raise UcatError("UCAT_ERR_UNCLOSED_PAREN", lp.line, lp.col, "Expected ')' in #screen E()")
+                raise UcatError("UCAT_ERR_UNCLOSED_PAREN", lp.line, lp.col, "Expected ')' after string")
             self.lex.advance()
             soff = self.add_string(raw, True)
-            self.emit_u8(OP_PRINT_STR)
+            self.emit_u8(OP_WPRINT_STR if is_w else OP_PRINT_STR)
+            if is_w:
+                self.emit_u8(0)
             self.emit_u16(soff)
             self.advance()
             return
@@ -894,11 +1005,17 @@ class Compiler:
             elif sc == ")":
                 pdepth -= 1
         if pdepth != 0:
-            raise UcatError("UCAT_ERR_UNCLOSED_PAREN", lp.line, lp.col, "Unclosed '(' in #screen E()")
+            raise UcatError("UCAT_ERR_UNCLOSED_PAREN", lp.line, lp.col, "Unclosed '('")
         raw = self.src[rs:self.lex.pos - 1].rstrip()
         if raw in ("N", "X", "Y", "Z"):
-            self.emit_u8(OP_PRINT_VAR)
-            self.emit_u8({"N": REG_N, "X": REG_X, "Y": REG_Y, "Z": REG_Z}[raw])
+            reg = {"N": REG_N, "X": REG_X, "Y": REG_Y, "Z": REG_Z}[raw]
+            if is_w:
+                self.emit_u8(OP_LOAD_N + reg)
+                self.emit_u8(OP_WPRINT_VAL)
+                self.emit_u8(0)
+            else:
+                self.emit_u8(OP_PRINT_VAR)
+                self.emit_u8(reg)
             self.advance()
             return
         if raw.endswith("]") and "[" in raw:
@@ -910,10 +1027,12 @@ class Compiler:
                 self.advance()
                 self.parse_primary(0)
                 if self.cur.type != "EOF":
-                    raise UcatError("UCAT_ERR_SYNTAX", self.cur.line, self.cur.col, "Bad array expression in #screen E()")
+                    raise UcatError("UCAT_ERR_SYNTAX", self.cur.line, self.cur.col, "Bad array expression in print")
                 self.lex = saved
                 self.next_tok = None
-                self.emit_u8(OP_PRINT_VAL)
+                self.emit_u8(OP_WPRINT_VAL if is_w else OP_PRINT_VAL)
+                if is_w:
+                    self.emit_u8(0)
                 self.advance()
                 return
         if raw in self.aliases:
@@ -923,16 +1042,119 @@ class Compiler:
             self.advance()
             self.parse_expr(False, 0)
             if self.cur.type != "EOF":
-                raise UcatError("UCAT_ERR_SYNTAX", self.cur.line, self.cur.col, "Bad alias in #screen E()")
+                raise UcatError("UCAT_ERR_SYNTAX", self.cur.line, self.cur.col, "Bad alias expression in print")
             self.lex = saved
             self.next_tok = None
-            self.emit_u8(OP_PRINT_VAL)
+            self.emit_u8(OP_WPRINT_VAL if is_w else OP_PRINT_VAL)
+            if is_w:
+                self.emit_u8(0)
             self.advance()
             return
         soff = self.add_string(raw, False)
-        self.emit_u8(OP_PRINT_STR)
+        self.emit_u8(OP_WPRINT_STR if is_w else OP_PRINT_STR)
+        if is_w:
+            self.emit_u8(0)
         self.emit_u16(soff)
         self.advance()
+
+    def parse_screen(self, target: int = 3) -> None:
+        self.advance()  # #screen / #screenti83 / #screenpc
+        self.expect("KW_E", "UCAT_ERR_SYNTAX", "Expected 'E' after #screen")
+        if self.cur.type != "LPAREN":
+            raise UcatError("UCAT_ERR_SYNTAX", self.cur.line, self.cur.col, "Expected '(' after #screen E")
+        if target != 3:
+            self.emit_u8(OP_SCREEN_TARGET)
+            self.emit_u8(target)
+        lp = self.cur
+        self.rewind(lp.offset + lp.length, lp.line, lp.col + lp.length)
+        self._parse_screen_body(lp, is_w=False)
+
+    def parse_w_cmd(self, depth: int) -> None:
+        self.advance()  # #w
+        if self.cur.type == "KW_E":
+            self.advance()
+            if self.cur.type != "LPAREN":
+                raise UcatError("UCAT_ERR_SYNTAX", self.cur.line, self.cur.col, "Expected '(' after #w E")
+            lp = self.cur
+            self.rewind(lp.offset + lp.length, lp.line, lp.col + lp.length)
+            self._parse_screen_body(lp, is_w=True)
+            return
+
+        if self.cur.type != "LPAREN":
+            raise UcatError("UCAT_ERR_SYNTAX", self.cur.line, self.cur.col, "Expected '(' after #w")
+        lp = self.cur
+        lp_pos = lp.offset + lp.length
+        scan = lp_pos
+        pd = 1
+        in_q = False
+        commas = 0
+        while scan < len(self.src) and pd > 0:
+            c = self.src[scan]
+            scan += 1
+            if in_q:
+                if c == "\\" and scan < len(self.src):
+                    scan += 1
+                elif c == '"':
+                    in_q = False
+            else:
+                if c == '"':
+                    in_q = True
+                elif c == "(":
+                    pd += 1
+                elif c == ")":
+                    pd -= 1
+                elif c == "," and pd == 1:
+                    commas += 1
+        if pd != 0:
+            raise UcatError("UCAT_ERR_UNCLOSED_PAREN", lp.line, lp.col, "Unclosed '(' in #w()")
+        if commas == 0:
+            self.rewind(lp_pos, lp.line, lp.col + lp.length)
+            self._parse_screen_body(lp, is_w=True)
+            return
+        if commas != 2:
+            raise UcatError("UCAT_ERR_SYNTAX", lp.line, lp.col, "Expected #w(text) or #w(x, y, text_or_expr)")
+        self.rewind(lp_pos, lp.line, lp.col + lp.length)
+        self.advance()
+        self.parse_expr(False, depth + 1)
+        self.expect("COMMA", "UCAT_ERR_SYNTAX", "Expected ',' after x in #w()")
+        self.parse_expr(False, depth + 1)
+        self.expect("COMMA", "UCAT_ERR_SYNTAX", "Expected ',' after y in #w()")
+        if self.cur.type == "STRING":
+            soff = self.add_string(self.cur.text, True)
+            self.advance()
+            self.expect("RPAREN", "UCAT_ERR_SYNTAX", "Expected ')' after #w(x, y, \"text\")")
+            self.emit_u8(OP_WPRINT_STR)
+            self.emit_u8(1)
+            self.emit_u16(soff)
+        else:
+            self.parse_expr(False, depth + 1)
+            self.expect("RPAREN", "UCAT_ERR_SYNTAX", "Expected ')' after #w(x, y, expr)")
+            self.emit_u8(OP_WPRINT_VAL)
+            self.emit_u8(1)
+
+    def parse_color_cmd(self, depth: int) -> None:
+        self.advance()  # #color
+        lp = self.cur
+        self.expect("LPAREN", "UCAT_ERR_SYNTAX", "Expected '(' after #color")
+        if self.cur.type == "IDENT" and self.peek_next().type == "RPAREN":
+            cname = self.cur.text.lower()
+            if cname not in COLOR_PRESETS:
+                raise UcatError("UCAT_ERR_SYNTAX", self.cur.line, self.cur.col, f"Unknown color name {self.cur.text!r}")
+            r, g, b = COLOR_PRESETS[cname]
+            self.advance()
+            self.expect("RPAREN", "UCAT_ERR_SYNTAX", "Expected ')' after color name")
+            for cval in (r, g, b):
+                self.emit_push_num(float(cval))
+            self.emit_u8(OP_SET_RGB)
+            return
+        for i in range(3):
+            self.parse_expr(False, depth + 1)
+            if i < 2:
+                if self.cur.type == "EOF":
+                    raise UcatError("UCAT_ERR_UNCLOSED_PAREN", lp.line, lp.col, "Unclosed '(' in #color")
+                self.expect("COMMA", "UCAT_ERR_SYNTAX", "Expected ',' between #color RGB values")
+        self.expect("RPAREN", "UCAT_ERR_SYNTAX", "Expected ')' after #color")
+        self.emit_u8(OP_SET_RGB)
 
     def parse_draw_cmd(self, cmd: str) -> None:
         self.advance()
@@ -1147,7 +1369,46 @@ class Compiler:
         elif t == "DIR_DE":
             self.parse_de_decl()
         elif t == "DIR_SCREEN":
-            self.parse_screen()
+            self.parse_screen(3)
+        elif t == "DIR_SCREENTI83":
+            self.parse_screen(1)
+        elif t == "DIR_SCREENPC":
+            self.parse_screen(2)
+        elif t == "DIR_W":
+            self.parse_w_cmd(depth)
+        elif t == "DIR_CLS":
+            self.advance()
+            self.emit_u8(OP_CLS)
+        elif t == "DIR_HALT":
+            self.advance()
+            self.emit_u8(OP_HALT)
+        elif t == "DIR_WAIT":
+            self._parse_ppu_args(OP_UCW, 1, depth)
+        elif t == "DIR_RGB":
+            self._parse_ppu_args(OP_SET_RGB, 3, depth)
+        elif t == "DIR_COLOR":
+            self.parse_color_cmd(depth)
+        elif t == "DIR_LINE":
+            self._parse_ppu_args(OP_LINE, 4, depth)
+        elif t == "DIR_RECT":
+            self._parse_ppu_args(OP_RECT, 4, depth)
+        elif t == "DIR_BOX":
+            self._parse_ppu_args(OP_BOX, 4, depth)
+        elif t in ("DIR_CIRCLE", "DIR_DISC"):
+            filled = 1 if t == "DIR_DISC" else 0
+            self._parse_ppu_args(OP_CIRCLE, 3, depth)
+            self.emit_u8(filled)
+        elif t == "DIR_SFX":
+            self._parse_ppu_args(OP_SOUND, 1, depth)
+            self.emit_u8(0)
+        elif t == "OP_BEEP_KW":
+            self._parse_ppu_args(OP_SOUND, 2, depth)
+            self.emit_u8(1)
+        elif t == "DIR_TONE":
+            self._parse_ppu_args(OP_SOUND, 3, depth)
+            self.emit_u8(2)
+        elif t == "DIR_MUS":
+            self._parse_ppu_args(OP_MUSIC, 1, depth)
         elif t in ("DIR_IUCAT0", "DIR_IUCAT1"):
             irq = 0 if t == "DIR_IUCAT0" else 1
             if self.loop_depth > 0 or self.active_func_id >= 0 or self.active_isr >= 0:
@@ -1267,10 +1528,15 @@ class Compiler:
             self.advance()
             lp = self.cur
             self.expect("LPAREN", "UCAT_ERR_SYNTAX", "Expected '(' after O")
-            self.expect("HASH", "UCAT_ERR_SYNTAX", "Expected '#' command in O()")
-            if self.cur.type != "IDENT":
-                raise UcatError("UCAT_ERR_SYNTAX", self.cur.line, self.cur.col, "Expected command name after '#'")
-            cmd = self.cur.text
+            if self.cur.type == "HASH":
+                self.advance()
+                if self.cur.type != "IDENT":
+                    raise UcatError("UCAT_ERR_SYNTAX", self.cur.line, self.cur.col, "Expected command name after '#'")
+                cmd = self.cur.text
+            elif self.cur.text.startswith("#") and len(self.cur.text) > 1:
+                cmd = self.cur.text[1:]
+            else:
+                raise UcatError("UCAT_ERR_SYNTAX", self.cur.line, self.cur.col, "Expected '#' command in O()")
             sys_id = SYSCALLS.get(cmd.lower(), 0)
             soff = self.add_string(cmd, False)
             self.advance()
@@ -1361,7 +1627,10 @@ class Compiler:
             raise UcatError("UCAT_ERR_UNMATCHED_PAREN", self.cur.line, self.cur.col, "Unmatched ')'")
         elif t == "RBRACK":
             raise UcatError("UCAT_ERR_UNMATCHED_PAREN", self.cur.line, self.cur.col, "Unmatched ']'")
-        elif t in ("KW_V", "KW_IUC", "KW_SI", "KW_CO", "KW_TA", "KW_SQ", "KW_FL", "KW_AB", "KW_R", "MINUS", "NUM"):
+        elif t in (
+            "KW_V", "KW_IUC", "DIR_RAND", "DIR_TIME", "DIR_MOUSEX", "DIR_MOUSEY",
+            "DIR_LASTKEY", "KW_SI", "KW_CO", "KW_TA", "KW_SQ", "KW_FL", "KW_AB", "KW_R", "MINUS", "NUM"
+        ):
             self.parse_expr(True, depth + 1)
             if self.cur.type in ("KW_E", "KW_IF"):
                 self.parse_cond_suffix(depth)
@@ -1442,7 +1711,10 @@ def disassemble_ucat(prog: UcatProgram) -> str:
             val = struct.unpack("<f", code[npc:npc + 4])[0]
             arg = f" {val:g}"
             npc += 4
-        elif op in (OP_ARY_LOAD, OP_ARY_STORE, OP_ARY_LOAD2D, OP_ARY_STORE2D, OP_CR_BLOCK, OP_KEY, OP_PRINT_VAR):
+        elif op in (
+            OP_ARY_LOAD, OP_ARY_STORE, OP_ARY_LOAD2D, OP_ARY_STORE2D, OP_CR_BLOCK, OP_KEY, OP_PRINT_VAR,
+            OP_SCREEN_TARGET, OP_WPRINT_VAL, OP_CIRCLE, OP_SOUND, OP_INPUT_VAL
+        ):
             b = code[npc] if npc < len(code) else 0
             if op == OP_PRINT_VAR:
                 arg = " " + ["N", "X", "Y", "Z"][b & 3]
@@ -1450,9 +1722,18 @@ def disassemble_ucat(prog: UcatProgram) -> str:
                 arg = f" {prog.arrays[b].name} (#{b})"
             elif op == OP_CR_BLOCK and b < len(prog.labels):
                 arg = f" @{prog.labels[b].name}"
+            elif op == OP_SCREEN_TARGET:
+                arg = " " + {1: "TI-83", 2: "PC", 3: "BOTH"}.get(b, str(b))
             else:
                 arg = f" {b}"
             npc += 1
+        elif op == OP_WPRINT_STR and npc + 3 <= len(code):
+            hxy = code[npc]
+            u16 = struct.unpack("<H", code[npc + 1:npc + 3])[0]
+            end = prog.string_bytes.find(b"\x00", u16)
+            s = prog.string_bytes[u16:end].decode("utf-8", errors="replace")
+            arg = f" xy={hxy} {s!r}"
+            npc += 3
         elif op == OP_RAYCAST and npc + 2 <= len(code):
             mid, zid = code[npc], code[npc + 1]
             mname = prog.arrays[mid].name if mid < len(prog.arrays) else f"#{mid}"
@@ -1493,6 +1774,16 @@ class UcatVM:
         self.pc = 0
         self.last_x = 0
         self.last_y = 0
+        self.text_x = 2
+        self.text_y = 2
+        self.mouse_x = 0
+        self.mouse_y = 0
+        self.last_key = 0
+        self.screen_target = 3
+        self.draw_rgb = (255, 255, 255)
+        self.pc_rgb_mode = False
+        self.rgb_fb = None
+        self.display_rgb_fb = None
         self.fb = bytearray((UCAT_DISP_W * UCAT_DISP_H + 7) // 8)
         self.display_fb = bytearray(len(self.fb))
         self.color_mode = False
@@ -1518,7 +1809,12 @@ class UcatVM:
         self.latched_keys = [False] * 256
         self.now_ms_fn = lambda: int(time.monotonic() * 1000)
         self.sleep_ms_fn = None
+        self.start_ms = self.now_ms_fn()
+        self.rng_state = 0x13579BDF
         self.logs: List[str] = []
+        self.log_targets: List[int] = []
+        self.audio_events: List[Tuple] = []
+        self.music_track: Optional[int] = None
         self.syscalls: List[str] = []
         self.frames = 0
         self.wait_remaining_ms = 0
@@ -1533,6 +1829,13 @@ class UcatVM:
             idx = y * UCAT_DISP_W + x
             return (buf[idx >> 3] >> (idx & 7)) & 1
         return 0
+
+    def _ensure_pc_rgb(self) -> None:
+        self._ensure_color()
+        if self.rgb_fb is None:
+            self.rgb_fb = self._pack.PLAYPAL_RGB[self.cfb].copy()
+            self.display_rgb_fb = self.rgb_fb.copy()
+        self.pc_rgb_mode = True
 
     def _set_pixel(self, x: int, y: int) -> None:
         if self.color_mode:
@@ -1552,10 +1855,132 @@ class UcatVM:
                 return
             if 0 <= x < UCAT_DISP_CW and 0 <= y < UCAT_DISP_CH:
                 self.cfb[y, x] = self.draw_color
+                if self.pc_rgb_mode and self.rgb_fb is not None:
+                    self.rgb_fb[y, x] = self.draw_rgb
             return
         if 0 <= x < UCAT_DISP_W and 0 <= y < UCAT_DISP_H:
             idx = y * UCAT_DISP_W + x
             self.fb[idx >> 3] |= 1 << (idx & 7)
+
+    def _draw_hline(self, x0: int, x1: int, y: int) -> None:
+        if x0 > x1:
+            x0, x1 = x1, x0
+        if self.color_mode and not self.hd_mode:
+            self._ensure_color()
+            if 0 <= y < UCAT_DISP_CH:
+                cx0 = max(0, x0)
+                cx1 = min(UCAT_DISP_CW - 1, x1)
+                if cx0 <= cx1:
+                    self.cfb[y, cx0:cx1 + 1] = self.draw_color
+                    if self.pc_rgb_mode and self.rgb_fb is not None:
+                        self.rgb_fb[y, cx0:cx1 + 1] = self.draw_rgb
+            return
+        for x in range(x0, x1 + 1):
+            self._set_pixel(x, y)
+
+    def _draw_line(self, x0: int, y0: int, x1: int, y1: int) -> None:
+        dx = abs(x1 - x0)
+        dy = abs(y1 - y0)
+        sx = 1 if x0 < x1 else -1
+        sy = 1 if y0 < y1 else -1
+        err = dx - dy
+        while True:
+            self._set_pixel(x0, y0)
+            if x0 == x1 and y0 == y1:
+                break
+            e2 = err * 2
+            if e2 > -dy:
+                err -= dy
+                x0 += sx
+            if e2 < dx:
+                err += dx
+                y0 += sy
+
+    def _draw_rect(self, x: int, y: int, w: int, h: int) -> None:
+        if w <= 0 or h <= 0:
+            return
+        for row in range(h):
+            self._draw_hline(x, x + w - 1, y + row)
+
+    def _draw_box(self, x: int, y: int, w: int, h: int) -> None:
+        if w <= 0 or h <= 0:
+            return
+        x2, y2 = x + w - 1, y + h - 1
+        self._draw_hline(x, x2, y)
+        self._draw_hline(x, x2, y2)
+        for py in range(y, y2 + 1):
+            self._set_pixel(x, py)
+            self._set_pixel(x2, py)
+
+    def _draw_circle(self, cx: int, cy: int, r: int, filled: bool) -> None:
+        if r < 0:
+            return
+        x, y, err = r, 0, 1 - r
+        while x >= y:
+            if filled:
+                self._draw_hline(cx - x, cx + x, cy + y)
+                self._draw_hline(cx - x, cx + x, cy - y)
+                self._draw_hline(cx - y, cx + y, cy + x)
+                self._draw_hline(cx - y, cx + y, cy - x)
+            else:
+                for px, py in (
+                    (cx + x, cy + y), (cx - x, cy + y), (cx + x, cy - y), (cx - x, cy - y),
+                    (cx + y, cy + x), (cx - y, cy + x), (cx + y, cy - x), (cx - y, cy - x),
+                ):
+                    self._set_pixel(px, py)
+            y += 1
+            if err < 0:
+                err += 2 * y + 1
+            else:
+                x -= 1
+                err += 2 * (y - x + 1)
+
+    def _draw_text(self, sx: int, sy: int, text: str, advance_cursor: bool) -> None:
+        max_w = UCAT_DISP_CW if self.color_mode else UCAT_DISP_W
+        max_h = UCAT_DISP_CH if self.color_mode else UCAT_DISP_H
+        cx, cy = sx, sy
+        for ch in text:
+            if ch == "\n" or cx + 5 > max_w:
+                cx = 2
+                cy += 8
+                if ch == "\n":
+                    continue
+            if cy + 7 > max_h:
+                cy = 2
+            oc = ord(ch.upper()) if "a" <= ch <= "z" else ord(ch)
+            if 32 <= oc <= 95:
+                gl = FONT_5X7[oc - 32]
+                for c_i in range(5):
+                    bits = gl[c_i]
+                    for r_i in range(7):
+                        if (bits >> r_i) & 1:
+                            self._set_pixel(cx + c_i, cy + r_i)
+            cx += 6
+        if advance_cursor:
+            self.text_x = 2
+            self.text_y = cy + 8
+            if self.text_y + 7 > max_h:
+                self.text_y = 2
+
+    def _set_rgb_color(self, r: int, g: int, b: int) -> None:
+        r = max(0, min(255, r))
+        g = max(0, min(255, g))
+        b = max(0, min(255, b))
+        self.color_mode = True
+        self._ensure_pc_rgb()
+        self.draw_rgb = (r, g, b)
+        pal = self._pack.PLAYPAL_RGB[:255].astype(self._np.int32)
+        d = ((pal[:, 0] - r) ** 2) + ((pal[:, 1] - g) ** 2) + ((pal[:, 2] - b) ** 2)
+        self.draw_color = int(self._np.argmin(d))
+
+    @staticmethod
+    def _fmt_num(v: float) -> str:
+        return str(int(v)) if float(int(v)) == v else f"{v:g}"
+
+    def _log_screen(self, msg: str) -> None:
+        self.logs.append(msg)
+        self.log_targets.append(self.screen_target)
+        self.screen_target = 3
 
     def set_hd_mode(self, enabled: bool) -> None:
         enabled = bool(enabled)
@@ -2037,10 +2462,15 @@ class UcatVM:
                 self.regs = [0.0, 0.0, 0.0, 0.0]
                 self.last_x = 0
                 self.last_y = 0
+                self.text_x = 2
+                self.text_y = 2
                 self.fb[:] = b"\x00" * len(self.fb)
                 self.color_mode = False
+                self.pc_rgb_mode = False
                 if self.cfb is not None:
                     self.cfb.fill(0)
+                if self.rgb_fb is not None:
+                    self.rgb_fb.fill(0)
             elif op == OP_CR_BLOCK:
                 lid = code[self.pc]
                 self.pc += 1
@@ -2119,15 +2549,13 @@ class UcatVM:
             elif op == OP_PRINT_STR:
                 soff = struct.unpack("<H", code[self.pc:self.pc + 2])[0]
                 self.pc += 2
-                self.logs.append(self._read_str(soff))
+                self._log_screen(self._read_str(soff))
             elif op == OP_PRINT_VAR:
                 rid = code[self.pc]
                 self.pc += 1
-                v = self.regs[rid]
-                self.logs.append(str(int(v)) if float(int(v)) == v else f"{v:g}")
+                self._log_screen(self._fmt_num(self.regs[rid]))
             elif op == OP_PRINT_VAL:
-                v = self.stack.pop()
-                self.logs.append(str(int(v)) if float(int(v)) == v else f"{v:g}")
+                self._log_screen(self._fmt_num(self.stack.pop()))
             elif op == OP_DSP:
                 py, px = int(self.stack.pop()), int(self.stack.pop())
                 self._set_pixel(px, py)
@@ -2149,9 +2577,13 @@ class UcatVM:
                 self.color_mode = True
                 self._ensure_color()
                 self.cfb.fill(cf)
+                if self.pc_rgb_mode and self.rgb_fb is not None:
+                    self.rgb_fb[:, :] = self._pack.PLAYPAL_RGB[cf]
             elif op == OP_SET_COLOR:
                 self.color_mode = True
                 self.draw_color = int(self.stack.pop()) & 0xFF
+                self._ensure_color()
+                self.draw_rgb = tuple(int(c) for c in self._pack.PLAYPAL_RGB[self.draw_color])
             elif op == OP_BG:
                 tint = int(self.stack.pop())
                 mode = int(self.stack.pop())
@@ -2181,6 +2613,8 @@ class UcatVM:
             elif op == OP_DISPLAY_UNTIL:
                 if self.color_mode and self.cfb is not None:
                     self._np.copyto(self.display_cfb, self.cfb)
+                    if self.pc_rgb_mode and self.rgb_fb is not None and self.display_rgb_fb is not None:
+                        self._np.copyto(self.display_rgb_fb, self.rgb_fb)
                 else:
                     self.display_fb[:] = self.fb
                 self.frames += 1
@@ -2212,8 +2646,19 @@ class UcatVM:
             elif op == OP_KEY:
                 kid = code[self.pc]
                 self.pc += 1
-                pressed = self.keys[kid] or self.latched_keys[kid]
-                self.latched_keys[kid] = False
+                if kid == 255:
+                    pressed = False
+                    for kidx in range(1, 255):
+                        if self.keys[kidx] or self.latched_keys[kidx]:
+                            self.latched_keys[kidx] = False
+                            self.last_key = kidx
+                            pressed = True
+                            break
+                else:
+                    pressed = self.keys[kid] or self.latched_keys[kid]
+                    self.latched_keys[kid] = False
+                    if pressed:
+                        self.last_key = kid
                 self.stack.append(1.0 if pressed else 0.0)
             elif op == OP_JMP:
                 self.pc = struct.unpack("<H", code[self.pc:self.pc + 2])[0]
@@ -2244,7 +2689,103 @@ class UcatVM:
                 soff = struct.unpack("<H", code[self.pc + 1:self.pc + 3])[0]
                 self.pc += 3
                 cmd = self._read_str(soff)
+                if sid == SYSCALLS.get("pwm"):
+                    self.audio_events.append(("sfx", int(self.regs[0])))
+                elif sid == SYSCALLS.get("mus"):
+                    self.music_track = int(self.regs[0])
+                    self.audio_events.append(("mus", self.music_track))
                 self.syscalls.append(f"O(#{cmd}) [id={sid}] N={self.regs[0]:g} X={self.regs[1]:g} Y={self.regs[2]:g} Z={self.regs[3]:g}")
+            elif op == OP_SCREEN_TARGET:
+                self.screen_target = code[self.pc]
+                self.pc += 1
+            elif op == OP_CLS:
+                self.text_x = 2
+                self.text_y = 2
+                self.last_x = 0
+                self.last_y = 0
+                self.fb[:] = b"\x00" * len(self.fb)
+                if self.color_mode and self.cfb is not None:
+                    self.cfb.fill(0)
+                    if self.pc_rgb_mode and self.rgb_fb is not None:
+                        self.rgb_fb.fill(0)
+            elif op == OP_SET_RGB:
+                b_c, g_c, r_c = int(self.stack.pop()), int(self.stack.pop()), int(self.stack.pop())
+                self._set_rgb_color(r_c, g_c, b_c)
+            elif op == OP_WPRINT_STR:
+                hxy = code[self.pc]
+                soff = struct.unpack("<H", code[self.pc + 1:self.pc + 3])[0]
+                self.pc += 3
+                wx, wy = (int(self.stack.pop()), int(self.stack.pop())) if hxy else (self.text_y, self.text_x)
+                # Note stack order when hxy=1: first pop=y, second pop=x
+                if hxy:
+                    wy, wx = wx, wy
+                self._draw_text(wx, wy, self._read_str(soff), not bool(hxy))
+            elif op == OP_WPRINT_VAL:
+                hxy = code[self.pc]
+                self.pc += 1
+                val = self.stack.pop()
+                if hxy:
+                    wy, wx = int(self.stack.pop()), int(self.stack.pop())
+                else:
+                    wx, wy = self.text_x, self.text_y
+                self._draw_text(wx, wy, self._fmt_num(val), not bool(hxy))
+            elif op == OP_LINE:
+                y1, x1, y0, x0 = int(self.stack.pop()), int(self.stack.pop()), int(self.stack.pop()), int(self.stack.pop())
+                self._draw_line(x0, y0, x1, y1)
+                self.last_x, self.last_y = x1, y1
+            elif op == OP_RECT:
+                h, w, y, x = int(self.stack.pop()), int(self.stack.pop()), int(self.stack.pop()), int(self.stack.pop())
+                self._draw_rect(x, y, w, h)
+            elif op == OP_BOX:
+                h, w, y, x = int(self.stack.pop()), int(self.stack.pop()), int(self.stack.pop()), int(self.stack.pop())
+                self._draw_box(x, y, w, h)
+            elif op == OP_CIRCLE:
+                filled = bool(code[self.pc])
+                self.pc += 1
+                r, cy, cx = int(self.stack.pop()), int(self.stack.pop()), int(self.stack.pop())
+                self._draw_circle(cx, cy, r, filled)
+            elif op == OP_SOUND:
+                mode = code[self.pc]
+                self.pc += 1
+                if mode == 0:
+                    sid = int(self.stack.pop())
+                    self.audio_events.append(("sfx", sid))
+                    self.syscalls.append(f"#sfx({sid})")
+                elif mode == 1:
+                    ms, freq = float(self.stack.pop()), float(self.stack.pop())
+                    self.audio_events.append(("tone", freq, ms, 0))
+                    self.syscalls.append(f"#beep({freq:g}, {ms:g})")
+                else:
+                    wv, ms, freq = int(self.stack.pop()), float(self.stack.pop()), float(self.stack.pop())
+                    self.audio_events.append(("tone", freq, ms, wv))
+                    self.syscalls.append(f"#tone({freq:g}, {ms:g}, w={wv})")
+            elif op == OP_MUSIC:
+                tid = int(self.stack.pop())
+                self.music_track = tid
+                self.audio_events.append(("mus", tid))
+                self.syscalls.append(f"#mus({tid})")
+            elif op == OP_RAND:
+                mx = self.stack.pop()
+                rv = self.rng_state or 0x13579BDF
+                rv ^= (rv << 13) & 0xFFFFFFFF
+                rv ^= (rv >> 17) & 0xFFFFFFFF
+                rv ^= (rv << 5) & 0xFFFFFFFF
+                self.rng_state = rv
+                if mx >= 1.0:
+                    self.stack.append(float(rv % int(mx)))
+                else:
+                    self.stack.append(f32((rv & 0xFFFF) / 65536.0))
+            elif op == OP_INPUT_VAL:
+                kind = code[self.pc]
+                self.pc += 1
+                if kind == 0:
+                    self.stack.append(f32(max(0, self.now_ms_fn() - self.start_ms)))
+                elif kind == 1:
+                    self.stack.append(float(self.mouse_x))
+                elif kind == 2:
+                    self.stack.append(float(self.mouse_y))
+                else:
+                    self.stack.append(float(self.last_key))
             else:
                 self.last_err = "UCAT_ERR_SYNTAX"
                 return self.last_err
@@ -2434,8 +2975,209 @@ def run_self_tests() -> int:
     assert c_vm.run(100, yield_on_frame=True) == "FRAME"
     assert c_vm.color_mode and int(c_vm.display_cfb[0, 0]) == 200 and int(c_vm.display_cfb[10, 15]) == 4
 
+    # 5. UCAT v4 Screen routing, #w bitmap text, geometry, true RGB colors, sound & full keyboard
+    v4_prog = compile_ucat("""
+        #screenti83 E(TI ONLY)
+        #screenpc E(PC ONLY)
+        #screen E(BOTH TARGETS)
+        #cls
+        #color(cyan)
+        #rgb(255, 100, 50)
+        #rect(4, 4, 20, 12)
+        #box(2, 2, 24, 16)
+        #line(0, 0, 40, 20)
+        #circle(60, 25, 8)
+        #disc(80, 25, 6)
+        #w("UCAT V4")
+        #w(10, 40, V(77))
+        #sfx(1)
+        #beep(440, 30)
+        #tone(880, 30, 2)
+        #mus(6)
+        N = #rand(10)
+        X = #time
+        Y = #mousex W #mousey
+        IUC(Shift) If( Z = V(9) )
+        IUC(Any)   If( Z = Z W V(1) )
+        Z = Z W #lastkey
+        U
+        #halt
+    """)
+    v4_vm = UcatVM(v4_prog)
+    v4_vm.mouse_x = 12
+    v4_vm.mouse_y = 18
+    v4_vm.keys[KEYS["shift"]] = True
+    assert v4_vm.run(2000, yield_on_frame=True) in ("FRAME", "OK")
+    assert v4_vm.run(2000, yield_on_frame=False) == "OK"
+    assert v4_vm.logs == ["TI ONLY", "PC ONLY", "BOTH TARGETS"]
+    assert v4_vm.log_targets == [1, 2, 3]
+    assert v4_vm.pc_rgb_mode and v4_vm.display_rgb_fb is not None
+    assert tuple(int(c) for c in v4_vm.display_rgb_fb[8, 10]) == (255, 100, 50)
+    assert v4_vm.regs[REG_Y] == 30.0
+    assert v4_vm.regs[REG_Z] == 10.0 + KEYS["shift"]
+    assert len(v4_vm.audio_events) == 4 and v4_vm.music_track == 6
+
     print(f"ALL SELF-TESTS PASSED! (Snake: {len(snake_prog.code)}B, Doom: {len(doom_prog.code)}B, labels: {len(doom_prog.labels)})")
     return 0
+
+
+class UcatAudioEngine:
+    """Zero-dependency retro synth, SFX & looping chiptune/music engine (Windows winsound + PCM WAV)."""
+
+    SFX_NAMES = {
+        1: "Laser Zap", 2: "Coin / Pickup", 3: "Jump Slide", 4: "Explosion",
+        5: "Hit / Crunch", 6: "Powerup", 7: "Victory Fanfare", 8: "Menu Blip",
+    }
+
+    def __init__(self, enabled: bool = True):
+        self.enabled = bool(enabled) and (winsound is not None)
+        self.muted = False
+        self._sfx_cache: Dict[int, bytes] = {}
+        self._mus_stop = threading.Event()
+        self._mus_thread: Optional[threading.Thread] = None
+        self._cur_track = 0
+
+    @staticmethod
+    def _synth_wav(duration_ms: float, fn, rate: int = 22050) -> bytes:
+        n_samples = max(160, int(rate * max(10.0, min(duration_ms, 2500.0)) / 1000.0))
+        pcm = bytearray(n_samples * 2)
+        fade_len = max(1, min(n_samples // 6, int(rate * 0.015)))
+        for i in range(n_samples):
+            t = i / rate
+            val = fn(i, t, n_samples)
+            env = 1.0
+            if i < int(rate * 0.004):
+                env = i / max(1, int(rate * 0.004))
+            elif i > n_samples - fade_len:
+                env = max(0.0, (n_samples - i) / fade_len)
+            sample = max(-32767, min(32767, int(val * env * 14000)))
+            struct.pack_into("<h", pcm, i * 2, sample)
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(rate)
+            wf.writeframes(bytes(pcm))
+        return buf.getvalue()
+
+    @staticmethod
+    def _wave_sample(phase: float, wave_type: int, idx: int) -> float:
+        p = phase % 1.0
+        if wave_type == 0:  # Square
+            return 0.7 if p < 0.5 else -0.7
+        if wave_type == 1:  # Sawtooth
+            return 1.6 * p - 0.8
+        if wave_type == 2:  # Triangle
+            return 4.0 * p - 1.0 if p < 0.5 else 3.0 - 4.0 * p
+        if wave_type == 3:  # Sine
+            return math.sin(2.0 * math.pi * p)
+        # White / LFSR chip noise
+        x = ((idx * 1103515245 + 12345) >> 16) & 0x7FFF
+        return (x / 16384.0) - 1.0
+
+    def build_sfx(self, sfx_id: int) -> bytes:
+        if sfx_id in self._sfx_cache:
+            return self._sfx_cache[sfx_id]
+
+        def gen_fn(i: int, t: float, total: int) -> float:
+            prog = i / max(1, total)
+            if sfx_id == 1:  # Laser
+                f = 980.0 - 720.0 * prog
+                return self._wave_sample(t * f, 1, i)
+            if sfx_id == 2:  # Coin / Pickup
+                f = 988.0 if prog < 0.35 else 1318.5
+                return self._wave_sample(t * f, 0, i)
+            if sfx_id == 3:  # Jump
+                f = 240.0 + 420.0 * prog
+                return self._wave_sample(t * f, 0, i)
+            if sfx_id == 4:  # Explosion
+                return self._wave_sample(t * 70.0, 4, i // 3) * (1.0 - 0.65 * prog)
+            if sfx_id == 5:  # Hit
+                return self._wave_sample(t * 140.0, 4, i // 2) * (1.0 - prog)
+            if sfx_id == 6:  # Powerup arpeggio
+                notes = (523.25, 659.25, 783.99, 1046.5)
+                f = notes[min(3, int(prog * 4))]
+                return self._wave_sample(t * f, 2, i)
+            if sfx_id == 7:  # Fanfare
+                notes = (523.25, 659.25, 783.99, 1046.5, 1318.5)
+                f = notes[min(4, int(prog * 5))]
+                return self._wave_sample(t * f, 0, i)
+            return self._wave_sample(t * 680.0, 2, i)
+
+        dur_map = {1: 110, 2: 140, 3: 130, 4: 260, 5: 100, 6: 240, 7: 360, 8: 75}
+        data = self._synth_wav(dur_map.get(sfx_id, 110), gen_fn)
+        self._sfx_cache[sfx_id] = data
+        return data
+
+    def _play_wav_bytes(self, data: bytes) -> None:
+        if not self.enabled or self.muted or winsound is None:
+            return
+        try:
+            winsound.PlaySound(data, winsound.SND_MEMORY | winsound.SND_ASYNC)
+        except Exception:
+            pass
+
+    def play_sfx(self, sfx_id: int) -> None:
+        self._play_wav_bytes(self.build_sfx(int(sfx_id)))
+
+    def play_tone(self, freq: float, ms: float, wave_type: int = 0) -> None:
+        freq = max(40.0, min(4000.0, float(freq)))
+        ms = max(15.0, min(1500.0, float(ms)))
+        wv = int(wave_type) % 5
+        data = self._synth_wav(ms, lambda i, t, _n: self._wave_sample(t * freq, wv, i))
+        self._play_wav_bytes(data)
+
+    def play_music(self, track_id: int) -> None:
+        tid = int(track_id)
+        if tid <= 0:
+            self.stop_music()
+            return
+        if tid == self._cur_track and self._mus_thread and self._mus_thread.is_alive():
+            return
+        self.stop_music()
+        self._cur_track = tid
+        if not self.enabled or self.muted:
+            return
+        self._mus_stop.clear()
+        scales = {
+            1: (164.81, 196.00, 220.00, 246.94, 329.63),  # E-Phrygian heavy
+            2: (261.63, 329.63, 392.00, 523.25),          # Arcade bright
+            3: (220.00, 261.63, 293.66, 329.63, 392.00),  # Minor synth
+        }
+        seq = scales.get(((tid - 1) % 3) + 1)
+
+        def _loop() -> None:
+            step = 0
+            while not self._mus_stop.wait(0.24):
+                if self.muted or not self.enabled:
+                    continue
+                f = seq[step % len(seq)]
+                wav = self._synth_wav(160, lambda i, t, _n, fr=f: 0.45 * self._wave_sample(t * fr, 2, i))
+                self._play_wav_bytes(wav)
+                step += 1
+
+        self._mus_thread = threading.Thread(target=_loop, name="UCATChiptune", daemon=True)
+        self._mus_thread.start()
+
+    def handle_vm_audio(self, vm: "UcatVM") -> None:
+        while vm.audio_events:
+            ev = vm.audio_events.pop(0)
+            kind = ev[0]
+            if kind == "sfx":
+                self.play_sfx(ev[1])
+            elif kind == "tone":
+                self.play_tone(ev[1], ev[2], ev[3])
+            elif kind == "mus":
+                self.play_music(ev[1])
+
+    def stop_music(self) -> None:
+        self._mus_stop.set()
+        self._cur_track = 0
+        if winsound is not None:
+            try:
+                winsound.PlaySound(None, winsound.SND_PURGE)
+            except Exception:
+                pass
 
 
 # ---------------------------------------------------------------------------

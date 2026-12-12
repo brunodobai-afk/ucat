@@ -35,10 +35,11 @@ jobs:
           python ucat_studio.py --verify examples/snake_ti83ce.ucat --strict
           python ucat_studio.py --verify examples/doom_ti83ce.ucat --strict
 
-      - name: Verify C Snapshot Header Exporter
+      - name: Verify C Snapshot Header Exporter & Game Studio Headless Logic
         run: |
           python ucat_studio.py --export-c examples/snake_ti83ce.ucat -o /tmp/snake_snap.h
           head -n 20 /tmp/snake_snap.h
+          python -c "import ucat_studio as s, ucat_game_studio as g, ucat_tester as u; assert any(x[0]=='screenti83' for x in s.suggest_corrector_items('#screen')[1]); assert s.compute_autofix('#screen(HI)', u.UcatError('UCAT_ERR_SYNTAX',1,8,'E')); assert all(s.verify_ucat_program(src).ok for src in g.GAME_TEMPLATES.values()); assert len(u.UcatAudioEngine(enabled=False).build_sfx(1)) > 44"
 
       - name: Run Headless PC Doom Smoke Tests (HD & Retro)
         run: |

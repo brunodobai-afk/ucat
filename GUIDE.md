@@ -22,9 +22,16 @@
 
 ## 1. Getting Started & Running `UCATStudio.exe` (Windows SmartScreen Note)
 
-### Option A: Standalone Windows Executable (`UCATStudio.exe`)
-1. Download **`UCATStudio.exe`** from the **[GitHub Releases](https://github.com/brunodobai-afk/ucat/releases)** page.
-2. Double-click `UCATStudio.exe` — no Python installation required. It launches with the **Big-U Pixel Cat** icon, deep OLED dark theme, strict two-pass verifier, built-in `(TI-83 Premium CE Emulator)`, and bundled `Snake` & `DOOM E1M1` examples.
+### Option A: Standalone Windows Executables (`UCATStudio.exe` & `UCATGameStudio.exe`)
+1. Download **`UCATStudio.exe`** (dual PC + TI-83 CE IDE) or **`UCATGameStudio.exe`** (dedicated PC 2D/3D Game Studio) from **[GitHub Releases](https://github.com/brunodobai-afk/ucat/releases)** (or click **`Update`** inside either app).
+2. Double-click either `.exe` — no Python installation required.
+
+### Option B: Launch from Source
+```powershell
+pip install pillow numpy
+python ucat_studio.py       # Dual PC + TI-83 Studio
+python ucat_game_studio.py  # Dedicated PC Game Studio
+```
 
 > [!NOTE]
 > **Windows Defender SmartScreen Warning ("Windows protected your PC"):**
@@ -66,7 +73,14 @@ In UCAT, `#` is **never** a comment (comments use `_..._`). `#` is exclusively t
 
 | Syntax | Purpose | Example |
 | --- | --- | --- |
-| **`#screen E(...)`** | Print text or values to the screen console / TI-83 CE status banner | `#screen E(SCORE:)` or `#screen E(X)` |
+| **`#screen E(...)`** | Print to BOTH PC and TI-83 screens | `#screen E(HELLO)` |
+| **`#screenti83 E(...)`** | Print EXCLUSIVELY on TI-83 CE screen | `#screenti83 E(TI ONLY)` |
+| **`#screenpc E(...)`** | Print EXCLUSIVELY on PC screen | `#screenpc E(PC ONLY)` |
+| **`#w(...)` / `#w(x, y, ...)`** | Write 5x7 bitmap text or numbers directly onto pixels | `#w(10, 20, "HI")` |
+| **`#cls` / `#rgb` / `#color`** | Clear graphics only (`#cls`), set True RGB (`#rgb(r,g,b)` / `#color(cyan)`) | `#color(gold)` |
+| **`#rect` / `#box` / `#line` / `#circle` / `#disc`** | Shapes: filled rect, outline box, Bresenham line, circle, filled disc | `#disc(80, 60, 8)` |
+| **`#sfx` / `#beep` / `#tone` / `#mus`** | Synth audio FX (`1..8`), waves (`0..4`), and chiptune/MIDI music | `#sfx(1)` / `#mus(2)` |
+| **`#rand` / `#time` / `#mousex` / `#mousey` / `#lastkey`** | PRNG, millisecond timer, mouse pointer X/Y, last key code | `X = #rand(100)` |
 | **`#ARY(name) X=V(w) Y=V(h)`** | Allocate a static 1D or 2D array | `#ARY(map) X=V(22) Y=V(22)` |
 | **`#De(alias, expr)`** | Compile-time macro alias (0 bytes runtime RAM) | `#De(px, state[0])` |
 | **`#IUCAT0` / `#IUCAT1`** | Hardware interrupt vector 0 or 1 | `#IUCAT0 ... @end` |
@@ -236,8 +250,9 @@ IUC(Clear)   E  J(restart)
 - **`UCW(ms)`** — *Until Clock Wait.* Sleeps `ms` milliseconds while slicing into `<= 10 ms` intervals so pending `UWC` timers and `#IUCAT0`/`#IUCAT1` interrupts fire promptly.
 - **`UWC(ms) E J(name)`** — *Until Wait Clock.* Schedules a non-blocking timer that calls `@name` (if subroutine) or jumps to `@name` (if label) after `ms` milliseconds (`UCAT_MAX_TIMERS = 8`).
 - **`IUC(Key)`** — Evaluates to `1.0` if `Key` is currently held or latched since last check, else `0.0`:
-  - **Named keys:** `Up`, `Down`, `Left`, `Right`, `Enter`, `Space`, `Esc`, `Back`, `Clear`, `2nd`, `Alpha`, `Mode`, `Del`, `F1`, `F2`, `F3`, `F4`
-  - **Alphanumeric keys:** Single letters `A`–`Z` and digits `0`–`9` (e.g., `IUC(W)`, `IUC(1)`, `IUC(M)`)
+  - **Named keys:** `Up`, `Down`, `Left`, `Right`, `Enter` (`Return`), `Space`, `Esc` (`Escape`), `Back` (`Backspace`), `Clear`, `2nd`, `Alpha`, `Mode`, `Del` (`Delete`), `Shift`, `Ctrl` (`Control`), `Alt`, `Tab`, `Caps` (`CapsLock`), `Ins` (`Insert`), `Home`, `End`, `PgUp` (`PageUp`), `PgDn` (`PageDown`), `Click` (`MouseLeft`), `RClick` (`MouseRight`), `Any` (triggers if *any* key is pressed!), `F1`..`F12`
+  - **Punctuation & Alphanumeric:** `A`–`Z`, `0`–`9`, symbols (`Plus`, `Minus`, `Comma`, `Period`, `Slash`, `Equal`, `Semi`, or single chars `+`, `-`, etc.)
+  - **Pointer & Key State:** `#mousex`, `#mousey` (canvas coordinates) and `#lastkey` (key code of last pressed key).
 - **`#IUCAT0` / `#IUCAT1`** — Two hardware interrupt vectors:
   - Inline ISR: `#IUCAT0 ... @end`
   - Handler reference: `#IUCAT0 J(my_handler)` (validates that `@my_handler` exists)
@@ -285,7 +300,9 @@ Pass 1 parses syntax, collects all `#ARY`, `#De`, `@name`/`@end`, validates bala
 ## 4. UCAT Studio IDE, Strict Verifier & CLI Reference
 
 ### UCAT Studio UI Panels
-- **Code Editor (Left):** Live syntax highlighting for `#directives`, `@labels`, `(( loops ))`, `_comments_`, registers `N/X/Y/Z`, and red error-line highlighting with line/column jump-to-error.
+- **Code Editor (Left) + Live Corrector Bar:** Live syntax highlighting, red error highlighting, plus a live **`Corrector`** bar (type `#screen` to pick **`screenti83`** / **`screenpc`**, or click `IUC(...)` keys / `#color` swatches / 1-click **`Fix: ...`** auto-repairs).
+- **`Update` & `Sound` Header Buttons:** Click **`Update`** to check GitHub Releases and download the newest `UCATStudio.exe` / `UCATGameStudio.exe` directly, and toggle live chiptune/SFX audio with **`Sound: ON/MUTE`**.
+- **PC Game Studio (`ucat_game_studio.py` / `UCATGameStudio.exe`):** Dedicated PC game development studio featuring a larger True 24-bit RGB & 640x360 HD DOOM viewport, clickable RGB Palette Swatches, interactive 8-SFX Synth Pad + Music tester, and full keyboard + mouse pointer capture.
 - **Dual Output Screens — PC & TI-83 CE (Top Right):**
   - **PC Screen:** High-contrast OLED desktop output (`#05080d` cyan pixels / `#screen` terminal + color PPU) labeled `(PC Output — Desktop Display)`.
   - **TI-83 CE Screen:** Hardware calculator LCD (`#97ad86` olive monochrome `128x64` / `160x120` 256-color PLAYPAL PPU) labeled `(TI-83 Premium CE Emulator)`.

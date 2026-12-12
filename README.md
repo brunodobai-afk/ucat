@@ -21,12 +21,12 @@
 The exact same `.ucat` codebase runs on bare-metal calculators and in full **1080p HD on PC** — demonstrated by **TI-83 CE Snake** and a complete **256-Color E1M1 DOOM port** inside `7,381` bytes of UCAT bytecode.
 
 ### Highlights
-- **Official Desktop IDE & Verifier ([`ucat_studio.py`](ucat_studio.py)):**
-  - Write, live syntax-highlight, **strictly verify** (exact two-pass compiler parity + static safety & TI-83 CE budget audit), disassemble, step-debug, and export precompiled C `.h` snapshots.
-  - Dual-output simulator showing both **PC Output** (desktop OLED console/graphics) and **TI-83 Premium CE Emulator** (`128x64` mono LCD & `160x120` 256-Color PLAYPAL PPU) side-by-side or one-at-a-time via per-screen **`✕`** close buttons, with `#screen -> BOTH / TI-83 / PC` routing, `? Which #screen` labels, mock GPIO/ADC sliders (`O(#gpio)`, `O(#adc)`), and `#IUCAT0` / `#IUCAT1` interrupts.
+- **Official Desktop IDEs ([`ucat_studio.py`](ucat_studio.py) & [`ucat_game_studio.py`](ucat_game_studio.py)):**
+  - **UCAT Studio (`UCATStudio.exe`):** Dual-output simulator (**PC Output** desktop display + **TI-83 Premium CE Emulator** LCD with per-panel **`✕`** buttons & **`? Which #screen`**), live **Corrector** (`#screen` -> `screenti83`/`screenpc` + 1-click Auto-Fix), **`Update`** downloader, strict verifier, disassembler, debugger, and C `.h` exporter.
+  - **UCAT Game Studio (`UCATGameStudio.exe`):** Dedicated PC 2D/3D Game IDE with True 24-bit RGB graphics (`#rgb` / `#color`), 640x360 HD DOOM, clickable Color Palette Swatches, real-time **Synth Audio & SFX Studio** (`#sfx` / `#tone` / `#mus`), and full Keyboard + Mouse tracking.
 - **Two-Pass Zero-Allocation Compiler & VM ([`ucat.h`](ucat.h) / [`ucat.c`](ucat.c)):**
   - Full pre-flight validation pass refuses to compile unclosed parentheses `( )`, loops `(( ))`, comments `_..._`, strings `"..."`, blocks `@name...@end`, or undefined labels/arrays.
-  - `62` compact bytecode opcodes (`0x00`–`0x3D`), `4` CPU-register scalars (`N, X, Y, Z`), dense 1D/2D arrays (`#ARY`), compile-time aliases (`#De`), live block RAM wiping (`CR`), timers (`UWC`), IRQs (`#IUCAT0/1`), and hardware HAL syscalls (`O(#cmd)`).
+  - `75` compact bytecode opcodes (`0x00`–`0x4A`), `4` CPU-register scalars (`N, X, Y, Z`), `#screenti83` / `#screenpc`, `#w` 5x7 bitmap text, `#rect`/`#box`/`#line`/`#circle`/`#disc`/`#cls`, `#rgb`/`#color`, `#sfx`/`#beep`/`#tone`/`#mus`, `#rand`/`#time`/`#mousex`/`#mousey`/`#lastkey`, full keyboard + mouse `IUC(...)`, IRQs (`#IUCAT0/1`), and `O(#cmd)`.
 - **TI-83 Plus CE Real-Hardware Ports:**
   - **Snake (`1,079 B` bytecode):** [`ti83ce/bin/UCATSNAK.8xp`](ti83ce/bin/UCATSNAK.8xp) (`examples/snake_ti83ce.ucat`)
   - **DOOM E1M1 256-Color (`7,381 B` bytecode):** [`ti83ce_doom/bin/UCATDOOM.8xp`](ti83ce_doom/bin/UCATDOOM.8xp) (`examples/doom_ti83ce.ucat`) — downscaled `80x50` native 24-bit `12.12` fixed-point renderer for smooth 48 MHz eZ80 speed with crisp `160x20` STBAR HUD (`2x` on `320x240`).
@@ -37,12 +37,12 @@ The exact same `.ucat` codebase runs on bare-metal calculators and in full **108
 
 ## Quick Start
 
-### 1. Download Ready-to-Run Windows App (`UCATStudio.exe`)
-No Python install required! Download **`UCATStudio.exe`** (with the Big-U Pixel Cat app icon, deep OLED dark theme, strict Verifier, dual PC + TI-83 Premium CE outputs, and built-in Snake & DOOM examples) from the **[GitHub Releases](https://github.com/brunodobai-afk/ucat/releases)** page.
+### 1. Download Ready-to-Run Windows Apps (`UCATStudio.exe` & `UCATGameStudio.exe`)
+No Python install required! Download **`UCATStudio.exe`** (dual PC + TI-83 CE Studio) and **`UCATGameStudio.exe`** (PC 2D/3D Game Studio with True RGB & Synth Pad) from **[GitHub Releases](https://github.com/brunodobai-afk/ucat/releases)** (or click the **`Update`** button inside either app).
 
-> **Windows SmartScreen Note:** Because `UCATStudio.exe` is an unsigned indie `.exe` build, Windows may show *"Windows protected your PC"* on first run — click **More info -> Run anyway** (or run from Python source below).
+> **Windows SmartScreen Note:** Because the `.exe` files are unsigned indie PyInstaller builds, Windows may show *"Windows protected your PC"* on first run — click **More info -> Run anyway** (or run from Python source below).
 
-Or build `dist/UCATStudio.exe` yourself from source:
+Or build both `dist/UCATStudio.exe` and `dist/UCATGameStudio.exe` yourself from source:
 ```powershell
 pip install pillow numpy pyinstaller
 python tools/build_exe.py
@@ -91,11 +91,11 @@ make -C ti83ce_doom    # Outputs ti83ce_doom/bin/UCATDOOM.8xp
 | Category | Commands & Syntax |
 | --- | --- |
 | **Registers & Memory** | `N, X, Y, Z` (CPU registers) · `#ARY(name) X=V(w) Y=V(h)` · `name[i]` / `name[x,y]` · `#De(alias, expr)` · `CRA` · `CR(name)` |
-| **Math** | `V(val)` · `W` (`+`) · `A` (`-`) · `M` (`*`) · `R` (`/`) · `Mo` (`%`) · `R(x)` / `Sq(x)` · `Si` / `Co` / `Ta` · `Fl` · `Ab` · `( )` |
+| **Math & Utility** | `V(val)` · `W` (`+`) · `A` (`-`) · `M` (`*`) · `R` (`/`) · `Mo` (`%`) · `R(x)`/`Sq` · `Si`/`Co`/`Ta` · `Fl` · `Ab` · `#rand(n)` · `#time` |
 | **Logic & Branches** | `E` (`==`) · `Ne` (`!=`) · `St` (`<`) · `Bt` (`>`) · `An` (`&&`) · `Or` (`\|\|`) · `(cond) If( ... )` / `E( ... )` / `If J(lbl)` |
-| **Control Flow** | `@name ... @end` (subroutine) · `@label` (jump target) · `J(name)` (auto call/jump) · `(( ... ))` (main loop) |
-| **Timing & Input** | `UCW(ms)` · `UWC(ms) E J(name)` · `IUC(Key)` (`Up/Down/Left/Right/Enter/Space/2nd/Alpha/Clear/Del/1..4/...`) · `#IUCAT0` / `#IUCAT1` |
-| **Screen & PPU** | `#screen E(...)` · `DSP(X= Y=)` · `UH(X= Y=)` · `UV(X= Y=)` · `U` · `Cf` · `Cl` · `Bg` · `Rc` · `Sp` · `Bl` |
+| **Control Flow** | `@name ... @end` (subroutine) · `@label` (jump target) · `J(name)` (auto call/jump) · `(( ... ))` (main loop) · `#halt` |
+| **Keyboard & Mouse** | `UCW`/`#wait` · `UWC` · `IUC(Key)` (`Up..Right Space Enter Shift Ctrl Alt Tab F1..F12 Click RClick Any A..Z 0..9`) · `#mousex`/`#mousey`/`#lastkey` · `#IUCAT0/1` |
+| **Screen, RGB & Sound** | `#screen`/`#screenti83`/`#screenpc E(...)` · `#w(...)` · `#cls` · `#rgb(r,g,b)` · `#color(name)` · `#rect`/`#box`/`#line`/`#circle`/`#disc` · `DSP/UH/UV/U` · `#sfx`/`#beep`/`#tone`/`#mus` · `Cf/Cl/Bg/Rc/Sp/Bl` |
 | **Hardware Bridge** | `O(#wlan)` · `O(#gpio)` · `O(#i2c)` · `O(#spi)` · `O(#uart)` · `O(#adc)` · `O(#pwm)` · `O(#ble)` · `O(#mus)` · `O(#custom)` |
 | **Comments** | `_anything inside underscores is ignored_` |
 
@@ -108,7 +108,8 @@ make -C ti83ce_doom    # Outputs ti83ce_doom/bin/UCATDOOM.8xp
 - `GUIDE.md` — Complete UCAT language, calculator screen, Studio IDE & hardware manual
 
 - `ucat.h`, `ucat.c` — Zero-malloc two-pass compiler, bytecode VM, and 256-color PPU engine (`UCAT_TI_FAST` supported)
-- `ucat_studio.py`, `ucat_studio.bat` — Official UCAT Studio IDE, strict verifier, debugger & C exporter
+- `ucat_studio.py`, `ucat_studio.bat` — Official UCAT Studio IDE, dual PC/TI-83 outputs, Corrector, Updater, strict verifier & C exporter
+- `ucat_game_studio.py` — Dedicated PC Game Studio IDE with True 24-bit RGB graphics, Palette & Synth Audio studio, and full keyboard/mouse support
 - `ucat_tester.py`, `check_ucat.bat` — Core reference Python compiler, disassembler, self-tests & headless verifier
 - `doom_pc.py`, `doom_pc.bat` — PC 1080p HD & Classic Retro Doom runtime + multi-track `O(#mus)` MIDI Jukebox
 - `examples/` — `snake_ti83ce.ucat` and `doom_ti83ce.ucat`

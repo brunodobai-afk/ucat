@@ -23,17 +23,21 @@ jobs:
       - name: Install build dependencies
         run: python -m pip install pillow numpy pyinstaller
 
-      - name: Build UCATStudio.exe with Big-U Pixel Cat Icon
+      - name: Build UCATStudio.exe & UCATGameStudio.exe with Big-U Pixel Cat Icon
         run: python tools/build_exe.py
 
-      - name: Smoke-test compiled UCATStudio.exe
+      - name: Smoke-test compiled EXEs
         run: |
-          $p = Start-Process -FilePath ".\dist\UCATStudio.exe" -ArgumentList "--smoke-test" -Wait -PassThru
-          if ($p.ExitCode -ne 0) { exit $p.ExitCode }
-          Write-Host "UCATStudio.exe smoke-test PASSED!"
+          $p1 = Start-Process -FilePath ".\dist\UCATStudio.exe" -ArgumentList "--smoke-test" -Wait -PassThru
+          if ($p1.ExitCode -ne 0) { exit $p1.ExitCode }
+          $p2 = Start-Process -FilePath ".\dist\UCATGameStudio.exe" -ArgumentList "--smoke-test" -Wait -PassThru
+          if ($p2.ExitCode -ne 0) { exit $p2.ExitCode }
+          Write-Host "Both EXE smoke-tests PASSED!"
 
-      - name: Upload UCATStudio.exe Release Asset (on tag)
+      - name: Upload EXE Release Assets (on tag)
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/UCATStudio.exe
+          files: |
+            dist/UCATStudio.exe
+            dist/UCATGameStudio.exe

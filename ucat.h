@@ -190,7 +190,22 @@ typedef enum ucat_opcode {
     OP_BG            = 0x3A, /* Bg(pa, mode, tint): sky/horizon fill or red/gold LUT tint */
     OP_RAYCAST       = 0x3B, /* Rc(map, zb, px, py, pa, tick): textured 160x100 Doom cast */
     OP_SPRITE3D      = 0x3C, /* Sp(id, wx, wy, shade): Z-buffered 3D sprite projection */
-    OP_BLIT2D        = 0x3D  /* Bl(id, sx, sy, opt): 2D HUD/weapon blit or red digits (id=-1) */
+    OP_BLIT2D        = 0x3D, /* Bl(id, sx, sy, opt): 2D HUD/weapon blit or red digits (id=-1) */
+
+    /* UCAT v4 Extended Outputs, True RGB Color, Sound & Utility */
+    OP_SCREEN_TARGET = 0x3E, /* [uint8_t target]: 1=TI-83, 2=PC, 3=both (#screenti83/#screenpc) */
+    OP_CLS           = 0x3F, /* #cls: clear screen pixels & text cursor without resetting N,X,Y,Z */
+    OP_SET_RGB       = 0x40, /* #rgb(r,g,b) / #color(...): enable color mode & set RGB ink */
+    OP_WPRINT_STR    = 0x41, /* [uint8_t has_xy, uint16_t str_off]: draw bitmap text on screen */
+    OP_WPRINT_VAL    = 0x42, /* [uint8_t has_xy]: draw formatted number on screen */
+    OP_LINE          = 0x43, /* #line(x0,y0,x1,y1): draw Bresenham line */
+    OP_RECT          = 0x44, /* #rect(x,y,w,h): draw filled rectangle */
+    OP_BOX           = 0x45, /* #box(x,y,w,h): draw outline rectangle */
+    OP_CIRCLE        = 0x46, /* [uint8_t filled]: #circle / #disc(cx,cy,r) */
+    OP_SOUND         = 0x47, /* [uint8_t mode]: 0=#sfx(id), 1=#beep(f,ms), 2=#tone(f,ms,wave) */
+    OP_MUSIC         = 0x48, /* #mus(track): start/stop synthesized/MIDI soundtrack */
+    OP_RAND          = 0x49, /* #rand(max): push pseudo-random number */
+    OP_INPUT_VAL     = 0x4A  /* [uint8_t kind]: 0=#time, 1=#mousex, 2=#mousey, 3=#lastkey */
 } ucat_opcode_t;
 
 /* --------------------------------------------------------------------------
@@ -218,12 +233,33 @@ typedef enum ucat_key {
     UCAT_KEY_2ND   = 10,
     UCAT_KEY_ALPHA = 11,
     UCAT_KEY_MODE  = 12,
-    UCAT_KEY_DEL   = 13,
-    UCAT_KEY_F1    = 14,
-    UCAT_KEY_F2    = 15,
-    UCAT_KEY_F3    = 16,
-    UCAT_KEY_F4    = 17
-    /* ASCII '0'..'9' (48..57) and 'A'..'Z' (65..90) are also valid ucat_key_t */
+    UCAT_KEY_DEL    = 13,
+    UCAT_KEY_F1     = 14,
+    UCAT_KEY_F2     = 15,
+    UCAT_KEY_F3     = 16,
+    UCAT_KEY_F4     = 17,
+    UCAT_KEY_SHIFT  = 18,
+    UCAT_KEY_CTRL   = 19,
+    UCAT_KEY_ALT    = 20,
+    UCAT_KEY_TAB    = 21,
+    UCAT_KEY_CAPS   = 22,
+    UCAT_KEY_F5     = 23,
+    UCAT_KEY_F6     = 24,
+    UCAT_KEY_F7     = 25,
+    UCAT_KEY_F8     = 26,
+    UCAT_KEY_F9     = 27,
+    UCAT_KEY_F10    = 28,
+    UCAT_KEY_F11    = 29,
+    UCAT_KEY_F12    = 30,
+    UCAT_KEY_INS    = 31,
+    UCAT_KEY_HOME   = 32,
+    UCAT_KEY_END    = 33,
+    UCAT_KEY_PGUP   = 34,
+    UCAT_KEY_PGDN   = 35,
+    UCAT_KEY_CLICK  = 36,
+    UCAT_KEY_RCLICK = 37,
+    UCAT_KEY_ANY    = 255
+    /* Printable ASCII '0'..'9' (48..57), 'A'..'Z' (65..90), and symbols (33..126) are also valid */
 } ucat_key_t;
 
 typedef enum ucat_syscall {
@@ -330,13 +366,35 @@ typedef enum ucat_tok_type {
     TOK_KW_O,
 
     /* Directives & Labels */
-    TOK_DIR_ARY,      /* #ARY */
-    TOK_DIR_DE,       /* #De (alias) */
-    TOK_DIR_SCREEN,   /* #screen */
-    TOK_DIR_IUCAT0,   /* #IUCAT0 */
-    TOK_DIR_IUCAT1,   /* #IUCAT1 */
-    TOK_AT_END,       /* @end */
-    TOK_AT_LABEL      /* @name */
+    TOK_DIR_ARY,         /* #ARY */
+    TOK_DIR_DE,          /* #De (alias) */
+    TOK_DIR_SCREEN,      /* #screen */
+    TOK_DIR_SCREENTI83,  /* #screenti83 */
+    TOK_DIR_SCREENPC,    /* #screenpc */
+    TOK_DIR_W,           /* #w */
+    TOK_DIR_CLS,         /* #cls */
+    TOK_DIR_RGB,         /* #rgb */
+    TOK_DIR_COLOR,       /* #color */
+    TOK_DIR_RECT,        /* #rect */
+    TOK_DIR_BOX,         /* #box */
+    TOK_DIR_LINE,        /* #line */
+    TOK_DIR_CIRCLE,      /* #circle */
+    TOK_DIR_DISC,        /* #disc */
+    TOK_DIR_SFX,         /* #sfx */
+    TOK_DIR_BEEP,        /* #beep */
+    TOK_DIR_TONE,        /* #tone */
+    TOK_DIR_MUS,         /* #mus */
+    TOK_DIR_RAND,        /* #rand */
+    TOK_DIR_TIME,        /* #time */
+    TOK_DIR_MOUSEX,      /* #mousex */
+    TOK_DIR_MOUSEY,      /* #mousey */
+    TOK_DIR_LASTKEY,     /* #lastkey */
+    TOK_DIR_HALT,        /* #halt / #stop */
+    TOK_DIR_WAIT,        /* #wait */
+    TOK_DIR_IUCAT0,      /* #IUCAT0 */
+    TOK_DIR_IUCAT1,      /* #IUCAT1 */
+    TOK_AT_END,          /* @end */
+    TOK_AT_LABEL         /* @name */
 } ucat_tok_type_t;
 
 typedef struct ucat_token {
@@ -425,6 +483,17 @@ typedef struct ucat_vm {
 
     int16_t           last_x;
     int16_t           last_y;
+    int16_t           text_x;
+    int16_t           text_y;
+    int16_t           mouse_x;
+    int16_t           mouse_y;
+    uint8_t           last_key;
+    uint8_t           screen_target;
+    uint8_t           draw_r;
+    uint8_t           draw_g;
+    uint8_t           draw_b;
+    uint32_t          rng_state;
+    uint32_t          start_ms;
     uint8_t           fb[UCAT_FB_BYTES];
     ucat_num_t        ary_pool[UCAT_MAX_ARRAY_POOL];
 #if UCAT_ENABLE_COLOR

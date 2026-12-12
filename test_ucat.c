@@ -223,6 +223,53 @@ int main(void) {
     }
 #endif
 
+    /* 5. UCAT v4 Screen routing, #w bitmap text, geometry, colors, sound & extended keyboard */
+    const char *v4_src =
+        "#screenti83 E(TI LINE)\n"
+        "#screenpc E(PC LINE)\n"
+        "#cls\n"
+        "#color(cyan)\n"
+        "#rgb(255, 120, 40)\n"
+        "#rect(4, 4, 20, 12)\n"
+        "#box(2, 2, 24, 16)\n"
+        "#line(0, 0, 40, 20)\n"
+        "#circle(60, 25, 8)\n"
+        "#disc(80, 25, 6)\n"
+        "#w(\"UCAT V4\")\n"
+        "#w(10, 40, V(77))\n"
+        "#sfx(1)\n"
+        "#beep(440, 20)\n"
+        "#tone(880, 20, 2)\n"
+        "#mus(6)\n"
+        "N = #rand(10)\n"
+        "X = #time\n"
+        "Y = #mousex W #mousey\n"
+        "IUC(Shift) If( Z = V(9) )\n"
+        "IUC(Any)   If( Z = Z W V(1) )\n"
+        "Z = Z W #lastkey\n"
+        "U\n"
+        "#halt\n";
+    if (ucat_compile(v4_src, &prog, &diag) != UCAT_OK) {
+        printf("v4 compile failed: %s at %u:%u\n", diag.message, diag.line, diag.col);
+        return 15;
+    }
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.keys[UCAT_KEY_SHIFT] = 1U;
+    ucat_vm_init(&vm, &prog, &g_mock_hal, &ctx);
+    vm.mouse_x = 12;
+    vm.mouse_y = 18;
+    if (ucat_vm_run(&vm, 2000U) != UCAT_OK) {
+        return 16;
+    }
+    if (strcmp(ctx.out, "TI LINE\nPC LINE\n") != 0 ||
+        fabsf((float)vm.regs[UCAT_REG_Y] - 30.0f) > 1e-4f ||
+        fabsf((float)vm.regs[UCAT_REG_Z] - (10.0f + (float)UCAT_KEY_SHIFT)) > 1e-4f ||
+        ctx.flushes != 1U || ctx.syscalls < 4U) {
+        printf("v4 runtime mismatch: out=%s Y=%g Z=%g sys=%u\n",
+               ctx.out, (double)vm.regs[UCAT_REG_Y], (double)vm.regs[UCAT_REG_Z], (unsigned)ctx.syscalls);
+        return 17;
+    }
+
     printf("All compile & structural checks passed!\n");
     return 0;
 }

@@ -342,30 +342,43 @@ next_loop:
             (void)lexer_cur_buf(lex, &pend, &lpend);
             uint16_t id_len = (uint16_t)(pend - ident_start);
             const char *id  = ibuf + ident_start;
-            if (uc_streq_n(id, id_len, "ARY")) {
-                tok.type = TOK_DIR_ARY;
-                tok.len  = (uint16_t)(pend - tok.offset);
-                return tok;
-            }
-            if (uc_streq_n(id, id_len, "De")) {
-                tok.type = TOK_DIR_DE;
-                tok.len  = (uint16_t)(pend - tok.offset);
-                return tok;
-            }
-            if (uc_streq_n(id, id_len, "screen")) {
-                tok.type = TOK_DIR_SCREEN;
-                tok.len  = (uint16_t)(pend - tok.offset);
-                return tok;
-            }
-            if (uc_streq_n(id, id_len, "IUCAT0")) {
-                tok.type = TOK_DIR_IUCAT0;
-                tok.len  = (uint16_t)(pend - tok.offset);
-                return tok;
-            }
-            if (uc_streq_n(id, id_len, "IUCAT1")) {
-                tok.type = TOK_DIR_IUCAT1;
-                tok.len  = (uint16_t)(pend - tok.offset);
-                return tok;
+            static const struct { const char *name; ucat_tok_type_t type; } dir_tbl[] = {
+                { "ARY",        TOK_DIR_ARY        },
+                { "De",         TOK_DIR_DE         },
+                { "screen",     TOK_DIR_SCREEN     },
+                { "screenti83", TOK_DIR_SCREENTI83 },
+                { "screenpc",   TOK_DIR_SCREENPC   },
+                { "IUCAT0",     TOK_DIR_IUCAT0     },
+                { "IUCAT1",     TOK_DIR_IUCAT1     },
+                { "w",          TOK_DIR_W          },
+                { "cls",        TOK_DIR_CLS        },
+                { "rgb",        TOK_DIR_RGB        },
+                { "color",      TOK_DIR_COLOR      },
+                { "rect",       TOK_DIR_RECT       },
+                { "box",        TOK_DIR_BOX        },
+                { "line",       TOK_DIR_LINE       },
+                { "circle",     TOK_DIR_CIRCLE     },
+                { "disc",       TOK_DIR_DISC       },
+                { "sfx",        TOK_DIR_SFX        },
+                { "beep",       TOK_DIR_BEEP       },
+                { "tone",       TOK_DIR_TONE       },
+                { "mus",        TOK_DIR_MUS        },
+                { "rand",       TOK_DIR_RAND       },
+                { "time",       TOK_DIR_TIME       },
+                { "mousex",     TOK_DIR_MOUSEX     },
+                { "mousey",     TOK_DIR_MOUSEY     },
+                { "lastkey",    TOK_DIR_LASTKEY    },
+                { "halt",       TOK_DIR_HALT       },
+                { "stop",       TOK_DIR_HALT       },
+                { "wait",       TOK_DIR_WAIT       }
+            };
+            size_t di;
+            for (di = 0; di < sizeof(dir_tbl) / sizeof(dir_tbl[0]); di++) {
+                if (uc_streq_n(id, id_len, dir_tbl[di].name)) {
+                    tok.type = dir_tbl[di].type;
+                    tok.len  = (uint16_t)(pend - tok.offset);
+                    return tok;
+                }
             }
             /* Rewind if not a built-in directive */
             if (lex->exp_depth > 0U) {
@@ -788,21 +801,58 @@ static int is_loop_scope_open(ucat_parser_t *p) {
                         return 0;
                     }
                     return 1;
+static int is_stmt_tok_type(ucat_tok_type_t tt) {
+    switch (tt) {
+        case TOK_EQ_ASSIGN:
+        case TOK_DIR_SCREEN:
+        case TOK_DIR_SCREENTI83:
+        case TOK_DIR_SCREENPC:
+        case TOK_DIR_ARY:
+        case TOK_DIR_DE:
+        case TOK_DIR_W:
+        case TOK_DIR_CLS:
+        case TOK_DIR_RGB:
+        case TOK_DIR_COLOR:
+        case TOK_DIR_RECT:
+        case TOK_DIR_BOX:
+        case TOK_DIR_LINE:
+        case TOK_DIR_CIRCLE:
+        case TOK_DIR_DISC:
+        case TOK_DIR_SFX:
+        case TOK_DIR_BEEP:
+        case TOK_DIR_TONE:
+        case TOK_DIR_MUS:
+        case TOK_DIR_HALT:
+        case TOK_DIR_WAIT:
+        case TOK_KW_CRA:
+        case TOK_KW_CR:
+        case TOK_KW_DSP:
+        case TOK_KW_UH:
+        case TOK_KW_UV:
+        case TOK_KW_CF:
+        case TOK_KW_CL:
+        case TOK_KW_BG:
+        case TOK_KW_RC:
+        case TOK_KW_SP:
+        case TOK_KW_BL:
+        case TOK_KW_U:
+        case TOK_KW_UCW:
+        case TOK_KW_UWC:
+        case TOK_KW_J:
+        case TOK_KW_O:
+        case TOK_KW_IF:
+        case TOK_AT_LABEL:
+            return 1;
+        default:
+            return 0;
+    }
+}
+
                 }
                 /* Inner closed, outer still open (e.g. ((a W b) M c)) */
                 return 0;
             }
-        } else if (t.type == TOK_EQ_ASSIGN || t.type == TOK_DIR_SCREEN ||
-                   t.type == TOK_DIR_ARY || t.type == TOK_DIR_DE ||
-                   t.type == TOK_KW_CRA || t.type == TOK_KW_CR ||
-                   t.type == TOK_KW_DSP || t.type == TOK_KW_UH ||
-                   t.type == TOK_KW_UV || t.type == TOK_KW_U ||
-                   t.type == TOK_KW_CF || t.type == TOK_KW_CL ||
-                   t.type == TOK_KW_BG || t.type == TOK_KW_RC ||
-                   t.type == TOK_KW_SP || t.type == TOK_KW_BL ||
-                   t.type == TOK_KW_UCW || t.type == TOK_KW_UWC ||
-                   t.type == TOK_KW_J || t.type == TOK_KW_O ||
-                   t.type == TOK_KW_IF || t.type == TOK_AT_LABEL) {
+        } else if (is_stmt_tok_type(t.type)) {
             return 1;
         }
     }
@@ -814,14 +864,7 @@ static int is_loop_scope_open(ucat_parser_t *p) {
 static int is_cond_block_paren(ucat_parser_t *p) {
     ucat_lexer_t scan = p->lex;
     ucat_token_t t    = lexer_next(&scan); /* first token inside '(' */
-    if (t.type == TOK_RPAREN || t.type == TOK_DIR_SCREEN || t.type == TOK_DIR_ARY ||
-        t.type == TOK_DIR_DE || t.type == TOK_KW_CRA || t.type == TOK_KW_CR ||
-        t.type == TOK_KW_DSP || t.type == TOK_KW_UH || t.type == TOK_KW_UV ||
-        t.type == TOK_KW_CF || t.type == TOK_KW_CL || t.type == TOK_KW_BG ||
-        t.type == TOK_KW_RC || t.type == TOK_KW_SP || t.type == TOK_KW_BL ||
-        t.type == TOK_KW_U || t.type == TOK_KW_UCW || t.type == TOK_KW_UWC ||
-        t.type == TOK_KW_J || t.type == TOK_KW_O || t.type == TOK_KW_IF ||
-        t.type == TOK_AT_LABEL || t.type == TOK_AT_END) {
+    if (t.type == TOK_RPAREN || t.type == TOK_AT_END || is_stmt_tok_type(t.type)) {
         return 1;
     }
     /* Scan balanced block for any statement-only construct at any depth */
@@ -833,17 +876,7 @@ static int is_cond_block_paren(ucat_parser_t *p) {
         } else if (t.type == TOK_RPAREN) {
             pdepth--;
             if (pdepth == 0) break;
-        } else if (t.type == TOK_EQ_ASSIGN || t.type == TOK_KW_J ||
-                   t.type == TOK_DIR_SCREEN || t.type == TOK_DIR_ARY ||
-                   t.type == TOK_DIR_DE || t.type == TOK_KW_CRA ||
-                   t.type == TOK_KW_CR || t.type == TOK_KW_DSP ||
-                   t.type == TOK_KW_UH || t.type == TOK_KW_UV ||
-                   t.type == TOK_KW_CF || t.type == TOK_KW_CL ||
-                   t.type == TOK_KW_BG || t.type == TOK_KW_RC ||
-                   t.type == TOK_KW_SP || t.type == TOK_KW_BL ||
-                   t.type == TOK_KW_U || t.type == TOK_KW_UCW ||
-                   t.type == TOK_KW_UWC || t.type == TOK_KW_O ||
-                   t.type == TOK_KW_IF || t.type == TOK_AT_LABEL) {
+        } else if (is_stmt_tok_type(t.type)) {
             return 1;
         }
         t = lexer_next(&scan);
@@ -933,42 +966,94 @@ static ucat_err_t parse_iuc_key(ucat_parser_t *p, uint8_t *out_key) {
     }
     (void)lexer_advance(&p->lex);
 
-    if (uc_strcasecmp_n(ks, klen, "Up") == 0)         *out_key = UCAT_KEY_UP;
-    else if (uc_strcasecmp_n(ks, klen, "Down") == 0)  *out_key = UCAT_KEY_DOWN;
-    else if (uc_strcasecmp_n(ks, klen, "Left") == 0)  *out_key = UCAT_KEY_LEFT;
-    else if (uc_strcasecmp_n(ks, klen, "Right") == 0) *out_key = UCAT_KEY_RIGHT;
-    else if (uc_strcasecmp_n(ks, klen, "Enter") == 0) *out_key = UCAT_KEY_ENTER;
-    else if (uc_strcasecmp_n(ks, klen, "Space") == 0) *out_key = UCAT_KEY_SPACE;
-    else if (uc_strcasecmp_n(ks, klen, "Esc") == 0)   *out_key = UCAT_KEY_ESC;
-    else if (uc_strcasecmp_n(ks, klen, "Back") == 0)  *out_key = UCAT_KEY_BACK;
-    else if (uc_strcasecmp_n(ks, klen, "Clear") == 0) *out_key = UCAT_KEY_CLEAR;
-    else if (uc_strcasecmp_n(ks, klen, "2nd") == 0)   *out_key = UCAT_KEY_2ND;
-    else if (uc_strcasecmp_n(ks, klen, "Alpha") == 0) *out_key = UCAT_KEY_ALPHA;
-    else if (uc_strcasecmp_n(ks, klen, "Mode") == 0)  *out_key = UCAT_KEY_MODE;
-    else if (uc_strcasecmp_n(ks, klen, "Del") == 0)   *out_key = UCAT_KEY_DEL;
-    else if (uc_strcasecmp_n(ks, klen, "F1") == 0)    *out_key = UCAT_KEY_F1;
-    else if (uc_strcasecmp_n(ks, klen, "F2") == 0)    *out_key = UCAT_KEY_F2;
-    else if (uc_strcasecmp_n(ks, klen, "F3") == 0)    *out_key = UCAT_KEY_F3;
-    else if (uc_strcasecmp_n(ks, klen, "F4") == 0)    *out_key = UCAT_KEY_F4;
-    else if (klen == 1 && uc_is_alpha(ks[0])) {
-        char up = (ks[0] >= 'a' && ks[0] <= 'z') ? (char)(ks[0] - 'a' + 'A') : ks[0];
-        *out_key = (uint8_t)up;
-    } else if (klen == 1 && uc_is_digit(ks[0])) {
-        *out_key = (uint8_t)ks[0];
-    } else {
-        /* Numeric key code */
-        uint16_t i;
-        uint32_t v = 0;
-        for (i = 0; i < klen; i++) {
-            if (!uc_is_digit(ks[i])) {
-                return parse_error(p, UCAT_ERR_SYNTAX, kline, kcol, "Unknown key identifier in IUC()");
-            }
-            v = v * 10U + (uint32_t)(ks[i] - '0');
-            if (v > 255U) {
-                return parse_error(p, UCAT_ERR_SYNTAX, kline, kcol, "Key code out of 0..255 range");
-            }
+    static const struct { const char *name; uint8_t code; } key_tbl[] = {
+        { "Up",         (uint8_t)UCAT_KEY_UP     },
+        { "Down",       (uint8_t)UCAT_KEY_DOWN   },
+        { "Left",       (uint8_t)UCAT_KEY_LEFT   },
+        { "Right",      (uint8_t)UCAT_KEY_RIGHT  },
+        { "Enter",      (uint8_t)UCAT_KEY_ENTER  },
+        { "Return",     (uint8_t)UCAT_KEY_ENTER  },
+        { "Space",      (uint8_t)UCAT_KEY_SPACE  },
+        { "Esc",        (uint8_t)UCAT_KEY_ESC    },
+        { "Escape",     (uint8_t)UCAT_KEY_ESC    },
+        { "Back",       (uint8_t)UCAT_KEY_BACK   },
+        { "Backspace",  (uint8_t)UCAT_KEY_BACK   },
+        { "Clear",      (uint8_t)UCAT_KEY_CLEAR  },
+        { "2nd",        (uint8_t)UCAT_KEY_2ND    },
+        { "Alpha",      (uint8_t)UCAT_KEY_ALPHA  },
+        { "Mode",       (uint8_t)UCAT_KEY_MODE   },
+        { "Del",        (uint8_t)UCAT_KEY_DEL    },
+        { "Delete",     (uint8_t)UCAT_KEY_DEL    },
+        { "F1",         (uint8_t)UCAT_KEY_F1     },
+        { "F2",         (uint8_t)UCAT_KEY_F2     },
+        { "F3",         (uint8_t)UCAT_KEY_F3     },
+        { "F4",         (uint8_t)UCAT_KEY_F4     },
+        { "F5",         (uint8_t)UCAT_KEY_F5     },
+        { "F6",         (uint8_t)UCAT_KEY_F6     },
+        { "F7",         (uint8_t)UCAT_KEY_F7     },
+        { "F8",         (uint8_t)UCAT_KEY_F8     },
+        { "F9",         (uint8_t)UCAT_KEY_F9     },
+        { "F10",        (uint8_t)UCAT_KEY_F10    },
+        { "F11",        (uint8_t)UCAT_KEY_F11    },
+        { "F12",        (uint8_t)UCAT_KEY_F12    },
+        { "Shift",      (uint8_t)UCAT_KEY_SHIFT  },
+        { "Ctrl",       (uint8_t)UCAT_KEY_CTRL   },
+        { "Control",    (uint8_t)UCAT_KEY_CTRL   },
+        { "Alt",        (uint8_t)UCAT_KEY_ALT    },
+        { "Tab",        (uint8_t)UCAT_KEY_TAB    },
+        { "Caps",       (uint8_t)UCAT_KEY_CAPS   },
+        { "CapsLock",   (uint8_t)UCAT_KEY_CAPS   },
+        { "Ins",        (uint8_t)UCAT_KEY_INS    },
+        { "Insert",     (uint8_t)UCAT_KEY_INS    },
+        { "Home",       (uint8_t)UCAT_KEY_HOME   },
+        { "End",        (uint8_t)UCAT_KEY_END    },
+        { "PgUp",       (uint8_t)UCAT_KEY_PGUP   },
+        { "PageUp",     (uint8_t)UCAT_KEY_PGUP   },
+        { "PgDn",       (uint8_t)UCAT_KEY_PGDN   },
+        { "PageDown",   (uint8_t)UCAT_KEY_PGDN   },
+        { "Click",      (uint8_t)UCAT_KEY_CLICK  },
+        { "MouseLeft",  (uint8_t)UCAT_KEY_CLICK  },
+        { "RClick",     (uint8_t)UCAT_KEY_RCLICK },
+        { "MouseRight", (uint8_t)UCAT_KEY_RCLICK },
+        { "Any",        (uint8_t)UCAT_KEY_ANY    },
+        { "Plus",       (uint8_t)'+'             },
+        { "Minus",      (uint8_t)'-'             },
+        { "Comma",      (uint8_t)','             },
+        { "Period",     (uint8_t)'.'             },
+        { "Dot",        (uint8_t)'.'             },
+        { "Slash",      (uint8_t)'/'             },
+        { "Equal",      (uint8_t)'='             },
+        { "Semi",       (uint8_t)';'             }
+    };
+    uint8_t matched_key = 0U;
+    size_t ki;
+    for (ki = 0; ki < sizeof(key_tbl) / sizeof(key_tbl[0]); ki++) {
+        if (uc_strcasecmp_n(ks, klen, key_tbl[ki].name) == 0) {
+            *out_key = key_tbl[ki].code;
+            matched_key = 1U;
+            break;
         }
-        *out_key = (uint8_t)v;
+    }
+    if (!matched_key) {
+        if (klen == 1U && ks[0] >= 33 && ks[0] <= 126) {
+            char ch = ks[0];
+            if (ch >= 'a' && ch <= 'z') ch = (char)(ch - 'a' + 'A');
+            *out_key = (uint8_t)ch;
+        } else {
+            /* Numeric key code */
+            uint16_t i;
+            uint32_t v = 0;
+            for (i = 0; i < klen; i++) {
+                if (!uc_is_digit(ks[i])) {
+                    return parse_error(p, UCAT_ERR_SYNTAX, kline, kcol, "Unknown key identifier in IUC()");
+                }
+                v = v * 10U + (uint32_t)(ks[i] - '0');
+                if (v > 255U) {
+                    return parse_error(p, UCAT_ERR_SYNTAX, kline, kcol, "Key code out of 0..255 range");
+                }
+            }
+            *out_key = (uint8_t)v;
+        }
     }
 
     return parser_advance(p);
@@ -1123,6 +1208,48 @@ static ucat_err_t parse_primary(ucat_parser_t *p, uint16_t depth) {
                 case TOK_KW_AB: return emit_u8(p, OP_ABS);
                 default:        return UCAT_ERR_SYNTAX;
             }
+        }
+
+        case TOK_DIR_RAND: {
+            ucat_err_t err = parser_advance(p);
+            if (err != UCAT_OK) return err;
+            uint16_t lp_line = p->cur.line, lp_col = p->cur.col;
+            err = parser_expect(p, TOK_LPAREN, UCAT_ERR_SYNTAX, "Expected '(' after #rand");
+            if (err != UCAT_OK) return err;
+            if (p->cur.type == TOK_RPAREN) {
+                err = emit_u8(p, OP_PUSH_0);
+                if (err != UCAT_OK) return err;
+            } else {
+                err = parse_expr(p, 0, (uint16_t)(depth + 1U));
+                if (err != UCAT_OK) return err;
+            }
+            if (p->cur.type == TOK_EOF) {
+                return parse_error(p, UCAT_ERR_UNCLOSED_PAREN, lp_line, lp_col, "Unclosed '(' in #rand");
+            }
+            err = parser_expect(p, TOK_RPAREN, UCAT_ERR_SYNTAX, "Expected ')' after #rand()");
+            if (err != UCAT_OK) return err;
+            return emit_u8(p, OP_RAND);
+        }
+
+        case TOK_DIR_TIME:
+        case TOK_DIR_MOUSEX:
+        case TOK_DIR_MOUSEY:
+        case TOK_DIR_LASTKEY: {
+            uint8_t kind = 0U;
+            if (p->cur.type == TOK_DIR_MOUSEX) kind = 1U;
+            else if (p->cur.type == TOK_DIR_MOUSEY) kind = 2U;
+            else if (p->cur.type == TOK_DIR_LASTKEY) kind = 3U;
+            ucat_err_t err = parser_advance(p);
+            if (err != UCAT_OK) return err;
+            if (p->cur.type == TOK_LPAREN) {
+                err = parser_advance(p);
+                if (err != UCAT_OK) return err;
+                err = parser_expect(p, TOK_RPAREN, UCAT_ERR_SYNTAX, "Expected ')'");
+                if (err != UCAT_OK) return err;
+            }
+            err = emit_u8(p, OP_INPUT_VAL);
+            if (err != UCAT_OK) return err;
+            return emit_u8(p, kind);
         }
 
         case TOK_MINUS: {
@@ -1306,27 +1433,24 @@ static ucat_err_t parse_jump_target(ucat_parser_t *p, uint8_t is_uwc) {
     return add_patch(p, patch_pc, (uint8_t)lid);
 }
 
-/* Parse #screen E(...) */
-static ucat_err_t parse_screen(ucat_parser_t *p) {
-    ucat_err_t err = parser_advance(p); /* consume #screen */
-    if (err != UCAT_OK) return err;
+/* Shared body parser for #screen / #screenti83 / #screenpc / single-arg #w */
+static ucat_err_t parse_screen_body(
+    ucat_parser_t *p, uint8_t target, uint8_t is_w, uint16_t lp_line, uint16_t lp_col
+) {
+    ucat_err_t err;
 
-    err = parser_expect(p, TOK_KW_E, UCAT_ERR_SYNTAX, "Expected 'E' after #screen");
-    if (err != UCAT_OK) return err;
-    if (p->cur.type != TOK_LPAREN) {
-        return parse_err_cur(p, UCAT_ERR_SYNTAX, "Expected '(' after #screen E");
+    if (!is_w && target != 3U) {
+        err = emit_u8(p, OP_SCREEN_TARGET);
+        if (err != UCAT_OK) return err;
+        err = emit_u8(p, target);
+        if (err != UCAT_OK) return err;
     }
-
-    uint16_t lp_pos  = (uint16_t)(p->cur.offset + p->cur.len);
-    uint16_t lp_line = p->cur.line;
-    uint16_t lp_col  = (uint16_t)(p->cur.col + p->cur.len);
-    parser_rewind(p, lp_pos, lp_line, lp_col);
 
     while (p->lex.pos < p->lex.len && (lexer_peek(&p->lex) == ' ' || lexer_peek(&p->lex) == '\t')) {
         (void)lexer_advance(&p->lex);
     }
 
-    /* Quoted string literal inside #screen E("...") */
+    /* Quoted string literal inside E("...") or #w("...") */
     if (p->lex.pos < p->lex.len && lexer_peek(&p->lex) == '"') {
         uint16_t q_line = p->lex.line;
         uint16_t q_col  = p->lex.col;
@@ -1345,22 +1469,26 @@ static ucat_err_t parse_screen(ucat_parser_t *p) {
             }
         }
         if (!closed) {
-            return parse_error(p, UCAT_ERR_UNCLOSED_STRING, q_line, q_col, "Unclosed string in #screen E()");
+            return parse_error(p, UCAT_ERR_UNCLOSED_STRING, q_line, q_col, "Unclosed string literal");
         }
         uint16_t str_len = (uint16_t)(p->lex.pos - 1U - str_start);
         while (p->lex.pos < p->lex.len && uc_is_space(lexer_peek(&p->lex))) {
             (void)lexer_advance(&p->lex);
         }
         if (p->lex.pos >= p->lex.len || lexer_peek(&p->lex) != ')') {
-            return parse_error(p, UCAT_ERR_UNCLOSED_PAREN, lp_line, lp_col, "Expected ')' after string in #screen E()");
+            return parse_error(p, UCAT_ERR_UNCLOSED_PAREN, lp_line, lp_col, "Expected ')' after string");
         }
         (void)lexer_advance(&p->lex);
 
         uint16_t str_off = 0;
         err = add_string(p, p->lex.src + str_start, str_len, 1, &str_off);
         if (err != UCAT_OK) return err;
-        err = emit_u8(p, OP_PRINT_STR);
+        err = emit_u8(p, is_w ? OP_WPRINT_STR : OP_PRINT_STR);
         if (err != UCAT_OK) return err;
+        if (is_w) {
+            err = emit_u8(p, 0U);
+            if (err != UCAT_OK) return err;
+        }
         err = emit_u16(p, str_off);
         if (err != UCAT_OK) return err;
         return parser_advance(p);
@@ -1375,11 +1503,10 @@ static ucat_err_t parse_screen(ucat_parser_t *p) {
         else if (sc == ')') pdepth--;
     }
     if (pdepth != 0) {
-        return parse_error(p, UCAT_ERR_UNCLOSED_PAREN, lp_line, lp_col, "Unclosed '(' in #screen E()");
+        return parse_error(p, UCAT_ERR_UNCLOSED_PAREN, lp_line, lp_col, "Unclosed '('");
     }
     uint16_t raw_end = (uint16_t)(p->lex.pos - 1U);
 
-    /* Trim trailing whitespace */
     while (raw_end > raw_start && uc_is_space(p->lex.src[raw_end - 1U])) {
         raw_end--;
     }
@@ -1392,10 +1519,19 @@ static ucat_err_t parse_screen(ucat_parser_t *p) {
         if (raw[0] == 'X') reg = UCAT_REG_X;
         else if (raw[0] == 'Y') reg = UCAT_REG_Y;
         else if (raw[0] == 'Z') reg = UCAT_REG_Z;
-        err = emit_u8(p, OP_PRINT_VAR);
-        if (err != UCAT_OK) return err;
-        err = emit_u8(p, reg);
-        if (err != UCAT_OK) return err;
+        if (is_w) {
+            err = emit_u8(p, (uint8_t)(OP_LOAD_N + reg));
+            if (err != UCAT_OK) return err;
+            err = emit_u8(p, OP_WPRINT_VAL);
+            if (err != UCAT_OK) return err;
+            err = emit_u8(p, 0U);
+            if (err != UCAT_OK) return err;
+        } else {
+            err = emit_u8(p, OP_PRINT_VAR);
+            if (err != UCAT_OK) return err;
+            err = emit_u8(p, reg);
+            if (err != UCAT_OK) return err;
+        }
         return parser_advance(p);
     }
 
@@ -1406,7 +1542,6 @@ static ucat_err_t parse_screen(ucat_parser_t *p) {
             uint16_t aname_len = (uint16_t)(lbr - raw);
             int ary_id = find_array(p->prog, raw, aname_len);
             if (ary_id >= 0) {
-                /* Sub-parse arr[...] as a primary expression using a saved lexer state */
                 ucat_lexer_t saved_lex = p->lex;
                 parser_rewind(p, raw_start, lp_line, lp_col);
                 p->lex.len = raw_end;
@@ -1415,12 +1550,16 @@ static ucat_err_t parse_screen(ucat_parser_t *p) {
                 err = parse_primary(p, 0);
                 if (err != UCAT_OK) return err;
                 if (p->cur.type != TOK_EOF) {
-                    return parse_err_cur(p, UCAT_ERR_SYNTAX, "Unexpected token in #screen E() array expression");
+                    return parse_err_cur(p, UCAT_ERR_SYNTAX, "Unexpected token in array print expression");
                 }
                 p->lex      = saved_lex;
                 p->has_next = 0;
-                err = emit_u8(p, OP_PRINT_VAL);
+                err = emit_u8(p, is_w ? OP_WPRINT_VAL : OP_PRINT_VAL);
                 if (err != UCAT_OK) return err;
+                if (is_w) {
+                    err = emit_u8(p, 0U);
+                    if (err != UCAT_OK) return err;
+                }
                 return parser_advance(p);
             }
         }
@@ -1440,12 +1579,16 @@ static ucat_err_t parse_screen(ucat_parser_t *p) {
             err = parse_expr(p, 0, 0);
             if (err != UCAT_OK) return err;
             if (p->cur.type != TOK_EOF) {
-                return parse_err_cur(p, UCAT_ERR_SYNTAX, "Unexpected token in #screen E() alias");
+                return parse_err_cur(p, UCAT_ERR_SYNTAX, "Unexpected token in alias print expression");
             }
             p->lex      = saved_lex;
             p->has_next = 0;
-            err = emit_u8(p, OP_PRINT_VAL);
+            err = emit_u8(p, is_w ? OP_WPRINT_VAL : OP_PRINT_VAL);
             if (err != UCAT_OK) return err;
+            if (is_w) {
+                err = emit_u8(p, 0U);
+                if (err != UCAT_OK) return err;
+            }
             return parser_advance(p);
         }
     }
@@ -1454,11 +1597,190 @@ static ucat_err_t parse_screen(ucat_parser_t *p) {
     uint16_t str_off = 0;
     err = add_string(p, raw, raw_len, 0, &str_off);
     if (err != UCAT_OK) return err;
-    err = emit_u8(p, OP_PRINT_STR);
+    err = emit_u8(p, is_w ? OP_WPRINT_STR : OP_PRINT_STR);
     if (err != UCAT_OK) return err;
+    if (is_w) {
+        err = emit_u8(p, 0U);
+        if (err != UCAT_OK) return err;
+    }
     err = emit_u16(p, str_off);
     if (err != UCAT_OK) return err;
     return parser_advance(p);
+}
+
+/* Parse #screen E(...), #screenti83 E(...), #screenpc E(...) */
+static ucat_err_t parse_screen(ucat_parser_t *p, uint8_t target) {
+    ucat_err_t err = parser_advance(p); /* consume #screen* */
+    if (err != UCAT_OK) return err;
+
+    err = parser_expect(p, TOK_KW_E, UCAT_ERR_SYNTAX, "Expected 'E' after #screen");
+    if (err != UCAT_OK) return err;
+    if (p->cur.type != TOK_LPAREN) {
+        return parse_err_cur(p, UCAT_ERR_SYNTAX, "Expected '(' after #screen E");
+    }
+
+    uint16_t lp_pos  = (uint16_t)(p->cur.offset + p->cur.len);
+    uint16_t lp_line = p->cur.line;
+    uint16_t lp_col  = (uint16_t)(p->cur.col + p->cur.len);
+    parser_rewind(p, lp_pos, lp_line, lp_col);
+    return parse_screen_body(p, target, 0U, lp_line, lp_col);
+}
+
+/* Parse #w("text"), #w E(...), or #w(x, y, "text"/expr) */
+static ucat_err_t parse_w_cmd(ucat_parser_t *p, uint16_t depth) {
+    ucat_err_t err = parser_advance(p); /* consume #w */
+    if (err != UCAT_OK) return err;
+
+    if (p->cur.type == TOK_KW_E) {
+        err = parser_advance(p);
+        if (err != UCAT_OK) return err;
+        if (p->cur.type != TOK_LPAREN) {
+            return parse_err_cur(p, UCAT_ERR_SYNTAX, "Expected '(' after #w E");
+        }
+        uint16_t lp_pos  = (uint16_t)(p->cur.offset + p->cur.len);
+        uint16_t lp_line = p->cur.line;
+        uint16_t lp_col  = (uint16_t)(p->cur.col + p->cur.len);
+        parser_rewind(p, lp_pos, lp_line, lp_col);
+        return parse_screen_body(p, 3U, 1U, lp_line, lp_col);
+    }
+
+    if (p->cur.type != TOK_LPAREN) {
+        return parse_err_cur(p, UCAT_ERR_SYNTAX, "Expected '(' after #w");
+    }
+    uint16_t lp_pos  = (uint16_t)(p->cur.offset + p->cur.len);
+    uint16_t lp_line = p->cur.line;
+    uint16_t lp_col  = (uint16_t)(p->cur.col + p->cur.len);
+
+    /* Count top-level commas inside #w(...) outside quotes */
+    uint16_t scan = lp_pos;
+    uint16_t pd = 1U;
+    uint8_t in_q = 0U;
+    uint8_t commas = 0U;
+    while (scan < p->lex.len && pd > 0U) {
+        char c = p->lex.src[scan++];
+        if (in_q) {
+            if (c == '\\' && scan < p->lex.len) {
+                scan++;
+            } else if (c == '"') {
+                in_q = 0U;
+            }
+        } else {
+            if (c == '"') in_q = 1U;
+            else if (c == '(') pd++;
+            else if (c == ')') pd--;
+            else if (c == ',' && pd == 1U) commas++;
+        }
+    }
+    if (pd != 0U) {
+        return parse_error(p, UCAT_ERR_UNCLOSED_PAREN, lp_line, lp_col, "Unclosed '(' in #w()");
+    }
+    if (commas == 0U) {
+        parser_rewind(p, lp_pos, lp_line, lp_col);
+        return parse_screen_body(p, 3U, 1U, lp_line, lp_col);
+    }
+    if (commas != 2U) {
+        return parse_error(p, UCAT_ERR_SYNTAX, lp_line, lp_col, "Expected #w(text) or #w(x, y, text_or_expr)");
+    }
+
+    parser_rewind(p, lp_pos, lp_line, lp_col);
+    err = parser_advance(p);
+    if (err != UCAT_OK) return err;
+    err = parse_expr(p, 0, (uint16_t)(depth + 1U));
+    if (err != UCAT_OK) return err;
+    err = parser_expect(p, TOK_COMMA, UCAT_ERR_SYNTAX, "Expected ',' after x in #w(x, y, text)");
+    if (err != UCAT_OK) return err;
+    err = parse_expr(p, 0, (uint16_t)(depth + 1U));
+    if (err != UCAT_OK) return err;
+    err = parser_expect(p, TOK_COMMA, UCAT_ERR_SYNTAX, "Expected ',' after y in #w(x, y, text)");
+    if (err != UCAT_OK) return err;
+
+    if (p->cur.type == TOK_STRING) {
+        uint16_t str_off = 0U;
+        err = add_string(p, p->cur.ptr, p->cur.len, 1, &str_off);
+        if (err != UCAT_OK) return err;
+        err = parser_advance(p);
+        if (err != UCAT_OK) return err;
+        err = parser_expect(p, TOK_RPAREN, UCAT_ERR_SYNTAX, "Expected ')' after #w(x, y, \"text\")");
+        if (err != UCAT_OK) return err;
+        err = emit_u8(p, OP_WPRINT_STR);
+        if (err != UCAT_OK) return err;
+        err = emit_u8(p, 1U);
+        if (err != UCAT_OK) return err;
+        return emit_u16(p, str_off);
+    }
+
+    err = parse_expr(p, 0, (uint16_t)(depth + 1U));
+    if (err != UCAT_OK) return err;
+    err = parser_expect(p, TOK_RPAREN, UCAT_ERR_SYNTAX, "Expected ')' after #w(x, y, expr)");
+    if (err != UCAT_OK) return err;
+    err = emit_u8(p, OP_WPRINT_VAL);
+    if (err != UCAT_OK) return err;
+    return emit_u8(p, 1U);
+}
+
+/* Parse #color(name) or #color(r, g, b) */
+static ucat_err_t parse_color_cmd(ucat_parser_t *p, uint16_t depth) {
+    ucat_err_t err = parser_advance(p); /* consume #color */
+    if (err != UCAT_OK) return err;
+    uint16_t lp_line = p->cur.line, lp_col = p->cur.col;
+    err = parser_expect(p, TOK_LPAREN, UCAT_ERR_SYNTAX, "Expected '(' after #color");
+    if (err != UCAT_OK) return err;
+
+    if (p->cur.type == TOK_IDENT && parser_peek_next(p).type == TOK_RPAREN) {
+        static const struct { const char *name; uint8_t r, g, b; } pal_names[] = {
+            { "black",   0,   0,   0   },
+            { "white",   255, 255, 255 },
+            { "red",     235, 55,  55  },
+            { "green",   48,  209, 88  },
+            { "blue",    56,  139, 253 },
+            { "cyan",    56,  189, 248 },
+            { "yellow",  255, 214, 10  },
+            { "orange",  255, 140, 26  },
+            { "purple",  168, 85,  247 },
+            { "pink",    247, 120, 186 },
+            { "magenta", 232, 62,  255 },
+            { "lime",    126, 231, 135 },
+            { "gold",    242, 204, 96  },
+            { "gray",    130, 139, 150 },
+            { "grey",    130, 139, 150 },
+            { "brown",   150, 90,  48  },
+            { "sky",     96,  178, 255 },
+            { "navy",    22,  48,  96  },
+            { "crimson", 200, 28,  48  },
+            { "mint",    88,  240, 180 }
+        };
+        size_t i;
+        for (i = 0; i < sizeof(pal_names) / sizeof(pal_names[0]); i++) {
+            if (uc_strcasecmp_n(p->cur.ptr, p->cur.len, pal_names[i].name) == 0) {
+                uint8_t r = pal_names[i].r, g = pal_names[i].g, b = pal_names[i].b;
+                err = parser_advance(p);
+                if (err != UCAT_OK) return err;
+                err = parser_expect(p, TOK_RPAREN, UCAT_ERR_SYNTAX, "Expected ')' after color name");
+                if (err != UCAT_OK) return err;
+                err = emit_push_num(p, (ucat_num_t)r); if (err != UCAT_OK) return err;
+                err = emit_push_num(p, (ucat_num_t)g); if (err != UCAT_OK) return err;
+                err = emit_push_num(p, (ucat_num_t)b); if (err != UCAT_OK) return err;
+                return emit_u8(p, OP_SET_RGB);
+            }
+        }
+        return parse_err_cur(p, UCAT_ERR_SYNTAX, "Unknown named color in #color()");
+    }
+
+    uint8_t i;
+    for (i = 0; i < 3U; i++) {
+        err = parse_expr(p, 0, (uint16_t)(depth + 1U));
+        if (err != UCAT_OK) return err;
+        if (i < 2U) {
+            if (p->cur.type == TOK_EOF) {
+                return parse_error(p, UCAT_ERR_UNCLOSED_PAREN, lp_line, lp_col, "Unclosed '(' in #color");
+            }
+            err = parser_expect(p, TOK_COMMA, UCAT_ERR_SYNTAX, "Expected ',' in #color(r, g, b)");
+            if (err != UCAT_OK) return err;
+        }
+    }
+    err = parser_expect(p, TOK_RPAREN, UCAT_ERR_SYNTAX, "Expected ')' after #color");
+    if (err != UCAT_OK) return err;
+    return emit_u8(p, OP_SET_RGB);
 }
 
 /* Parse DSP(X= Y=), UH(X= Y=), UV(X= Y=) */
@@ -1731,14 +2053,23 @@ static ucat_err_t parse_syscall(ucat_parser_t *p) {
     uint16_t lp_col  = p->cur.col;
     err = parser_expect(p, TOK_LPAREN, UCAT_ERR_SYNTAX, "Expected '(' after O");
     if (err != UCAT_OK) return err;
-    err = parser_expect(p, TOK_HASH, UCAT_ERR_SYNTAX, "Expected '#' command inside O()");
-    if (err != UCAT_OK) return err;
 
-    if (p->cur.type != TOK_IDENT) {
-        return parse_err_cur(p, UCAT_ERR_SYNTAX, "Expected command name after '#' in O(#cmd)");
+    const char *cmd = NULL;
+    uint16_t cmd_len = 0U;
+    if (p->cur.type == TOK_HASH) {
+        err = parser_advance(p);
+        if (err != UCAT_OK) return err;
+        if (p->cur.type != TOK_IDENT) {
+            return parse_err_cur(p, UCAT_ERR_SYNTAX, "Expected command name after '#' in O(#cmd)");
+        }
+        cmd = p->cur.ptr;
+        cmd_len = p->cur.len;
+    } else if (p->cur.len > 1U && p->cur.ptr != NULL && p->cur.ptr[0] == '#') {
+        cmd = p->cur.ptr + 1;
+        cmd_len = (uint16_t)(p->cur.len - 1U);
+    } else {
+        return parse_err_cur(p, UCAT_ERR_SYNTAX, "Expected '#' command inside O()");
     }
-    const char *cmd = p->cur.ptr;
-    uint16_t cmd_len = p->cur.len;
 
     uint8_t sys_id = UCAT_SYS_CUSTOM;
     if (uc_strcasecmp_n(cmd, cmd_len, "wlan") == 0)      sys_id = UCAT_SYS_WLAN;
@@ -1922,7 +2253,72 @@ static ucat_err_t parse_statement(ucat_parser_t *p, uint16_t depth) {
             return parse_de_decl(p);
 
         case TOK_DIR_SCREEN:
-            return parse_screen(p);
+            return parse_screen(p, 3U);
+
+        case TOK_DIR_SCREENTI83:
+            return parse_screen(p, 1U);
+
+        case TOK_DIR_SCREENPC:
+            return parse_screen(p, 2U);
+
+        case TOK_DIR_W:
+            return parse_w_cmd(p, depth);
+
+        case TOK_DIR_CLS:
+            err = parser_advance(p);
+            if (err != UCAT_OK) return err;
+            return emit_u8(p, OP_CLS);
+
+        case TOK_DIR_HALT:
+            err = parser_advance(p);
+            if (err != UCAT_OK) return err;
+            return emit_u8(p, OP_HALT);
+
+        case TOK_DIR_WAIT:
+            return parse_ppu_args(p, OP_UCW, 1U, depth);
+
+        case TOK_DIR_RGB:
+            return parse_ppu_args(p, OP_SET_RGB, 3U, depth);
+
+        case TOK_DIR_COLOR:
+            return parse_color_cmd(p, depth);
+
+        case TOK_DIR_LINE:
+            return parse_ppu_args(p, OP_LINE, 4U, depth);
+
+        case TOK_DIR_RECT:
+            return parse_ppu_args(p, OP_RECT, 4U, depth);
+
+        case TOK_DIR_BOX:
+            return parse_ppu_args(p, OP_BOX, 4U, depth);
+
+        case TOK_DIR_CIRCLE:
+            err = parse_ppu_args(p, OP_CIRCLE, 3U, depth);
+            if (err != UCAT_OK) return err;
+            return emit_u8(p, 0U);
+
+        case TOK_DIR_DISC:
+            err = parse_ppu_args(p, OP_CIRCLE, 3U, depth);
+            if (err != UCAT_OK) return err;
+            return emit_u8(p, 1U);
+
+        case TOK_DIR_SFX:
+            err = parse_ppu_args(p, OP_SOUND, 1U, depth);
+            if (err != UCAT_OK) return err;
+            return emit_u8(p, 0U);
+
+        case TOK_DIR_BEEP:
+            err = parse_ppu_args(p, OP_SOUND, 2U, depth);
+            if (err != UCAT_OK) return err;
+            return emit_u8(p, 1U);
+
+        case TOK_DIR_TONE:
+            err = parse_ppu_args(p, OP_SOUND, 3U, depth);
+            if (err != UCAT_OK) return err;
+            return emit_u8(p, 2U);
+
+        case TOK_DIR_MUS:
+            return parse_ppu_args(p, OP_MUSIC, 1U, depth);
 
         case TOK_DIR_IUCAT0:
         case TOK_DIR_IUCAT1: {
@@ -2292,6 +2688,11 @@ static ucat_err_t parse_statement(ucat_parser_t *p, uint16_t depth) {
 
         case TOK_KW_V:
         case TOK_KW_IUC:
+        case TOK_DIR_RAND:
+        case TOK_DIR_TIME:
+        case TOK_DIR_MOUSEX:
+        case TOK_DIR_MOUSEY:
+        case TOK_DIR_LASTKEY:
         case TOK_KW_SI:
         case TOK_KW_CO:
         case TOK_KW_TA:
@@ -2520,6 +2921,254 @@ static void fb_draw_vline(ucat_vm_t *vm, int32_t x, int32_t y0, int32_t y1) {
     for (y = y0; y <= y1; y++) {
         vm_set_pixel(vm, x, y);
     }
+}
+
+static void fb_draw_line(ucat_vm_t *vm, int32_t x0, int32_t y0, int32_t x1, int32_t y1) {
+    int32_t dx = (x1 > x0) ? (x1 - x0) : (x0 - x1);
+    int32_t dy = (y1 > y0) ? (y1 - y0) : (y0 - y1);
+    int32_t sx = (x0 < x1) ? 1 : -1;
+    int32_t sy = (y0 < y1) ? 1 : -1;
+    int32_t err = dx - dy;
+    for (;;) {
+        vm_set_pixel(vm, x0, y0);
+        if (x0 == x1 && y0 == y1) break;
+        int32_t e2 = err * 2;
+        if (e2 > -dy) { err -= dy; x0 += sx; }
+        if (e2 < dx)  { err += dx; y0 += sy; }
+    }
+}
+
+static void fb_draw_rect(ucat_vm_t *vm, int32_t x, int32_t y, int32_t w, int32_t h) {
+    if (w <= 0 || h <= 0) return;
+    int32_t row;
+    for (row = 0; row < h; row++) {
+        fb_draw_hline(vm, x, x + w - 1, y + row);
+    }
+}
+
+static void fb_draw_box(ucat_vm_t *vm, int32_t x, int32_t y, int32_t w, int32_t h) {
+    if (w <= 0 || h <= 0) return;
+    int32_t x2 = x + w - 1;
+    int32_t y2 = y + h - 1;
+    fb_draw_hline(vm, x, x2, y);
+    fb_draw_hline(vm, x, x2, y2);
+    fb_draw_vline(vm, x, y, y2);
+    fb_draw_vline(vm, x2, y, y2);
+}
+
+static void fb_draw_circle(ucat_vm_t *vm, int32_t cx, int32_t cy, int32_t r, uint8_t filled) {
+    if (r < 0) return;
+    int32_t x = r, y = 0, err = 1 - r;
+    while (x >= y) {
+        if (filled) {
+            fb_draw_hline(vm, cx - x, cx + x, cy + y);
+            fb_draw_hline(vm, cx - x, cx + x, cy - y);
+            fb_draw_hline(vm, cx - y, cx + y, cy + x);
+            fb_draw_hline(vm, cx - y, cx + y, cy - x);
+        } else {
+            vm_set_pixel(vm, cx + x, cy + y); vm_set_pixel(vm, cx - x, cy + y);
+            vm_set_pixel(vm, cx + x, cy - y); vm_set_pixel(vm, cx - x, cy - y);
+            vm_set_pixel(vm, cx + y, cy + x); vm_set_pixel(vm, cx - y, cy + x);
+            vm_set_pixel(vm, cx + y, cy - x); vm_set_pixel(vm, cx - y, cy - x);
+        }
+        y++;
+        if (err < 0) {
+            err += 2 * y + 1;
+        } else {
+            x--;
+            err += 2 * (y - x + 1);
+        }
+    }
+}
+
+static const uint8_t k_ucat_font5x7[64][5] = {
+    {0x00,0x00,0x00,0x00,0x00}, /*   */
+    {0x00,0x00,0x5F,0x00,0x00}, /* ! */
+    {0x00,0x07,0x00,0x07,0x00}, /* " */
+    {0x14,0x7F,0x14,0x7F,0x14}, /* # */
+    {0x24,0x2A,0x7F,0x2A,0x12}, /* $ */
+    {0x23,0x13,0x08,0x64,0x62}, /* % */
+    {0x36,0x49,0x55,0x22,0x50}, /* & */
+    {0x00,0x05,0x03,0x00,0x00}, /* ' */
+    {0x00,0x1C,0x22,0x41,0x00}, /* ( */
+    {0x00,0x41,0x22,0x1C,0x00}, /* ) */
+    {0x14,0x08,0x3E,0x08,0x14}, /* * */
+    {0x08,0x08,0x3E,0x08,0x08}, /* + */
+    {0x00,0x50,0x30,0x00,0x00}, /* , */
+    {0x08,0x08,0x08,0x08,0x08}, /* - */
+    {0x00,0x60,0x60,0x00,0x00}, /* . */
+    {0x20,0x10,0x08,0x04,0x02}, /* / */
+    {0x3E,0x51,0x49,0x45,0x3E}, /* 0 */
+    {0x00,0x42,0x7F,0x40,0x00}, /* 1 */
+    {0x42,0x61,0x51,0x49,0x46}, /* 2 */
+    {0x21,0x41,0x45,0x4B,0x31}, /* 3 */
+    {0x18,0x14,0x12,0x7F,0x10}, /* 4 */
+    {0x27,0x45,0x45,0x45,0x39}, /* 5 */
+    {0x3C,0x4A,0x49,0x49,0x30}, /* 6 */
+    {0x01,0x71,0x09,0x05,0x03}, /* 7 */
+    {0x36,0x49,0x49,0x49,0x36}, /* 8 */
+    {0x06,0x49,0x49,0x29,0x1E}, /* 9 */
+    {0x00,0x36,0x36,0x00,0x00}, /* : */
+    {0x00,0x56,0x36,0x00,0x00}, /* ; */
+    {0x08,0x14,0x22,0x41,0x00}, /* < */
+    {0x14,0x14,0x14,0x14,0x14}, /* = */
+    {0x00,0x41,0x22,0x14,0x08}, /* > */
+    {0x02,0x01,0x51,0x09,0x06}, /* ? */
+    {0x32,0x49,0x79,0x41,0x3E}, /* @ */
+    {0x7E,0x11,0x11,0x11,0x7E}, /* A */
+    {0x7F,0x49,0x49,0x49,0x36}, /* B */
+    {0x3E,0x41,0x41,0x41,0x22}, /* C */
+    {0x7F,0x41,0x41,0x22,0x1C}, /* D */
+    {0x7F,0x49,0x49,0x49,0x41}, /* E */
+    {0x7F,0x09,0x09,0x09,0x01}, /* F */
+    {0x3E,0x41,0x49,0x49,0x7A}, /* G */
+    {0x7F,0x08,0x08,0x08,0x7F}, /* H */
+    {0x00,0x41,0x7F,0x41,0x00}, /* I */
+    {0x20,0x40,0x41,0x3F,0x01}, /* J */
+    {0x7F,0x08,0x14,0x22,0x41}, /* K */
+    {0x7F,0x40,0x40,0x40,0x40}, /* L */
+    {0x7F,0x02,0x0C,0x02,0x7F}, /* M */
+    {0x7F,0x04,0x08,0x10,0x7F}, /* N */
+    {0x3E,0x41,0x41,0x41,0x3E}, /* O */
+    {0x7F,0x09,0x09,0x09,0x06}, /* P */
+    {0x3E,0x41,0x51,0x21,0x5E}, /* Q */
+    {0x7F,0x09,0x19,0x29,0x46}, /* R */
+    {0x46,0x49,0x49,0x49,0x31}, /* S */
+    {0x01,0x01,0x7F,0x01,0x01}, /* T */
+    {0x3F,0x40,0x40,0x40,0x3F}, /* U */
+    {0x1F,0x20,0x40,0x20,0x1F}, /* V */
+    {0x3F,0x40,0x38,0x40,0x3F}, /* W */
+    {0x63,0x14,0x08,0x14,0x63}, /* X */
+    {0x07,0x08,0x70,0x08,0x07}, /* Y */
+    {0x61,0x51,0x49,0x45,0x43}, /* Z */
+    {0x00,0x7F,0x41,0x41,0x00}, /* [ */
+    {0x02,0x04,0x08,0x10,0x20}, /* \ */
+    {0x00,0x41,0x41,0x7F,0x00}, /* ] */
+    {0x04,0x02,0x01,0x02,0x04}, /* ^ */
+    {0x40,0x40,0x40,0x40,0x40}  /* _ */
+};
+
+static void fb_draw_text(ucat_vm_t *vm, int32_t sx, int32_t sy, const char *s, uint8_t advance_cursor) {
+    int32_t max_w =
+#if UCAT_ENABLE_COLOR
+        vm->color_mode ? (int32_t)UCAT_DISP_CW :
+#endif
+        (int32_t)UCAT_DISP_W;
+    int32_t max_h =
+#if UCAT_ENABLE_COLOR
+        vm->color_mode ? (int32_t)UCAT_DISP_CH :
+#endif
+        (int32_t)UCAT_DISP_H;
+    int32_t cx = sx, cy = sy;
+    while (*s) {
+        char ch = *s++;
+        if (ch == '\n' || cx + 5 > max_w) {
+            cx = 2;
+            cy += 8;
+            if (ch == '\n') continue;
+        }
+        if (cy + 7 > max_h) cy = 2;
+        if (ch >= 'a' && ch <= 'z') ch = (char)(ch - 'a' + 'A');
+        if (ch >= 32 && ch <= 95) {
+            const uint8_t *gl = k_ucat_font5x7[(uint8_t)(ch - 32)];
+            int32_t c, r;
+            for (c = 0; c < 5; c++) {
+                uint8_t col_bits = gl[c];
+                for (r = 0; r < 7; r++) {
+                    if ((col_bits >> r) & 1U) {
+                        vm_set_pixel(vm, cx + c, cy + r);
+                    }
+                }
+            }
+        }
+        cx += 6;
+    }
+    if (advance_cursor) {
+        vm->text_x = 2;
+        vm->text_y = (int16_t)(cy + 8);
+        if (vm->text_y + 7 > max_h) vm->text_y = 2;
+    }
+}
+
+static void vm_fmt_num(ucat_num_t v, char *buf, size_t sz) {
+    if (sz < 4U) return;
+    int32_t iv = (int32_t)v;
+    if ((ucat_num_t)iv == v) {
+        int pos = 0;
+        uint32_t uv;
+        char tmp[16];
+        uint8_t ti = 0U;
+        if (iv < 0) {
+            buf[pos++] = '-';
+            uv = (uint32_t)(-iv);
+        } else {
+            uv = (uint32_t)iv;
+        }
+        do {
+            tmp[ti++] = (char)('0' + (uv % 10UL));
+            uv /= 10UL;
+        } while (uv > 0UL && ti < 15U);
+        while (ti > 0U && (size_t)pos + 1U < sz) {
+            buf[pos++] = tmp[--ti];
+        }
+        buf[pos] = '\0';
+        return;
+    }
+    int32_t scaled = (int32_t)(v * 100.0f + (v >= 0.0f ? 0.5f : -0.5f));
+    uint8_t neg = (scaled < 0) ? 1U : 0U;
+    uint32_t mag = (uint32_t)(neg ? -scaled : scaled);
+    uint32_t whole = mag / 100UL;
+    uint32_t frac = mag % 100UL;
+    char tmp[16];
+    uint8_t ti = 0U;
+    size_t pos = 0U;
+    if (neg && pos + 1U < sz) buf[pos++] = '-';
+    do {
+        tmp[ti++] = (char)('0' + (whole % 10UL));
+        whole /= 10UL;
+    } while (whole > 0UL && ti < 15U);
+    while (ti > 0U && pos + 4U < sz) buf[pos++] = tmp[--ti];
+    if (pos + 3U < sz) {
+        buf[pos++] = '.';
+        buf[pos++] = (char)('0' + (frac / 10UL));
+        buf[pos++] = (char)('0' + (frac % 10UL));
+    }
+    buf[pos] = '\0';
+}
+
+static void vm_set_rgb_color(ucat_vm_t *vm, int32_t r, int32_t g, int32_t b) {
+    if (r < 0) r = 0; else if (r > 255) r = 255;
+    if (g < 0) g = 0; else if (g > 255) g = 255;
+    if (b < 0) b = 0; else if (b > 255) b = 255;
+    vm->draw_r = (uint8_t)r;
+    vm->draw_g = (uint8_t)g;
+    vm->draw_b = (uint8_t)b;
+#if UCAT_ENABLE_COLOR
+    vm->color_mode = 1U;
+    uint8_t best = 0U;
+    uint32_t best_d = 0xFFFFFFFFUL;
+    uint16_t i;
+    for (i = 0U; i < 255U; i++) {
+        int32_t dr = r - (int32_t)g_doom_playpal_rgb[i * 3U + 0U];
+        int32_t dg = g - (int32_t)g_doom_playpal_rgb[i * 3U + 1U];
+        int32_t db = b - (int32_t)g_doom_playpal_rgb[i * 3U + 2U];
+        uint32_t d = (uint32_t)(dr * dr + dg * dg + db * db);
+        if (d < best_d) {
+            best_d = d;
+            best = (uint8_t)i;
+        }
+    }
+    vm->draw_color = best;
+#endif
+}
+
+static uint32_t vm_next_rand(ucat_vm_t *vm) {
+    uint32_t x = vm->rng_state ? vm->rng_state : 0x13579BDFUL;
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    vm->rng_state = x;
+    return x;
 }
 
 #if UCAT_ENABLE_COLOR
@@ -3262,10 +3911,18 @@ static UCAT_NOINLINE void ppu_blit2d(ucat_vm_t *vm, int32_t img_id, int32_t sx, 
 void ucat_vm_init(ucat_vm_t *vm, ucat_program_t *prog, const ucat_hal_t *hal, void *user_ctx) {
     if (!vm) return;
     memset(vm, 0, sizeof(*vm));
-    vm->prog     = prog;
-    vm->hal      = hal;
-    vm->user_ctx = user_ctx;
-    vm->halted   = (prog && prog->valid) ? 0U : 1U;
+    vm->prog          = prog;
+    vm->hal           = hal;
+    vm->user_ctx      = user_ctx;
+    vm->halted        = (prog && prog->valid) ? 0U : 1U;
+    vm->text_x        = 2;
+    vm->text_y        = 2;
+    vm->screen_target = 3U;
+    vm->draw_r        = 255U;
+    vm->draw_g        = 255U;
+    vm->draw_b        = 255U;
+    vm->rng_state     = 0x13579BDFUL;
+    vm->start_ms      = vm_now_ms(vm);
 #if UCAT_ENABLE_COLOR
     vm->draw_color = 4U;
     vm->cam_dx     = 1.0f;
@@ -3749,6 +4406,7 @@ ucat_err_t ucat_vm_run(ucat_vm_t *vm, uint32_t max_steps) {
                 } else {
                     default_print_str(vm->user_ctx, s);
                 }
+                vm->screen_target = 3U;
                 break;
             }
 
@@ -3767,6 +4425,7 @@ ucat_err_t ucat_vm_run(ucat_vm_t *vm, uint32_t max_steps) {
                 } else {
                     default_print_num(vm->user_ctx, val);
                 }
+                vm->screen_target = 3U;
                 break;
             }
 
@@ -3778,6 +4437,7 @@ ucat_err_t ucat_vm_run(ucat_vm_t *vm, uint32_t max_steps) {
                 } else {
                     default_print_num(vm->user_ctx, val);
                 }
+                vm->screen_target = 3U;
                 break;
             }
 
@@ -3979,11 +4639,169 @@ ucat_err_t ucat_vm_run(ucat_vm_t *vm, uint32_t max_steps) {
 
             case OP_KEY: {
                 uint8_t key = code[pc++];
-                uint8_t pressed = 0;
+                uint8_t pressed = 0U;
                 if (hal && hal->key_pressed) {
                     pressed = hal->key_pressed(vm->user_ctx, (ucat_key_t)key) ? 1U : 0U;
+                    if (!pressed && key == (uint8_t)UCAT_KEY_ANY) {
+                        uint16_t kchk;
+                        for (kchk = 1U; kchk < 128U; kchk++) {
+                            if (hal->key_pressed(vm->user_ctx, (ucat_key_t)kchk)) {
+                                pressed = 1U;
+                                vm->last_key = (uint8_t)kchk;
+                                break;
+                            }
+                        }
+                    } else if (pressed && key != (uint8_t)UCAT_KEY_ANY) {
+                        vm->last_key = key;
+                    }
                 }
                 VM_PUSH(pressed ? 1.0f : 0.0f);
+                break;
+            }
+
+            case OP_SCREEN_TARGET:
+                vm->screen_target = code[pc++];
+                break;
+
+            case OP_CLS:
+                vm->text_x = 2;
+                vm->text_y = 2;
+                vm->last_x = 0;
+                vm->last_y = 0;
+                memset(vm->fb, 0, sizeof(vm->fb));
+#if UCAT_ENABLE_COLOR
+                if (vm->color_mode) {
+                    memset(vm->cfb, 0, sizeof(vm->cfb));
+                }
+#endif
+                if (hal && hal->clear_display) {
+                    hal->clear_display(vm->user_ctx);
+                }
+                break;
+
+            case OP_SET_RGB: {
+                ucat_num_t bf, gf, rf;
+                VM_POP(bf);
+                VM_POP(gf);
+                VM_POP(rf);
+                vm_set_rgb_color(vm, (int32_t)rf, (int32_t)gf, (int32_t)bf);
+                break;
+            }
+
+            case OP_WPRINT_STR: {
+                uint8_t has_xy = code[pc++];
+                uint16_t soff = uc_read_u16(code + pc);
+                pc = (uint16_t)(pc + 2U);
+                int32_t wx = vm->text_x, wy = vm->text_y;
+                if (has_xy) {
+                    ucat_num_t yf, xf;
+                    VM_POP(yf);
+                    VM_POP(xf);
+                    wx = (int32_t)xf;
+                    wy = (int32_t)yf;
+                }
+                fb_draw_text(vm, wx, wy, prog->strings + soff, has_xy ? 0U : 1U);
+                break;
+            }
+
+            case OP_WPRINT_VAL: {
+                uint8_t has_xy = code[pc++];
+                ucat_num_t val;
+                VM_POP(val);
+                int32_t wx = vm->text_x, wy = vm->text_y;
+                if (has_xy) {
+                    ucat_num_t yf, xf;
+                    VM_POP(yf);
+                    VM_POP(xf);
+                    wx = (int32_t)xf;
+                    wy = (int32_t)yf;
+                }
+                char nbuf[24];
+                vm_fmt_num(val, nbuf, sizeof(nbuf));
+                fb_draw_text(vm, wx, wy, nbuf, has_xy ? 0U : 1U);
+                break;
+            }
+
+            case OP_LINE: {
+                ucat_num_t y1f, x1f, y0f, x0f;
+                VM_POP(y1f); VM_POP(x1f); VM_POP(y0f); VM_POP(x0f);
+                fb_draw_line(vm, (int32_t)x0f, (int32_t)y0f, (int32_t)x1f, (int32_t)y1f);
+                vm->last_x = (int16_t)x1f;
+                vm->last_y = (int16_t)y1f;
+                break;
+            }
+
+            case OP_RECT: {
+                ucat_num_t hf, wf, yf, xf;
+                VM_POP(hf); VM_POP(wf); VM_POP(yf); VM_POP(xf);
+                fb_draw_rect(vm, (int32_t)xf, (int32_t)yf, (int32_t)wf, (int32_t)hf);
+                break;
+            }
+
+            case OP_BOX: {
+                ucat_num_t hf, wf, yf, xf;
+                VM_POP(hf); VM_POP(wf); VM_POP(yf); VM_POP(xf);
+                fb_draw_box(vm, (int32_t)xf, (int32_t)yf, (int32_t)wf, (int32_t)hf);
+                break;
+            }
+
+            case OP_CIRCLE: {
+                uint8_t filled = code[pc++];
+                ucat_num_t rf, cyf, cxf;
+                VM_POP(rf); VM_POP(cyf); VM_POP(cxf);
+                fb_draw_circle(vm, (int32_t)cxf, (int32_t)cyf, (int32_t)rf, filled);
+                break;
+            }
+
+            case OP_SOUND: {
+                uint8_t mode = code[pc++];
+                ucat_num_t tmp_regs[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+                if (mode == 0U) {
+                    VM_POP(tmp_regs[0]);
+                } else if (mode == 1U) {
+                    VM_POP(tmp_regs[1]); VM_POP(tmp_regs[0]);
+                } else {
+                    VM_POP(tmp_regs[2]); VM_POP(tmp_regs[1]); VM_POP(tmp_regs[0]);
+                }
+                if (hal && hal->syscall) {
+                    hal->syscall(vm->user_ctx, (uint8_t)UCAT_SYS_PWM, "pwm", tmp_regs);
+                }
+                break;
+            }
+
+            case OP_MUSIC: {
+                ucat_num_t tmp_regs[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+                VM_POP(tmp_regs[0]);
+                if (hal && hal->syscall) {
+                    hal->syscall(vm->user_ctx, (uint8_t)UCAT_SYS_MUS, "mus", tmp_regs);
+                }
+                break;
+            }
+
+            case OP_RAND: {
+                ucat_num_t mx;
+                VM_POP(mx);
+                uint32_t rv = vm_next_rand(vm);
+                if (mx >= 1.0f) {
+                    uint32_t lim = (uint32_t)mx;
+                    VM_PUSH((ucat_num_t)(rv % lim));
+                } else {
+                    VM_PUSH((ucat_num_t)(rv & 0xFFFFUL) / 65536.0f);
+                }
+                break;
+            }
+
+            case OP_INPUT_VAL: {
+                uint8_t kind = code[pc++];
+                if (kind == 0U) {
+                    VM_PUSH((ucat_num_t)(vm_now_ms(vm) - vm->start_ms));
+                } else if (kind == 1U) {
+                    VM_PUSH((ucat_num_t)vm->mouse_x);
+                } else if (kind == 2U) {
+                    VM_PUSH((ucat_num_t)vm->mouse_y);
+                } else {
+                    VM_PUSH((ucat_num_t)vm->last_key);
+                }
                 break;
             }
 

@@ -23,14 +23,22 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import dataclass, field
+import difflib
 import json
 import os
 import re
 import sys
+import threading
 import time
 from typing import Dict, List, Optional, Tuple
+import urllib.request
+import webbrowser
 
 import ucat_tester as ucat
+
+STUDIO_VERSION = "v1.1.0"
+GITHUB_RELEASES_API = "https://api.github.com/repos/brunodobai-afk/ucat/releases/latest"
+GITHUB_RELEASES_WEB = "https://github.com/brunodobai-afk/ucat/releases"
 
 ROOT_DIR = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
 ASSETS_DIR = os.path.join(ROOT_DIR, "assets")
@@ -129,7 +137,7 @@ TEMPLATES: Dict[str, str] = {
     ),
 }
 
-QUICK_REF_TEXT = """UCAT LANGUAGE COMPLETE REFERENCE (v3) — developed by deepdev
+QUICK_REF_TEXT = """UCAT LANGUAGE COMPLETE REFERENCE (v4) — developed by deepdev
 ========================================================================
 
 1. REGISTERS, ARRAYS & ALIASES
@@ -138,14 +146,17 @@ QUICK_REF_TEXT = """UCAT LANGUAGE COMPLETE REFERENCE (v3) — developed by deepd
   #ARY(name) X=V(w) Y=V(h) Allocate static 1D/2D array (access name[i] or name[x, y])
   #De(alias, expr)         Compile-time macro alias (0 bytes runtime RAM)
   CRA                      Clear All: resets N,X,Y,Z = 0 & clears graphics buffers
+  #cls                     Clear graphics buffer & #w cursor ONLY (preserves N,X,Y,Z!)
   CR(name) / CR(J_name)    Wipe function block from bytecode RAM (OP_CLEARED + OP_NOP)
-  _comment text_           Comment between underscores (ignored everywhere)
+  _comment text_           Comment between underscores (no '_' inside comment text)
 
-2. MATH & OPERATORS (Precedence: *,/,Mo  >  +,-  >  E,Ne,St,Bt  >  An  >  Or)
+2. MATH, RANDOM & TIME (Precedence: *,/,Mo > +,- > E,Ne,St,Bt > An > Or)
   W / A / M / R / Mo       Add (+) / Subtract (-) / Multiply (*) / Divide (/) / Modulo (%)
   R(x) / Sq(x)             Square root (negative domain guarded at runtime)
   Si(x) Co(x) Ta(x)        Sine, Cosine, Tangent (radians)
   Fl(x) Ab(x) -x           Floor, Absolute value, Unary negation
+  #rand(max)               Random int 0..max-1 (or 0.0..1.0 float if max=0)
+  #time                    Elapsed VM milliseconds
 
 3. LOGIC & CONTROL FLOW
   E / Ne / St / Bt         Equal (==) / Not Equal (!=) / Smaller (<) / Bigger (>)
@@ -153,27 +164,372 @@ QUICK_REF_TEXT = """UCAT LANGUAGE COMPLETE REFERENCE (v3) — developed by deepd
   (cond) If( ... )         Conditional block (or E(...) / If J(lbl) / E J(lbl))
   @name ... @end           Subroutine block (J(name) emits OP_CALL and returns via @end)
   @label                   Jump label (J(label) emits OP_JMP)
-  (( ... ))                Main infinite loop scope
+  (( ... ))                Main infinite loop scope · #halt stops program cleanly
 
-4. TIMING, KEYS & HARDWARE INTERRUPTS
-  UCW(ms)                  Sleep ms (services timers & IRQs in <=10ms slices)
+4. FULL KEYBOARD, MOUSE & INTERRUPTS
+  UCW(ms) / #wait(ms)      Sleep ms (services timers & IRQs in <=10ms slices)
   UWC(ms) E J(name)        Schedule non-blocking timed jump or call
-  IUC(Key)                 1 if pressed: Up, Down, Left, Right, Enter, Space, Esc,
-                           Back, Clear, 2nd, Alpha, Mode, Del, F1..F4, A..Z, 0..9
+  IUC(Key)                 1 if pressed: Up Down Left Right Enter Space Esc Back Del Ins
+                           Home End PgUp PgDn Tab Shift Ctrl Alt Caps F1..F12 2nd Alpha
+                           Mode Clear Click RClick Any Plus Minus Comma Period A..Z 0..9
+  #mousex / #mousey        Logical pointer X/Y coordinates inside screen canvas
+  #lastkey                 Key code of most recently pressed keyboard/mouse input
   #IUCAT0 / #IUCAT1        Hardware interrupt handlers (#IUCAT0 J(fn) or inline @end)
-  O(#cmd)                  Hardware C/HAL bridge (#wlan #gpio #i2c #spi #uart #adc #pwm #ble #mus)
+  O(#cmd)                  Hardware HAL bridge (#wlan #gpio #i2c #spi #uart #adc #pwm #ble #mus)
 
-5. OUTPUT & COLOR PPU (128x64 Monochrome & 160x120 / HD Color)
-  #screen E(text or var)   Print text, register, array element, or alias expression
-  DSP(X= Y=)               Draw pixel (omitting RHS after '=' reuses register X/Y)
-  UH(X= [Y=]) / UV(X= Y=)  Horizontal / vertical line from last point
-  U                        Display Until (flush framebuffer frame & yield)
-  Cf(c) Cl(c)              Clear 256-color buffer / set active draw color index
-  Bg(pa, mode, tint)       Sky parallax fill or red/gold LUT screen tint
-  Rc(map, zb, px,py,pa,tk) Textured Doom visplanes + DDA walls + depth buffer zb[]
-  Sp(id, wx, wy, shade)    Z-buffered 3D sprite projection
-  Bl(id, sx, sy, opt)      2D HUD/weapon blit (id=-1 draws right-aligned red digits)
+5. SCREEN TARGETS, BITMAP WRITER, TRUE RGB COLORS & SOUND
+  #screen E(text or var)   Print to BOTH TI-83 & PC console outputs
+  #screenti83 E(text/var)  Print EXCLUSIVELY to the TI-83 CE screen
+  #screenpc E(text/var)    Print EXCLUSIVELY to the PC screen
+  #w("TEXT") / #w(x,y,val) Write crisp 5x7 bitmap text or numbers right onto pixel screen!
+  DSP(X= Y=) / UH / UV / U Pixel, H-line, V-line, Display Until (flush frame)
+  #line(x0, y0, x1, y1)    Draw arbitrary-angle Bresenham line
+  #rect(x,y,w,h) / #box()  Draw filled rectangle / outline box
+  #circle(cx,cy,r) / #disc Draw outline circle / filled disc
+  #rgb(r, g, b)            True 24-bit color (16.7M RGB on PC + PLAYPAL mapped on TI-83)
+  #color(name)             Named colors: red green blue cyan yellow orange purple pink lime gold...
+  #sfx(1..8)               Arcade synth SFX (1=Laser 2=Coin 3=Jump 4=Boom 5=Hit 6=Powerup 7=Fanfare 8=Blip)
+  #beep(f, ms) / #tone(f,ms,w) Play synth wave (0=Square 1=Saw 2=Tri 3=Sine 4=Noise)
+  #mus(track)              Play/stop background chiptune/MIDI track (0 = stop)
+  Cf / Cl / Bg / Rc / Sp / Bl  256-color Doom PLAYPAL PPU & raycaster
 """
+
+# ---------------------------------------------------------------------------
+# Corrector, Autocomplete, GitHub Updater & Input Utilities (Shared with Game Studio)
+# ---------------------------------------------------------------------------
+
+ALL_DIRECTIVE_SUGGESTIONS: List[Tuple[str, str, int, str]] = [
+    ("screenti83", "#screenti83 E()", 1, "Print exclusively on TI-83 CE screen"),
+    ("screenpc", "#screenpc E()", 1, "Print exclusively on PC screen"),
+    ("#screen E()", "#screen E()", 1, "Print on both PC and TI-83 screens"),
+    ('#w("...")', '#w("")', 2, "Write bitmap 5x7 text onto screen"),
+    ("#w(x,y,val)", "#w(10, 10, X)", 0, "Write text/value at pixel coordinates"),
+    ("#cls", "#cls", 0, "Clear pixels (preserves N, X, Y, Z)"),
+    ("#rgb(r,g,b)", "#rgb(56, 189, 248)", 0, "True 24-bit RGB color (16.7M on PC)"),
+    ("#color(name)", "#color(cyan)", 1, "Named color (cyan, red, gold, lime...)"),
+    ("#rect(x,y,w,h)", "#rect(10, 10, 24, 16)", 0, "Draw filled rectangle"),
+    ("#box(x,y,w,h)", "#box(10, 10, 24, 16)", 0, "Draw outline box"),
+    ("#line(...)", "#line(0, 0, 80, 50)", 0, "Draw line from (x0,y0) to (x1,y1)"),
+    ("#circle(...)", "#circle(64, 32, 14)", 0, "Draw outline circle"),
+    ("#disc(...)", "#disc(64, 32, 12)", 0, "Draw filled disc"),
+    ("#sfx(id)", "#sfx(1)", 1, "Arcade SFX (1=Laser 2=Coin 3=Jump 4=Boom)"),
+    ("#beep(f,ms)", "#beep(440, 120)", 0, "Retro square beep tone"),
+    ("#tone(f,ms,w)", "#tone(660, 140, 2)", 0, "Synth tone (wave 0..4)"),
+    ("#mus(track)", "#mus(1)", 1, "Background music track (0=stop)"),
+    ("#rand(max)", "#rand(10)", 1, "Random integer 0..max-1"),
+    ("#time", "#time", 0, "Elapsed milliseconds"),
+    ("#mousex", "#mousex", 0, "Mouse cursor X coordinate"),
+    ("#mousey", "#mousey", 0, "Mouse cursor Y coordinate"),
+    ("#lastkey", "#lastkey", 0, "Most recent key pressed"),
+    ("#ARY(...)", "#ARY(arr) X=V(16) Y=V(1)", 0, "Declare 1D/2D array"),
+    ("#De(...)", "#De(name, arr[0])", 0, "Compile-time macro alias"),
+    ("#IUCAT0", "#IUCAT0\n    \n@end", 5, "Hardware interrupt vector 0"),
+    ("#IUCAT1", "#IUCAT1\n    \n@end", 5, "Hardware interrupt vector 1"),
+    ("#halt", "#halt", 0, "Stop program execution cleanly"),
+]
+
+ALL_KEY_NAMES = [
+    "Up", "Down", "Left", "Right", "Space", "Enter", "Esc", "Back", "Clear", "Del",
+    "Shift", "Ctrl", "Alt", "Tab", "Caps", "Ins", "Home", "End", "PgUp", "PgDn",
+    "Click", "RClick", "Any", "2nd", "Alpha", "Mode",
+    "W", "A", "S", "D", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12",
+]
+
+
+def suggest_corrector_items(line_before_cursor: str) -> Tuple[str, List[Tuple[str, str, int, int, str]]]:
+    """
+    Analyze text immediately before the cursor and return:
+      (hint_banner, [(pill_label, replacement_text, replace_len, cursor_back, tooltip), ...])
+    """
+    m_iuc = re.search(r"IUC\(\s*([A-Za-z0-9_]*)$", line_before_cursor)
+    if m_iuc:
+        frag = m_iuc.group(1).lower()
+        picks = [k for k in ALL_KEY_NAMES if k.lower().startswith(frag)] or ALL_KEY_NAMES
+        items = [(k, f"{k})", len(m_iuc.group(1)), 0, f"Insert key IUC({k})") for k in picks[:10]]
+        return "Keyboard / Mouse Key (IUC):", items
+
+    m_col = re.search(r"#color\(\s*([A-Za-z]*)$", line_before_cursor)
+    if m_col:
+        frag = m_col.group(1).lower()
+        names = [c for c in sorted(ucat.COLOR_PRESETS) if c.startswith(frag)] or sorted(ucat.COLOR_PRESETS)
+        items = [(c, f"{c})", len(m_col.group(1)), 0, f"RGB {ucat.COLOR_PRESETS[c]}") for c in names[:10]]
+        return "Named Color (#color):", items
+
+    m_sys = re.search(r"O\(#([A-Za-z0-9_]*)$", line_before_cursor)
+    if m_sys:
+        frag = m_sys.group(1).lower()
+        cmds = [c for c in ("gpio", "adc", "pwm", "mus", "wlan", "i2c", "spi", "uart", "ble") if c.startswith(frag)]
+        items = [(f"#{c}", f"{c})", len(m_sys.group(1)), 0, f"Hardware syscall O(#{c})") for c in cmds]
+        return "Hardware Bridge O(#cmd):", items
+
+    m_hash = re.search(r"(#[A-Za-z0-9_]*)$", line_before_cursor)
+    if m_hash:
+        typed = m_hash.group(1)
+        low = typed.lower()
+        if low.startswith("#scr"):
+            items = [
+                ("screenti83", "#screenti83 E()", len(typed), 1, "Output to TI-83 CE Screen only"),
+                ("screenpc", "#screenpc E()", len(typed), 1, "Output to PC Screen only"),
+                ("#screen E()", "#screen E()", len(typed), 1, "Output to BOTH screens"),
+                ("#screen #w()", "#w()", len(typed), 1, "Draw 5x7 text directly on LCD"),
+            ]
+            return "Choose target screen (#screen -> screenti83 or screenpc):", items
+        matched = [
+            it for it in ALL_DIRECTIVE_SUGGESTIONS
+            if it[0].lower().startswith(low.lstrip("#")) or it[1].lower().startswith(low)
+        ]
+        if not matched:
+            matched = ALL_DIRECTIVE_SUGGESTIONS
+        items = [(lbl, ins, len(typed), back, desc) for lbl, ins, back, desc in matched[:9]]
+        return "Directives (#):", items
+
+    return (
+        "Tip: Type #screen for screenti83/screenpc, #w for bitmap text, #color/#rgb, #sfx, IUC(Any)",
+        [
+            ("screenti83", "#screenti83 E()", 0, 1, "Print on TI-83 screen"),
+            ("screenpc", "#screenpc E()", 0, 1, "Print on PC screen"),
+            ('#w("")', '#w("")', 0, 2, "Write text onto pixel canvas"),
+            ("#color(cyan)", "#color(cyan)", 0, 0, "Set RGB color"),
+            ("#sfx(1)", "#sfx(1)", 0, 1, "Play arcade SFX"),
+        ],
+    )
+
+
+def compute_autofix(src: str, err: Optional[ucat.UcatError]) -> Optional[Tuple[str, str]]:
+    """Suggest a concrete 1-click full-source repair when a syntax/compile error occurs."""
+    if err is None:
+        return None
+    lines = src.splitlines()
+    idx = err.line - 1
+    if not (0 <= idx < len(lines)):
+        return None
+    ln = lines[idx]
+
+    if err.code == "UCAT_ERR_UNCLOSED_COMMENT":
+        return ("Close unclosed comment with '_'", src.rstrip() + " _\n")
+    if err.code == "UCAT_ERR_UNCLOSED_STRING":
+        return ('Append closing " on error line', "\n".join(lines[:idx] + [ln + '"'] + lines[idx + 1:]))
+    if err.code == "UCAT_ERR_UNCLOSED_LOOP":
+        return ("Append closing '))' loop end", src.rstrip() + "\n))\n")
+    if err.code == "UCAT_ERR_UNCLOSED_BLOCK":
+        return ("Append closing '@end'", src.rstrip() + "\n@end\n")
+    if err.code == "UCAT_ERR_UNCLOSED_PAREN":
+        return ("Add missing ')' on line", "\n".join(lines[:idx] + [ln + ")"] + lines[idx + 1:]))
+
+    # Check common typos on the offending line
+    fixed_ln = ln
+    # 1. `#screen(...)` / `#screenti83(...)` / `#screenpc(...)` missing `E`
+    m_scr = re.sub(r"(?<!\w)#(screen|screenti83|screenpc)\s*\(", r"#\1 E(", fixed_ln)
+    if m_scr != fixed_ln:
+        return ("Insert missing 'E' in #screen E(...)", "\n".join(lines[:idx] + [m_scr] + lines[idx + 1:]))
+
+    # 2. Python-style `# comment` line -> `_comment_`
+    m_hash_c = re.match(r"^(\s*)#(?!ARY|De|screen|screenti83|screenpc|IUCAT0|IUCAT1|w\b|cls\b|rgb|color|rect|box|line|circle|disc|sfx|beep|tone|mus|rand|time|mousex|mousey|lastkey|halt|stop|wait)(.+)$", fixed_ln)
+    if m_hash_c:
+        rep_c = f"{m_hash_c.group(1)}_ {m_hash_c.group(2).strip().replace('_', '-')} _"
+        return ("Convert '#' comment to UCAT _comment_", "\n".join(lines[:idx] + [rep_c] + lines[idx + 1:]))
+
+    # 3. Unknown key typo inside IUC(...)
+    m_ik = re.search(r"IUC\(\s*([A-Za-z0-9_]+)\s*\)", fixed_ln)
+    if m_ik and "Unknown key" in err.message:
+        close = difflib.get_close_matches(m_ik.group(1), ALL_KEY_NAMES, n=1, cutoff=0.45)
+        if close:
+            rep_k = fixed_ln[:m_ik.start(1)] + close[0] + fixed_ln[m_ik.end(1):]
+            return (f"Fix key typo -> IUC({close[0]})", "\n".join(lines[:idx] + [rep_k] + lines[idx + 1:]))
+
+    # 4. Lowercase built-in command keywords
+    kw_pairs = [
+        (r"\bdsp\b", "DSP"), (r"\buh\b", "UH"), (r"\buv\b", "UV"),
+        (r"\bcra\b", "CRA"), (r"\bucw\b", "UCW"), (r"\buwc\b", "UWC"),
+        (r"\biuc\b", "IUC"), (r"\bif\b", "If"), (r"\bj\(", "J("),
+        (r"\bo\(", "O("), (r"\bv\(", "V("), (r"\bu\b", "U"),
+    ]
+    fixed_kw = fixed_ln
+    for pat, rep in kw_pairs:
+        fixed_kw = re.sub(pat, rep, fixed_kw)
+    if fixed_kw != fixed_ln:
+        return ("Fix lowercase UCAT keyword(s)", "\n".join(lines[:idx] + [fixed_kw] + lines[idx + 1:]))
+
+    return None
+
+
+def build_full_tk_keymap() -> Dict[str, int]:
+    k = ucat.KEYS
+    return {
+        "Up": k["up"], "Down": k["down"], "Left": k["left"], "Right": k["right"],
+        "Return": k["enter"], "KP_Enter": k["enter"], "space": k["space"],
+        "Escape": k["esc"], "BackSpace": k["back"], "Delete": k["del"], "Clear": k["clear"],
+        "Tab": k["tab"], "Caps_Lock": k["caps"],
+        "Shift_L": k["shift"], "Shift_R": k["shift"],
+        "Control_L": k["ctrl"], "Control_R": k["ctrl"],
+        "Alt_L": k["alt"], "Alt_R": k["alt"],
+        "Insert": k["ins"], "Home": k["home"], "End": k["end"],
+        "Prior": k["pgup"], "Next": k["pgdn"],
+        "F1": k["f1"], "F2": k["f2"], "F3": k["f3"], "F4": k["f4"],
+        "F5": k["f5"], "F6": k["f6"], "F7": k["f7"], "F8": k["f8"],
+        "F9": k["f9"], "F10": k["f10"], "F11": k["f11"], "F12": k["f12"],
+    }
+
+
+def resolve_tk_key_id(ev, tk_keymap: Dict[str, int]) -> Optional[int]:
+    ks = getattr(ev, "keysym", "")
+    kid = tk_keymap.get(ks)
+    if kid is not None:
+        return kid
+    if len(ks) == 1 and 33 <= ord(ks) <= 126:
+        return ord(ks.upper())
+    ch = getattr(ev, "char", "")
+    if ch and len(ch) == 1 and 33 <= ord(ch) <= 126:
+        return ord(ch.upper())
+    return None
+
+
+def open_update_dialog(root, app_label: str, asset_name: str, filedialog_mod=None) -> None:
+    """Open non-blocking GitHub latest-release updater window."""
+    import tkinter as tk
+    from tkinter import messagebox
+
+    dlg = tk.Toplevel(root)
+    dlg.title(f"Update {app_label}")
+    dlg.geometry("500x310")
+    dlg.configure(bg="#040608")
+    dlg.transient(root)
+
+    ico = os.path.join(ASSETS_DIR, "ucat_logo.ico")
+    if os.path.exists(ico):
+        try:
+            dlg.iconbitmap(ico)
+        except Exception:
+            pass
+
+    tk.Label(
+        dlg, text=f"{app_label} Updater — developed by deepdev",
+        bg="#040608", fg="#58a6ff", font=("Consolas", 11, "bold"),
+    ).pack(anchor="w", padx=14, pady=(12, 4))
+    tk.Label(
+        dlg, text=f"Installed version: {STUDIO_VERSION}  |  Target package: {asset_name}",
+        bg="#040608", fg="#7d8590", font=("Consolas", 9),
+    ).pack(anchor="w", padx=14)
+
+    status_var = tk.StringVar(value="Checking GitHub for the latest release...")
+    tk.Label(dlg, textvariable=status_var, bg="#040608", fg="#7ee787", font=("Segoe UI", 9, "bold")).pack(anchor="w", padx=14, pady=(8, 4))
+
+    notes_txt = tk.Text(dlg, height=8, bg="#080b10", fg="#c9d1d9", font=("Consolas", 9), border=0, padx=8, pady=6)
+    notes_txt.pack(fill=tk.BOTH, expand=True, padx=14, pady=4)
+    notes_txt.insert("1.0", "Connecting to GitHub API...\n")
+    notes_txt.configure(state=tk.DISABLED)
+
+    btn_row = tk.Frame(dlg, bg="#040608")
+    btn_row.pack(fill=tk.X, padx=14, pady=(4, 12))
+
+    dl_url_holder = {"url": "", "tag": STUDIO_VERSION}
+
+    def do_download() -> None:
+        url = dl_url_holder["url"]
+        if not url:
+            webbrowser.open(GITHUB_RELEASES_WEB)
+            return
+        init_name = f"{os.path.splitext(asset_name)[0]}_{dl_url_holder['tag']}.exe"
+        downloads = os.path.join(os.path.expanduser("~"), "Downloads")
+        if filedialog_mod is not None:
+            dest = filedialog_mod.asksaveasfilename(
+                parent=dlg,
+                initialdir=downloads if os.path.isdir(downloads) else os.path.expanduser("~"),
+                initialfile=init_name,
+                defaultextension=".exe",
+                filetypes=[("Windows Executable", "*.exe")],
+            )
+        else:
+            dest = os.path.join(downloads, init_name)
+        if not dest:
+            return
+        btn_dl.configure(state=tk.DISABLED)
+        status_var.set(f"Downloading {asset_name} ({dl_url_holder['tag']})...")
+
+        def _worker_dl() -> None:
+            try:
+                req = urllib.request.Request(url, headers={"User-Agent": "UCATStudio-Updater"})
+                with urllib.request.urlopen(req, timeout=45) as resp, open(dest, "wb") as out:
+                    while True:
+                        chunk = resp.read(65536)
+                        if not chunk:
+                            break
+                        out.write(chunk)
+                root.after(0, lambda: (
+                    status_var.set(f"Saved latest release to {dest}"),
+                    btn_dl.configure(state=tk.NORMAL),
+                    messagebox.showinfo("UCAT Update Downloaded", f"Downloaded {dl_url_holder['tag']} to:\n{dest}", parent=dlg),
+                ))
+            except Exception as exc:
+                root.after(0, lambda e=exc: (
+                    status_var.set(f"Download error: {e}"),
+                    btn_dl.configure(state=tk.NORMAL),
+                ))
+
+        threading.Thread(target=_worker_dl, daemon=True).start()
+
+    btn_dl = tk.Button(
+        btn_row, text=f"Download {asset_name}", command=do_download, state=tk.DISABLED,
+        bg="#164e27", fg="#ffffff", relief=tk.FLAT, padx=10, pady=5, font=("Segoe UI", 9, "bold"),
+    )
+    btn_dl.pack(side=tk.LEFT)
+
+    tk.Button(
+        btn_row, text="Open Releases in Browser", command=lambda: webbrowser.open(GITHUB_RELEASES_WEB),
+        bg="#12386b", fg="#ffffff", relief=tk.FLAT, padx=10, pady=5, font=("Segoe UI", 9, "bold"),
+    ).pack(side=tk.LEFT, padx=8)
+
+    tk.Button(
+        btn_row, text="Close", command=dlg.destroy,
+        bg="#141b26", fg="#c9d1d9", relief=tk.FLAT, padx=10, pady=5, font=("Segoe UI", 9),
+    ).pack(side=tk.RIGHT)
+
+    def _fetch() -> None:
+        try:
+            req = urllib.request.Request(GITHUB_RELEASES_API, headers={"User-Agent": "UCATStudio-Updater"})
+            with urllib.request.urlopen(req, timeout=8) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            tag = str(data.get("tag_name", "?"))
+            body = str(data.get("body", "")).strip()
+            match_url = ""
+            for a in data.get("assets", []):
+                if str(a.get("name", "")).lower() == asset_name.lower():
+                    match_url = str(a.get("browser_download_url", ""))
+                    break
+            if not match_url and data.get("assets"):
+                for a in data["assets"]:
+                    if str(a.get("name", "")).lower().endswith(".exe"):
+                        match_url = str(a.get("browser_download_url", ""))
+                        break
+            dl_url_holder["url"] = match_url
+            dl_url_holder["tag"] = tag
+            up_msg = f"Up to date ({tag})" if tag == STUDIO_VERSION else f"New release available: {tag} (installed: {STUDIO_VERSION})"
+
+            def _apply_ui() -> None:
+                if not dlg.winfo_exists():
+                    return
+                status_var.set(up_msg)
+                notes_txt.configure(state=tk.NORMAL)
+                notes_txt.delete("1.0", tk.END)
+                notes_txt.insert("1.0", body or f"Release {tag} available on GitHub.")
+                notes_txt.configure(state=tk.DISABLED)
+                if match_url:
+                    btn_dl.configure(state=tk.NORMAL, text=f"Download {asset_name} ({tag})")
+
+            root.after(0, _apply_ui)
+        except Exception as exc:
+            def _err_ui() -> None:
+                if not dlg.winfo_exists():
+                    return
+                status_var.set("Offline / GitHub unreachable — click Open Releases in Browser")
+                notes_txt.configure(state=tk.NORMAL)
+                notes_txt.delete("1.0", tk.END)
+                notes_txt.insert("1.0", f"Could not reach GitHub API ({exc}).\nURL: {GITHUB_RELEASES_WEB}\n")
+                notes_txt.configure(state=tk.DISABLED)
+
+            root.after(0, _err_ui)
+
+    threading.Thread(target=_fetch, daemon=True).start()
 
 
 # ---------------------------------------------------------------------------
@@ -269,8 +625,11 @@ def verify_ucat_program(source: str) -> VerificationReport:
     jumps_after_pc: List[Tuple[int, int]] = []  # (inst_pc, target_pc)
     op_count = 0
 
-    TWO_BYTE_OPS = {ucat.OP_PUSH_I8, ucat.OP_ARY_LOAD, ucat.OP_ARY_STORE, ucat.OP_ARY_LOAD2D,
-                    ucat.OP_ARY_STORE2D, ucat.OP_CR_BLOCK, ucat.OP_PRINT_VAR, ucat.OP_KEY}
+    TWO_BYTE_OPS = {
+        ucat.OP_PUSH_I8, ucat.OP_ARY_LOAD, ucat.OP_ARY_STORE, ucat.OP_ARY_LOAD2D,
+        ucat.OP_ARY_STORE2D, ucat.OP_CR_BLOCK, ucat.OP_PRINT_VAR, ucat.OP_KEY,
+        ucat.OP_SCREEN_TARGET, ucat.OP_WPRINT_VAL, ucat.OP_CIRCLE, ucat.OP_SOUND, ucat.OP_INPUT_VAL,
+    }
     THREE_BYTE_OPS = {ucat.OP_PRINT_STR, ucat.OP_UWC_JMP, ucat.OP_UWC_CALL, ucat.OP_JMP,
                       ucat.OP_JZ, ucat.OP_CALL, ucat.OP_RAYCAST}
 
@@ -279,11 +638,15 @@ def verify_ucat_program(source: str) -> VerificationReport:
         op_count += 1
         if op == ucat.OP_DISPLAY_UNTIL:
             has_display_flush = True
-        elif op in (ucat.OP_DSP, ucat.OP_UH, ucat.OP_UV):
+        elif op in (ucat.OP_DSP, ucat.OP_UH, ucat.OP_UV, ucat.OP_LINE, ucat.OP_RECT, ucat.OP_BOX):
             has_draw_cmd = True
-        elif op in (ucat.OP_CLR_COLOR, ucat.OP_SET_COLOR, ucat.OP_BG, ucat.OP_RAYCAST, ucat.OP_SPRITE3D, ucat.OP_BLIT2D):
+        elif op in (ucat.OP_CLR_COLOR, ucat.OP_SET_COLOR, ucat.OP_SET_RGB, ucat.OP_BG, ucat.OP_RAYCAST, ucat.OP_SPRITE3D, ucat.OP_BLIT2D):
             has_color_ppu = True
             has_draw_cmd = True
+        elif op == ucat.OP_WPRINT_STR:
+            has_draw_cmd = True
+            pc += 4
+            continue
         elif op == ucat.OP_PUSH_F32:
             pc += 5
             continue
@@ -291,6 +654,8 @@ def verify_ucat_program(source: str) -> VerificationReport:
             pc += 4
             continue
         elif op in TWO_BYTE_OPS:
+            if op in (ucat.OP_WPRINT_VAL, ucat.OP_CIRCLE):
+                has_draw_cmd = True
             if op == ucat.OP_CR_BLOCK and pc + 1 < n:
                 cleared_pcs.append((pc, code[pc + 1]))
             pc += 2
@@ -500,6 +865,7 @@ class UcatStudioApp:
         self.show_ti = True
         self.screen_route = "BOTH"  # "BOTH" | "TI-83" | "PC"
         self.show_which_overlay = False
+        self.audio = ucat.UcatAudioEngine(enabled=not bool(os.environ.get("UCAT_HEADLESS")))
         self.adc_value = tk.DoubleVar(value=512.0)
         self.gpio_in = tk.IntVar(value=1)
 
@@ -631,6 +997,21 @@ class UcatStudioApp:
         )
         self.brand_lbl.pack(side=tk.RIGHT, padx=(8, 0))
 
+        self.btn_update = tk.Button(
+            hdr, text="Update",
+            command=lambda: open_update_dialog(self.root, "UCAT Studio", "UCATStudio.exe", self.filedialog),
+            bg="#12386b", fg="#79c0ff", activebackground="#1f4f94", activeforeground="#ffffff",
+            relief=tk.FLAT, font=("Consolas", 9, "bold"), padx=9, pady=3, takefocus=0,
+        )
+        self.btn_update.pack(side=tk.RIGHT, padx=(6, 0))
+
+        self.audio_var = tk.StringVar(value="Sound: ON")
+        self.btn_audio = tk.Button(
+            hdr, textvariable=self.audio_var, command=self.toggle_audio,
+            bg="#10331c", fg="#7ee787", relief=tk.FLAT, font=("Consolas", 9, "bold"), padx=8, pady=3, takefocus=0,
+        )
+        self.btn_audio.pack(side=tk.RIGHT, padx=4)
+
         self.file_badge_var = tk.StringVar(value="Untitled.ucat")
         tk.Label(
             hdr, textvariable=self.file_badge_var, fg="#e6edf3", bg="#0e131b",
@@ -707,6 +1088,27 @@ class UcatStudioApp:
         self.editor.tag_configure("syn_loop", foreground="#ffa657", font=("Consolas", 11, "bold"))
         self.editor.tag_configure("syn_sys", foreground="#f778ba", font=("Consolas", 11, "bold"))
         self.editor.tag_configure("err_line", background="#361116")
+
+        # Live Corrector & Autocomplete Bar (#screen -> screenti83 / screenpc + quick fixes)
+        self.corrector_bar = tk.Frame(left, bg="#0b1017", padx=6, pady=4)
+        self.corrector_bar.pack(fill=tk.X)
+        tk.Label(
+            self.corrector_bar, text="Corrector", bg="#3b2069", fg="#f0f6fc",
+            font=("Consolas", 8, "bold"), padx=5, pady=1,
+        ).pack(side=tk.LEFT, padx=(0, 6))
+        self.corrector_hint_var = tk.StringVar(value="Type #screen -> screenti83 or screenpc")
+        tk.Label(
+            self.corrector_bar, textvariable=self.corrector_hint_var,
+            bg="#0b1017", fg="#79c0ff", font=("Segoe UI", 8),
+        ).pack(side=tk.LEFT, padx=(0, 6))
+        self.corrector_pills = tk.Frame(self.corrector_bar, bg="#0b1017")
+        self.corrector_pills.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        self.autofix_payload: Optional[Tuple[str, str]] = None
+        self.btn_autofix = tk.Button(
+            self.corrector_bar, text="Auto-Fix", command=self.apply_autofix,
+            bg="#631b21", fg="#ffffff", relief=tk.FLAT, padx=7, pady=1,
+            font=("Consolas", 8, "bold"), takefocus=0,
+        )
 
         self.status_var = tk.StringVar(value="Ready")
         self.status_lbl = tk.Label(
@@ -1114,27 +1516,111 @@ class UcatStudioApp:
         canvas.create_text(10, 14, anchor="w", text=lbl, fill=fg, font=("Consolas", 9, "bold"), tags=("which_tag",))
 
     def _bind_events(self) -> None:
-        self.canvas.bind("<Button-1>", lambda _e: self.set_play_focus(True))
-        self.pc_canvas.bind("<Button-1>", lambda _e: self.set_play_focus(True))
+        self.corrector_first_item: Optional[Tuple[str, str, int, int, str]] = None
+        self._bind_canvas_pointer(self.canvas, "ti")
+        self._bind_canvas_pointer(self.pc_canvas, "pc")
         self.editor.bind("<Button-1>", lambda _e: self.set_play_focus(False))
         self.editor.bind("<KeyRelease>", self._on_editor_change)
-        self.editor.bind("<ButtonRelease-1>", lambda _e: self._update_cursor_pos())
+        self.editor.bind("<ButtonRelease-1>", lambda _e: (self._update_cursor_pos(), self._update_corrector()))
+        self.editor.bind("<Tab>", self._on_editor_tab)
+        self.root.bind("<Control-space>", lambda _e: (self._accept_first_suggestion(), "break")[1])
         self.root.bind("<Control-o>", lambda _e: (self.open_file(), "break")[1])
         self.root.bind("<Control-s>", lambda _e: (self.save_file(), "break")[1])
 
-        self.tk_keymap = {
-            "Up": ucat.KEYS["up"], "Down": ucat.KEYS["down"],
-            "Left": ucat.KEYS["left"], "Right": ucat.KEYS["right"],
-            "Return": ucat.KEYS["enter"], "space": ucat.KEYS["space"],
-            "Escape": ucat.KEYS["esc"], "BackSpace": ucat.KEYS["clear"],
-            "Delete": ucat.KEYS["del"],
-            "F1": ucat.KEYS["f1"], "F2": ucat.KEYS["f2"],
-            "F3": ucat.KEYS["f3"], "F4": ucat.KEYS["f4"],
-            "Shift_L": ucat.KEYS["2nd"], "Control_L": ucat.KEYS["2nd"],
-        }
+        self.tk_keymap = build_full_tk_keymap()
         self.root.bind_all("<KeyPress>", self._on_key_down)
         self.root.bind_all("<KeyRelease>", self._on_key_up)
         self.root.protocol("WM_DELETE_WINDOW", self.on_close)
+
+    def _bind_canvas_pointer(self, canvas, target: str) -> None:
+        def _update_xy(ev) -> None:
+            if self.vm is None:
+                return
+            w = max(1, int(canvas.cget("width")))
+            h = max(1, int(canvas.cget("height")))
+            lw = ucat.UCAT_DISP_CW if self.vm.color_mode else ucat.UCAT_DISP_W
+            lh = ucat.UCAT_DISP_CH if self.vm.color_mode else ucat.UCAT_DISP_H
+            self.vm.mouse_x = max(0, min(lw - 1, int(ev.x * lw / w)))
+            self.vm.mouse_y = max(0, min(lh - 1, int(ev.y * lh / h)))
+
+        def _press(ev, kid: int) -> None:
+            self.set_play_focus(True)
+            _update_xy(ev)
+            if self.vm is not None:
+                self.vm.keys[kid] = True
+                self.vm.latched_keys[kid] = True
+                self.vm.last_key = kid
+
+        def _release(ev, kid: int) -> None:
+            _update_xy(ev)
+            if self.vm is not None:
+                self.vm.keys[kid] = False
+
+        canvas.bind("<Motion>", _update_xy)
+        canvas.bind("<ButtonPress-1>", lambda e: _press(e, ucat.KEYS["click"]))
+        canvas.bind("<ButtonRelease-1>", lambda e: _release(e, ucat.KEYS["click"]))
+        canvas.bind("<ButtonPress-3>", lambda e: _press(e, ucat.KEYS["rclick"]))
+        canvas.bind("<ButtonRelease-3>", lambda e: _release(e, ucat.KEYS["rclick"]))
+
+    def toggle_audio(self) -> None:
+        self.audio.muted = not self.audio.muted
+        if self.audio.muted:
+            self.audio.stop_music()
+        self.audio_var.set("Sound: MUTE" if self.audio.muted else "Sound: ON")
+        self.btn_audio.configure(
+            bg="#4d1f24" if self.audio.muted else "#10331c",
+            fg="#ff7b72" if self.audio.muted else "#7ee787",
+        )
+
+    def _apply_suggestion(self, replacement: str, replace_len: int, cursor_back: int) -> None:
+        if replace_len > 0:
+            self.editor.delete(f"insert-{replace_len}c", "insert")
+        self.editor.insert("insert", replacement)
+        if cursor_back > 0:
+            self.editor.mark_set("insert", f"insert-{cursor_back}c")
+        self.editor.focus_set()
+        self._on_editor_change()
+
+    def _accept_first_suggestion(self) -> None:
+        if self.corrector_first_item is not None:
+            _lbl, rep, rlen, back, _desc = self.corrector_first_item
+            self._apply_suggestion(rep, rlen, back)
+
+    def _on_editor_tab(self, _ev=None) -> Optional[str]:
+        line_before = self.editor.get("insert linestart", "insert")
+        if re.search(r"(?:#[A-Za-z0-9_]*|IUC\(\s*[A-Za-z0-9_]*|#color\(\s*[A-Za-z]*|O\(#[A-Za-z0-9_]*)$", line_before):
+            self._accept_first_suggestion()
+            return "break"
+        return None
+
+    def _update_corrector(self) -> None:
+        tk = self.tk
+        line_before = self.editor.get("insert linestart", "insert")
+        hint, items = suggest_corrector_items(line_before)
+        self.corrector_hint_var.set(hint)
+        self.corrector_first_item = items[0] if items else None
+        for child in self.corrector_pills.winfo_children():
+            child.destroy()
+        for lbl, rep, rlen, back, _desc in items[:6]:
+            is_target = lbl in ("screenti83", "screenpc")
+            tk.Button(
+                self.corrector_pills, text=lbl,
+                bg="#12386b" if is_target else "#141b26",
+                fg="#7ee787" if is_target else "#c9d1d9",
+                activebackground="#1e4f96", activeforeground="#ffffff",
+                relief=tk.FLAT, padx=6, pady=1, font=("Consolas", 8, "bold"), takefocus=0,
+                command=lambda r=rep, rl=rlen, bk=back: self._apply_suggestion(r, rl, bk),
+            ).pack(side=tk.LEFT, padx=2)
+
+    def apply_autofix(self) -> None:
+        if not self.autofix_payload:
+            return
+        _lbl, patched = self.autofix_payload
+        self.editor.delete("1.0", self.tk.END)
+        self.editor.insert("1.0", patched)
+        self._refresh_lines_and_highlight()
+        self.verify_now(False)
+        self._update_corrector()
 
     def set_play_focus(self, active: bool) -> None:
         self.play_focus = bool(active)
@@ -1168,7 +1654,7 @@ class UcatStudioApp:
 
         rules = [
             ("syn_loop", r"\(\(|\)\)"),
-            ("syn_dir", r"#(?:ARY|De|screen|IUCAT0|IUCAT1)\b"),
+            ("syn_dir", r"#(?:ARY|De|screenti83|screenpc|screen|IUCAT0|IUCAT1|w|cls|rgb|color|rect|box|line|circle|disc|sfx|beep|tone|mus|rand|time|mousex|mousey|lastkey|halt|stop|wait)\b"),
             ("syn_sys", r"#[A-Za-z_][A-Za-z0-9_]*"),
             ("syn_label", r"@(?:end|[A-Za-z][A-Za-z0-9_]*)\b"),
             ("syn_reg", r"\b[NXYZ]\b"),
@@ -1186,12 +1672,14 @@ class UcatStudioApp:
     def _on_editor_change(self, _ev=None) -> None:
         self._update_cursor_pos()
         self._refresh_lines_and_highlight()
+        self._update_corrector()
         if self.check_job is not None:
             self.root.after_cancel(self.check_job)
         self.check_job = self.root.after(260, lambda: self.verify_now(False))
 
     def verify_now(self, focus_tab: bool = True) -> Optional[ucat.UcatProgram]:
         tk = self.tk
+        self._update_corrector()
         self.editor.tag_remove("err_line", "1.0", tk.END)
         src = self.editor.get("1.0", "end-1c")
         rep = verify_ucat_program(src)
@@ -1202,6 +1690,12 @@ class UcatStudioApp:
 
         if not rep.ok and rep.error is not None:
             e = rep.error
+            self.autofix_payload = compute_autofix(src, e)
+            if self.autofix_payload:
+                self.btn_autofix.configure(text=f"Fix: {self.autofix_payload[0]}")
+                self.btn_autofix.pack(side=tk.RIGHT, padx=(6, 0))
+            else:
+                self.btn_autofix.pack_forget()
             self.status_lbl.configure(fg="#ff7b72", bg="#1f0b0e")
             self.status_var.set(f"FAIL [Line {e.line}, Col {e.col}] {e.code}: {e.message}")
             self.editor.tag_add("err_line", f"{e.line}.0", f"{e.line}.end+1c")
@@ -1218,6 +1712,9 @@ class UcatStudioApp:
                 self.editor.mark_set("insert", f"{e.line}.{max(0, e.col - 1)}")
                 self.editor.see("insert")
             return None
+
+        self.autofix_payload = None
+        self.btn_autofix.pack_forget()
 
         prog = rep.prog
         st = rep.stats
@@ -1271,6 +1768,15 @@ class UcatStudioApp:
         self.disasm_txt.configure(state=tk.DISABLED)
         return prog
 
+    def _visible_logs_for(self, vm: ucat.UcatVM, target: str) -> List[str]:
+        if not self._screen_allows(target):
+            return []
+        bit = 2 if target == "pc" else 1
+        tgs = getattr(vm, "log_targets", None)
+        if tgs and len(tgs) == len(vm.logs):
+            return [m for m, tm in zip(vm.logs, tgs) if (tm & bit)]
+        return list(vm.logs)
+
     def _render_single_screen(
         self, panel: Dict[str, object], vm: ucat.UcatVM,
         has_color: bool, has_mono_px: bool, scale: int, cw: int, ch: int,
@@ -1281,10 +1787,14 @@ class UcatStudioApp:
         canvas = panel["canvas"]
         canvas.delete("screen_text")
         routed = self._screen_allows(target)
+        t_logs = self._visible_logs_for(vm, target)
 
         if has_color:
-            panel["title_var"].set(f"{'PC PPU' if is_pc else '160x120 PLAYPAL'} ({cw}x{ch})")
-            rgb_arr = vm._pack.PLAYPAL_RGB[vm.display_cfb]
+            use_true_rgb = is_pc and getattr(vm, "pc_rgb_mode", False) and getattr(vm, "display_rgb_fb", None) is not None
+            panel["title_var"].set(
+                f"{'PC TRUE-RGB' if use_true_rgb else ('PC PPU' if is_pc else '160x120 PLAYPAL')} ({cw}x{ch})"
+            )
+            rgb_arr = vm.display_rgb_fb if use_true_rgb else vm._pack.PLAYPAL_RGB[vm.display_cfb]
             if Image is not None and ImageTk is not None:
                 im = Image.fromarray(rgb_arr).resize((cw, ch), Image.Resampling.NEAREST)
                 ph = ImageTk.PhotoImage(im)
@@ -1298,8 +1808,8 @@ class UcatStudioApp:
             canvas.itemconfigure(panel["img_id"], image=ph)
         else:
             lut = self.PC_MONO_LUT if is_pc else self.MONO_LUT
-            if vm.logs and not has_mono_px:
-                panel["title_var"].set("PC CONSOLE (#screen)" if is_pc else "128x64 #screen LCD")
+            if t_logs and not has_mono_px:
+                panel["title_var"].set("PC CONSOLE (#screenpc)" if is_pc else "128x64 #screenti83")
             else:
                 panel["title_var"].set(f"{'PC DISPLAY' if is_pc else '128x64 MONO'} ({cw}x{ch})")
             canvas.configure(width=cw, height=ch, bg=panel["canvas_bg"])
@@ -1316,16 +1826,16 @@ class UcatStudioApp:
                 row_step = max(16, (ch - top_y - 8) // 7)
                 font_sz = 11 if scale >= 3 else 9
                 max_chars = 34 if scale >= 3 else 28
-                if routed:
+                if t_logs:
                     ink = "#7ee787" if is_pc else "#0e1610"
                     prefix = "> " if is_pc else ""
-                    for row_i, line_txt in enumerate(vm.logs[-7:]):
+                    for row_i, line_txt in enumerate(t_logs[-7:]):
                         canvas.create_text(
                             10, top_y + row_i * row_step, anchor="nw",
                             text=(prefix + line_txt)[:max_chars], fill=ink,
                             font=("Consolas", font_sz, "bold"), tags=("screen_text",),
                         )
-                else:
+                elif not routed:
                     other = "TI-83" if is_pc else "PC"
                     canvas.create_text(
                         cw // 2, ch // 2, anchor="center",
@@ -1339,10 +1849,12 @@ class UcatStudioApp:
         else:
             self.img_ref = panel["img_ref"]
 
-        if vm.logs and routed:
-            panel["banner_var"].set(f"[#screen -> {target.upper()}] {vm.logs[-1][:34]}")
-        elif vm.logs:
+        if t_logs:
+            panel["banner_var"].set(f"[#screen -> {target.upper()}] {t_logs[-1][:34]}")
+        elif vm.logs and not routed:
             panel["banner_var"].set(f"[#screen muted: {self.screen_route} only]")
+        elif vm.logs:
+            panel["banner_var"].set(f"[#screen: targeted other display]")
         else:
             panel["banner_var"].set("")
 
@@ -1355,6 +1867,7 @@ class UcatStudioApp:
         if vm is None:
             return
 
+        self.audio.handle_vm_audio(vm)
         has_color = bool(vm.color_mode and vm.display_cfb is not None)
         has_mono_px = any(vm.display_fb)
         scale, cw, ch = self._compute_display_dims(has_color)
@@ -1417,6 +1930,7 @@ class UcatStudioApp:
         if self.tick_job is not None:
             self.root.after_cancel(self.tick_job)
             self.tick_job = None
+        self.audio.stop_music()
 
     def toggle_pause(self) -> None:
         if self.vm is None:
@@ -1434,6 +1948,8 @@ class UcatStudioApp:
             return False
         if self.vm.color_mode and self.vm.cfb is not None and self.vm.display_cfb is not None:
             self.vm._np.copyto(self.vm.display_cfb, self.vm.cfb)
+            if self.vm.pc_rgb_mode and self.vm.rgb_fb is not None and self.vm.display_rgb_fb is not None:
+                self.vm._np.copyto(self.vm.display_rgb_fb, self.vm.rgb_fb)
             return True
         if any(self.vm.fb):
             self.vm.display_fb[:] = self.vm.fb
@@ -1597,22 +2113,18 @@ class UcatStudioApp:
             return "break"
         if not self.play_focus or self.vm is None:
             return None
-        kid = self.tk_keymap.get(ks)
-        if kid is None and len(ks) == 1 and ks.isalnum():
-            kid = ord(ks.upper())
+        kid = resolve_tk_key_id(ev, self.tk_keymap)
         if kid is not None:
             self.vm.keys[kid] = True
             self.vm.latched_keys[kid] = True
+            self.vm.last_key = kid
             return "break"
         return None
 
     def _on_key_up(self, ev) -> Optional[str]:
         if not self.play_focus or self.vm is None:
             return None
-        ks = ev.keysym
-        kid = self.tk_keymap.get(ks)
-        if kid is None and len(ks) == 1 and ks.isalnum():
-            kid = ord(ks.upper())
+        kid = resolve_tk_key_id(ev, self.tk_keymap)
         if kid is not None:
             self.vm.keys[kid] = False
             return "break"
@@ -1672,6 +2184,8 @@ def main() -> int:
         app.set_screen_visible("pc", False)  # close PC with X -> TI-83 scales up to 3x
         assert not app.show_pc and app.show_ti and int(app.canvas.cget("width")) == ucat.UCAT_DISP_W * 3
         app.set_screen_visible("pc", True)
+        app.cycle_screen_route()  # TI-83 -> PC
+        app.cycle_screen_route()  # PC -> BOTH
         app.editor.delete("1.0", tk.END)
         app.editor.insert("1.0", "DSP(X=10 Y=10) UH(X=20 Y=10)")
         app.compile_and_run()
@@ -1679,6 +2193,20 @@ def main() -> int:
         assert any(app.vm.display_fb)
         assert not app.canvas.find_withtag("screen_text")
         assert not app.pc_canvas.find_withtag("screen_text")
+        # Verify v4 Corrector suggestions (#screen -> screenti83 / screenpc), Autofix, Update button & target routing
+        _h, items = suggest_corrector_items("#screen")
+        lbls = [it[0] for it in items]
+        assert "screenti83" in lbls and "screenpc" in lbls, lbls
+        fix = compute_autofix("#screen(HI)", ucat.UcatError("UCAT_ERR_SYNTAX", 1, 8, "Expected 'E'"))
+        assert fix is not None and "#screen E(HI)" in fix[1], fix
+        assert app.btn_update.cget("text") == "Update"
+        app.editor.delete("1.0", tk.END)
+        app.editor.insert("1.0", '#screenti83 E(TI ONLY)\n#screenpc E(PC ONLY)\n#color(cyan)\n#rect(4,4,10,10)\n#w(4, 20, "HI")\n#sfx(1)\nU')
+        app.compile_and_run()
+        app.stop_vm()
+        assert app._visible_logs_for(app.vm, "ti") == ["TI ONLY"]
+        assert app._visible_logs_for(app.vm, "pc") == ["PC ONLY"]
+        assert app.vm.pc_rgb_mode and len(app.vm.audio_events) >= 0
         root.update_idletasks()
         app.on_close()
         return 0
