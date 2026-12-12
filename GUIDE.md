@@ -100,7 +100,7 @@ _ 5. Print a #De compile-time alias expression _
 ```
 
 **Where does `#screen E(...)` appear?**
-- In **UCAT Studio (`UCATStudio.exe`):** Directly on the **TI-83 Premium CE LCD screen** (when no pixels are drawn yet), in the live `[#screen]` ticker directly beneath `(TI-83 Premium CE Emulator)`, and logged in full inside the **`#screen & HAL`** tab. (Single-shot `DSP`/`UH`/`UV` drawings also auto-flush to the LCD at program end even if you forget `U`!)
+- In **UCAT Studio (`UCATStudio.exe`):** Rendered directly onto **both** the **PC Output** screen (dark OLED console) and the **TI-83 CE LCD** screen (when no pixels are drawn), in each panel's `[#screen]` ticker, and logged in full inside the **`#screen & HAL`** tab. Use the top bar's **`#screen -> BOTH / TI-83 / PC`** button to route `#screen E(...)` to a specific screen, click **`? Which #screen`** to identify which screen is which, or click the **`✕`** button on either panel to use 1 output at a time! (Single-shot `DSP`/`UH`/`UV` drawings also auto-flush at program end even if `U` is omitted.)
 - On a **real TI-83 Premium CE (`ti83ce/` & `ti83ce_doom/`):** Rendered at the top status banner of the calculator screen.
 - In **custom C firmware (`ucat.c`):** Routed to `hal->print_str` and `hal->print_num` (defaulting to `stdout` if no custom HAL is supplied).
 
@@ -286,7 +286,11 @@ Pass 1 parses syntax, collects all `#ARY`, `#De`, `@name`/`@end`, validates bala
 
 ### UCAT Studio UI Panels
 - **Code Editor (Left):** Live syntax highlighting for `#directives`, `@labels`, `(( loops ))`, `_comments_`, registers `N/X/Y/Z`, and red error-line highlighting with line/column jump-to-error.
-- **TI-83 Premium CE Emulator (Top Right):** Auto-switches between `128x64` monochrome LCD and `160x120` 256-color PLAYPAL PPU, with live frame counter, clickable D-Pad, `2nd`/`Enter`/`Space`/`Clear`, and live **`IRQ0 (#IUCAT0)`** / **`IRQ1 (#IUCAT1)`** hardware trigger buttons.
+- **Dual Output Screens — PC & TI-83 CE (Top Right):**
+  - **PC Screen:** High-contrast OLED desktop output (`#05080d` cyan pixels / `#screen` terminal + color PPU) labeled `(PC Output — Desktop Display)`.
+  - **TI-83 CE Screen:** Hardware calculator LCD (`#97ad86` olive monochrome `128x64` / `160x120` 256-color PLAYPAL PPU) labeled `(TI-83 Premium CE Emulator)`.
+  - **One-at-a-Time `✕` Close & `#screen` Routing Bar:** Click **`✕`** in either panel's top corner to close it and enlarge the remaining screen (`2x` dual -> `3x` single); reopen anytime with **`PC Screen`** / **`TI-83 Screen`**. Click **`#screen -> BOTH / TI-83 / PC`** to pick which screen receives `#screen E(...)`, or click **`? Which #screen`** to overlay clear screen identity tags on both displays.
+  - Interactive D-Pad, `2nd`/`Enter`/`Space`/`Clear`, **`Run`**, and **`IRQ0 (#IUCAT0)`** / **`IRQ1 (#IUCAT1)`** hardware trigger buttons sit right beneath the screens.
 - **Inspector Notebook (Bottom Right):**
   - **Verifier & Audit:** Exact byte/pool usage progress bars + static audit findings (`UNUSED_FUNC`, `CR_HAZARD`, `NO_DISPLAY_FLUSH`, `TI_DOOM_STR_LIMIT`, `TI_DOOM_POOL_LIMIT`, `SINGLE_SHOT`).
   - **`#screen & HAL`:** Chronological `#screen E(...)` console log plus live GPIO LED toggles and ADC slider injected into `O(#gpio)` / `O(#adc)`.

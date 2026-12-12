@@ -23,7 +23,7 @@ The exact same `.ucat` codebase runs on bare-metal calculators and in full **108
 ### Highlights
 - **Official Desktop IDE & Verifier ([`ucat_studio.py`](ucat_studio.py)):**
   - Write, live syntax-highlight, **strictly verify** (exact two-pass compiler parity + static safety & TI-83 CE budget audit), disassemble, step-debug, and export precompiled C `.h` snapshots.
-  - Built-in interactive TI-83 CE simulator supporting both **128x64 Monochrome LCD** and **160x120 256-Color PLAYPAL PPU**, mock GPIO/ADC sliders (`O(#gpio)`, `O(#adc)`), and `#IUCAT0` / `#IUCAT1` hardware interrupts.
+  - Dual-output simulator showing both **PC Output** (desktop OLED console/graphics) and **TI-83 Premium CE Emulator** (`128x64` mono LCD & `160x120` 256-Color PLAYPAL PPU) side-by-side or one-at-a-time via per-screen **`✕`** close buttons, with `#screen -> BOTH / TI-83 / PC` routing, `? Which #screen` labels, mock GPIO/ADC sliders (`O(#gpio)`, `O(#adc)`), and `#IUCAT0` / `#IUCAT1` interrupts.
 - **Two-Pass Zero-Allocation Compiler & VM ([`ucat.h`](ucat.h) / [`ucat.c`](ucat.c)):**
   - Full pre-flight validation pass refuses to compile unclosed parentheses `( )`, loops `(( ))`, comments `_..._`, strings `"..."`, blocks `@name...@end`, or undefined labels/arrays.
   - `62` compact bytecode opcodes (`0x00`–`0x3D`), `4` CPU-register scalars (`N, X, Y, Z`), dense 1D/2D arrays (`#ARY`), compile-time aliases (`#De`), live block RAM wiping (`CR`), timers (`UWC`), IRQs (`#IUCAT0/1`), and hardware HAL syscalls (`O(#cmd)`).
@@ -38,7 +38,7 @@ The exact same `.ucat` codebase runs on bare-metal calculators and in full **108
 ## Quick Start
 
 ### 1. Download Ready-to-Run Windows App (`UCATStudio.exe`)
-No Python install required! Download **`UCATStudio.exe`** (with the Big-U Pixel Cat app icon, deep OLED dark theme, strict Verifier, TI-83 Premium CE Emulator, and built-in Snake & DOOM examples) from the **[GitHub Releases](https://github.com/brunodobai-afk/ucat/releases)** page.
+No Python install required! Download **`UCATStudio.exe`** (with the Big-U Pixel Cat app icon, deep OLED dark theme, strict Verifier, dual PC + TI-83 Premium CE outputs, and built-in Snake & DOOM examples) from the **[GitHub Releases](https://github.com/brunodobai-afk/ucat/releases)** page.
 
 > **Windows SmartScreen Note:** Because `UCATStudio.exe` is an unsigned indie `.exe` build, Windows may show *"Windows protected your PC"* on first run — click **More info -> Run anyway** (or run from Python source below).
 

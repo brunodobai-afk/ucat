@@ -482,8 +482,8 @@ class UcatStudioApp:
         self.root = root
 
         self.root.title("UCAT Studio — Compiler, Verifier & TI-83 Premium CE Emulator | developed by deepdev")
-        self.root.geometry("1340x840")
-        self.root.minsize(1100, 700)
+        self.root.geometry("1380x850")
+        self.root.minsize(1140, 700)
         self.root.configure(bg="#040608")
 
         self.file_path: Optional[str] = initial_file
@@ -496,6 +496,10 @@ class UcatStudioApp:
         self.play_focus = False
         self.log_cursor = 0
         self.sys_cursor = 0
+        self.show_pc = True
+        self.show_ti = True
+        self.screen_route = "BOTH"  # "BOTH" | "TI-83" | "PC"
+        self.show_which_overlay = False
         self.adc_value = tk.DoubleVar(value=512.0)
         self.gpio_in = tk.IntVar(value=1)
 
@@ -642,8 +646,8 @@ class UcatStudioApp:
 
         left = tk.Frame(paned, bg="#080b10")
         right = tk.Frame(paned, bg="#080b10")
-        paned.add(left, minsize=560)
-        paned.add(right, minsize=560)
+        paned.add(left, minsize=520)
+        paned.add(right, minsize=610)
 
         # ---- Left Toolbar & Code Editor ----
         tb = tk.Frame(left, bg="#0b1017", padx=6, pady=5)
@@ -711,41 +715,94 @@ class UcatStudioApp:
         )
         self.status_lbl.pack(fill=tk.X)
 
-        # ---- Right Pane: Virtual Calculator LCD + Keypad + Notebook ----
-        bezel = tk.Frame(right, bg="#020305", bd=3, relief=tk.RIDGE, padx=10, pady=8)
-        bezel.pack(fill=tk.X, padx=6, pady=(4, 2))
+        # ---- Right Pane: Output Control Bar + Dual PC / TI-83 Screens + Keypad + Notebook ----
+        out_bar = tk.Frame(right, bg="#0b1017", padx=6, pady=4)
+        out_bar.pack(fill=tk.X, padx=6, pady=(4, 2))
 
-        lcd_top = tk.Frame(bezel, bg="#020305")
-        lcd_top.pack(fill=tk.X)
-        self.lcd_title_var = tk.StringVar(value="UCAT VIRTUAL LCD (128x64 MONO)")
-        tk.Label(lcd_top, textvariable=self.lcd_title_var, bg="#020305", fg="#7d8590", font=("Consolas", 9, "bold")).pack(side=tk.LEFT)
-        self.fps_var = tk.StringVar(value="FRAMES: 0")
-        tk.Label(lcd_top, textvariable=self.fps_var, bg="#020305", fg="#3fb950", font=("Consolas", 9, "bold")).pack(side=tk.RIGHT)
-
-        self.SCALE = 3
-        self.LCD_BG = "#97ad86"
-        self.canvas = tk.Canvas(
-            bezel, width=ucat.UCAT_DISP_W * self.SCALE, height=ucat.UCAT_DISP_H * self.SCALE,
-            bg=self.LCD_BG, highlightthickness=2, highlightbackground="#161f2c",
+        self.btn_toggle_pc = tk.Button(
+            out_bar, text="PC Screen", command=lambda: self.set_screen_visible("pc", not self.show_pc),
+            bg="#0e2c44", fg="#38bdf8", relief=tk.FLAT, padx=7, pady=2,
+            font=("Consolas", 9, "bold"), takefocus=0,
         )
-        self.canvas.pack(pady=(4, 2))
-        self.canvas_img_id = self.canvas.create_image(0, 0, anchor=tk.NW)
+        self.btn_toggle_pc.pack(side=tk.LEFT, padx=(0, 3))
+
+        self.btn_toggle_ti = tk.Button(
+            out_bar, text="TI-83 Screen", command=lambda: self.set_screen_visible("ti", not self.show_ti),
+            bg="#10331c", fg="#7ee787", relief=tk.FLAT, padx=7, pady=2,
+            font=("Consolas", 9, "bold"), takefocus=0,
+        )
+        self.btn_toggle_ti.pack(side=tk.LEFT, padx=3)
+
+        self.btn_which_screen = tk.Button(
+            out_bar, text="? Which #screen", command=self.toggle_which_screen,
+            bg="#3b2069", fg="#f0f6fc", relief=tk.FLAT, padx=7, pady=2,
+            font=("Consolas", 9, "bold"), takefocus=0,
+        )
+        self.btn_which_screen.pack(side=tk.RIGHT, padx=(3, 0))
+
+        self.btn_screen_route = tk.Button(
+            out_bar, text="#screen -> BOTH", command=self.cycle_screen_route,
+            bg="#12386b", fg="#79c0ff", relief=tk.FLAT, padx=7, pady=2,
+            font=("Consolas", 9, "bold"), takefocus=0,
+        )
+        self.btn_screen_route.pack(side=tk.RIGHT, padx=3)
+
+        self.which_bar = tk.Frame(right, bg="#0e1624", padx=8, pady=4)
+        self.which_bar_lbl = tk.Label(
+            self.which_bar,
+            text=(
+                "PC SCREEN (Left): Desktop OLED display (#screen console + cyan/color PPU)   |   "
+                "TI-83 SCREEN (Right): Calculator LCD (#97ad86 / 160x120 PLAYPAL)\n"
+                "Click ✕ on either screen to use 1 at a time  •  "
+                "Click [#screen -> ...] to choose where #screen E(...) prints."
+            ),
+            bg="#0e1624", fg="#c9d1d9", font=("Segoe UI", 8), justify=tk.LEFT, anchor="w",
+        )
+        self.which_bar_lbl.pack(fill=tk.X)
+
+        self.screens_row = tk.Frame(right, bg="#080b10")
+        self.screens_row.pack(fill=tk.X, padx=6, pady=2)
+
+        self.SCALE = 2
+        self.LCD_BG = "#97ad86"
+        self.PC_BG = "#05080d"
+
+        self.pc_panel = self._build_screen_panel(
+            self.screens_row, target="pc",
+            badge_text="PC SCREEN", badge_bg="#0e2c44", badge_fg="#38bdf8",
+            title_init="PC OUTPUT (#screen)", caption_text="(PC Output — Desktop Display)",
+            caption_fg="#38bdf8", canvas_bg=self.PC_BG, fps_fg="#38bdf8", banner_fg="#7ee787",
+        )
+        self.ti_panel = self._build_screen_panel(
+            self.screens_row, target="ti",
+            badge_text="TI-83 CE", badge_bg="#164e27", badge_fg="#7ee787",
+            title_init="128x64 MONO LCD", caption_text="(TI-83 Premium CE Emulator)",
+            caption_fg="#79c0ff", canvas_bg=self.LCD_BG, fps_fg="#3fb950", banner_fg="#7ee787",
+        )
+
+        # Compatibility aliases expected across methods/tests
+        self.pc_bezel = self.pc_panel["bezel"]
+        self.pc_canvas = self.pc_panel["canvas"]
+        self.pc_canvas_img_id = self.pc_panel["img_id"]
+        self.pc_img_ref = None
+        self.ti_bezel = self.ti_panel["bezel"]
+        self.canvas = self.ti_panel["canvas"]
+        self.canvas_img_id = self.ti_panel["img_id"]
         self.img_ref = None
+        self.lcd_title_var = self.ti_panel["title_var"]
+        self.fps_var = self.ti_panel["fps_var"]
+        self.screen_banner_var = self.ti_panel["banner_var"]
 
-        tk.Label(
-            bezel, text="(TI-83 Premium CE Emulator)",
-            bg="#020305", fg="#79c0ff", font=("Consolas", 9, "bold"),
-        ).pack(pady=(0, 2))
+        self.no_screens_lbl = tk.Label(
+            self.screens_row,
+            text="Both outputs closed (✕). Click [PC Screen] or [TI-83 Screen] above to open one.",
+            bg="#040608", fg="#7d8590", font=("Consolas", 9), pady=22,
+        )
 
-        self.screen_banner_var = tk.StringVar(value="")
-        tk.Label(
-            bezel, textvariable=self.screen_banner_var,
-            bg="#020305", fg="#7ee787", font=("Consolas", 9),
-            anchor="w",
-        ).pack(fill=tk.X, pady=(0, 1))
+        self.mode_var = tk.StringVar(value="Editor Focus (Press F5 or click a screen to send keys)")
+        tk.Label(right, textvariable=self.mode_var, bg="#080b10", fg="#58a6ff", font=("Segoe UI", 9)).pack(anchor="w", padx=8)
 
-        self.mode_var = tk.StringVar(value="Editor Focus (Press F5 or click LCD to send keys)")
-        tk.Label(bezel, textvariable=self.mode_var, bg="#020305", fg="#58a6ff", font=("Segoe UI", 9)).pack(anchor="w")
+        self._sync_screen_layout(render=False)
 
         # Keypad & Hardware Interrupt Strip
         kpad = tk.Frame(right, bg="#0b1017", padx=6, pady=5)
@@ -874,19 +931,191 @@ class UcatStudioApp:
         self.docs_txt.configure(state=tk.DISABLED)
         self.docs_txt.pack(fill=tk.BOTH, expand=True)
 
-        # Lookup LUT for monochrome LCD rendering
+        # Lookup LUTs for TI-83 monochrome LCD and PC OLED screen rendering
         self.PPM_MONO_HDR = f"P6\n{ucat.UCAT_DISP_W} {ucat.UCAT_DISP_H}\n255\n".encode("ascii")
-        bg_rgb = bytes((151, 173, 134))
-        fg_rgb = bytes((14, 22, 16))
-        self.MONO_LUT = []
+        self.MONO_LUT = self._build_mono_lut((151, 173, 134), (14, 22, 16))
+        self.PC_MONO_LUT = self._build_mono_lut((5, 8, 13), (56, 189, 248))
+
+    @staticmethod
+    def _build_mono_lut(bg: Tuple[int, int, int], fg: Tuple[int, int, int]) -> List[bytes]:
+        bg_b, fg_b = bytes(bg), bytes(fg)
+        lut: List[bytes] = []
         for bv in range(256):
             row = bytearray()
             for bit in range(8):
-                row.extend(fg_rgb if ((bv >> bit) & 1) else bg_rgb)
-            self.MONO_LUT.append(bytes(row))
+                row.extend(fg_b if ((bv >> bit) & 1) else bg_b)
+            lut.append(bytes(row))
+        return lut
+
+    def _build_screen_panel(
+        self, parent, target: str, badge_text: str, badge_bg: str, badge_fg: str,
+        title_init: str, caption_text: str, caption_fg: str, canvas_bg: str,
+        fps_fg: str, banner_fg: str,
+    ) -> Dict[str, object]:
+        tk = self.tk
+        bezel = tk.Frame(parent, bg="#020305", bd=2, relief=tk.RIDGE, padx=6, pady=5)
+        top = tk.Frame(bezel, bg="#020305")
+        top.pack(fill=tk.X)
+
+        tk.Label(
+            top, text=badge_text, bg=badge_bg, fg=badge_fg,
+            font=("Consolas", 8, "bold"), padx=5, pady=1,
+        ).pack(side=tk.LEFT, padx=(0, 5))
+
+        title_var = tk.StringVar(value=title_init)
+        tk.Label(top, textvariable=title_var, bg="#020305", fg="#7d8590", font=("Consolas", 8, "bold")).pack(side=tk.LEFT)
+
+        tk.Button(
+            top, text="✕", bg="#1f0e13", fg="#ff7b72",
+            activebackground="#631b21", activeforeground="#ffffff",
+            relief=tk.FLAT, font=("Segoe UI", 8, "bold"), padx=5, pady=0, takefocus=0,
+            command=lambda t=target: self.set_screen_visible(t, False),
+        ).pack(side=tk.RIGHT, padx=(4, 0))
+
+        fps_var = tk.StringVar(value="FRAMES: 0")
+        tk.Label(top, textvariable=fps_var, bg="#020305", fg=fps_fg, font=("Consolas", 8, "bold")).pack(side=tk.RIGHT)
+
+        canvas = tk.Canvas(
+            bezel, width=ucat.UCAT_DISP_W * 2, height=ucat.UCAT_DISP_H * 2,
+            bg=canvas_bg, highlightthickness=2, highlightbackground="#161f2c",
+        )
+        canvas.pack(pady=(3, 2))
+        img_id = canvas.create_image(0, 0, anchor=tk.NW)
+
+        tk.Label(
+            bezel, text=caption_text, bg="#020305", fg=caption_fg, font=("Consolas", 9, "bold"),
+        ).pack(pady=(0, 1))
+
+        banner_var = tk.StringVar(value="")
+        tk.Label(
+            bezel, textvariable=banner_var, bg="#020305", fg=banner_fg, font=("Consolas", 8), anchor="w",
+        ).pack(fill=tk.X)
+
+        return {
+            "target": target,
+            "bezel": bezel,
+            "canvas": canvas,
+            "img_id": img_id,
+            "img_ref": None,
+            "canvas_bg": canvas_bg,
+            "title_var": title_var,
+            "fps_var": fps_var,
+            "banner_var": banner_var,
+        }
+
+    def _screen_allows(self, target: str) -> bool:
+        if self.screen_route == "BOTH":
+            return True
+        if self.screen_route == "PC":
+            return target == "pc"
+        return target == "ti"
+
+    def _compute_display_dims(self, has_color: bool) -> Tuple[int, int, int]:
+        both = self.show_pc and self.show_ti
+        scale = 2 if both else 3
+        if has_color:
+            return (scale, 256, 192) if both else (scale, 480, 360)
+        return scale, ucat.UCAT_DISP_W * scale, ucat.UCAT_DISP_H * scale
+
+    def _sync_screen_layout(self, render: bool = True) -> None:
+        self.pc_bezel.grid_forget()
+        self.ti_bezel.grid_forget()
+        self.no_screens_lbl.grid_forget()
+
+        if self.show_pc and self.show_ti:
+            self.screens_row.columnconfigure(0, weight=1, uniform="screens")
+            self.screens_row.columnconfigure(1, weight=1, uniform="screens")
+            self.pc_bezel.grid(row=0, column=0, sticky="nsew", padx=(0, 3))
+            self.ti_bezel.grid(row=0, column=1, sticky="nsew", padx=(3, 0))
+        elif self.show_pc:
+            self.screens_row.columnconfigure(0, weight=1, uniform="")
+            self.screens_row.columnconfigure(1, weight=0, uniform="")
+            self.pc_bezel.grid(row=0, column=0, columnspan=2, sticky="nsew")
+        elif self.show_ti:
+            self.screens_row.columnconfigure(0, weight=1, uniform="")
+            self.screens_row.columnconfigure(1, weight=0, uniform="")
+            self.ti_bezel.grid(row=0, column=0, columnspan=2, sticky="nsew")
+        else:
+            self.screens_row.columnconfigure(0, weight=1, uniform="")
+            self.screens_row.columnconfigure(1, weight=0, uniform="")
+            self.no_screens_lbl.grid(row=0, column=0, columnspan=2, sticky="ew")
+
+        self.btn_toggle_pc.configure(
+            text="● PC Screen" if self.show_pc else "+ PC Screen",
+            bg="#0e2c44" if self.show_pc else "#141b26",
+            fg="#38bdf8" if self.show_pc else "#7d8590",
+        )
+        self.btn_toggle_ti.configure(
+            text="● TI-83 Screen" if self.show_ti else "+ TI-83 Screen",
+            bg="#10331c" if self.show_ti else "#141b26",
+            fg="#7ee787" if self.show_ti else "#7d8590",
+        )
+
+        route_styles = {
+            "BOTH": ("#screen -> BOTH", "#12386b", "#79c0ff"),
+            "TI-83": ("#screen -> TI-83", "#10331c", "#7ee787"),
+            "PC": ("#screen -> PC", "#0e2c44", "#38bdf8"),
+        }
+        rtxt, rbg, rfg = route_styles[self.screen_route]
+        self.btn_screen_route.configure(text=rtxt, bg=rbg, fg=rfg)
+        self.btn_which_screen.configure(
+            bg="#563196" if self.show_which_overlay else "#3b2069",
+            text="✓ Which #screen" if self.show_which_overlay else "? Which #screen",
+        )
+
+        self.SCALE = 2 if (self.show_pc and self.show_ti) else 3
+        has_color = bool(self.vm and self.vm.color_mode and self.vm.display_cfb is not None)
+        _, cw, ch = self._compute_display_dims(has_color)
+        for panel in (self.pc_panel, self.ti_panel):
+            panel["canvas"].configure(width=cw, height=ch)
+
+        if render and self.vm is not None:
+            self.render_vm_ui()
+        else:
+            for panel in (self.pc_panel, self.ti_panel):
+                self._draw_which_badge(panel)
+
+    def set_screen_visible(self, target: str, visible: bool) -> None:
+        if target == "pc":
+            self.show_pc = bool(visible)
+        else:
+            self.show_ti = bool(visible)
+        # Keep #screen printing on the remaining screen if exclusive route matched hidden screen
+        if not self.show_pc and self.show_ti and self.screen_route == "PC":
+            self.screen_route = "TI-83"
+        elif not self.show_ti and self.show_pc and self.screen_route == "TI-83":
+            self.screen_route = "PC"
+        self._sync_screen_layout(render=True)
+
+    def cycle_screen_route(self) -> None:
+        order = ["BOTH", "TI-83", "PC"]
+        self.screen_route = order[(order.index(self.screen_route) + 1) % len(order)]
+        self._sync_screen_layout(render=True)
+
+    def toggle_which_screen(self) -> None:
+        self.show_which_overlay = not self.show_which_overlay
+        if self.show_which_overlay:
+            self.which_bar.pack(fill=self.tk.X, padx=6, pady=(0, 2), before=self.screens_row)
+        else:
+            self.which_bar.pack_forget()
+        self._sync_screen_layout(render=(self.vm is not None))
+
+    def _draw_which_badge(self, panel: Dict[str, object]) -> None:
+        canvas = panel["canvas"]
+        canvas.delete("which_tag")
+        if not self.show_which_overlay:
+            return
+        w = int(canvas.cget("width"))
+        is_pc = panel["target"] == "pc"
+        bg = "#0e2c44" if is_pc else "#10331c"
+        fg = "#38bdf8" if is_pc else "#7ee787"
+        lbl = "THIS IS: PC #screen" if is_pc else "THIS IS: TI-83 #screen"
+        canvas.create_rectangle(4, 4, min(w - 4, 212), 24, fill=bg, outline=fg, width=1, tags=("which_tag",))
+        canvas.create_text(10, 14, anchor="w", text=lbl, fill=fg, font=("Consolas", 9, "bold"), tags=("which_tag",))
 
     def _bind_events(self) -> None:
         self.canvas.bind("<Button-1>", lambda _e: self.set_play_focus(True))
+        self.pc_canvas.bind("<Button-1>", lambda _e: self.set_play_focus(True))
         self.editor.bind("<Button-1>", lambda _e: self.set_play_focus(False))
         self.editor.bind("<KeyRelease>", self._on_editor_change)
         self.editor.bind("<ButtonRelease-1>", lambda _e: self._update_cursor_pos())
@@ -910,12 +1139,15 @@ class UcatStudioApp:
     def set_play_focus(self, active: bool) -> None:
         self.play_focus = bool(active)
         if self.play_focus:
-            self.canvas.focus_set()
+            focus_canvas = self.canvas if self.show_ti else self.pc_canvas
+            focus_canvas.focus_set()
             self.canvas.configure(highlightbackground="#58a6ff")
-            self.mode_var.set("LCD Keys ACTIVE (Arrows/WASD/Enter/Space/2nd | Click code editor to type)")
+            self.pc_canvas.configure(highlightbackground="#58a6ff")
+            self.mode_var.set("Screen Keys ACTIVE (Arrows/WASD/Enter/Space/2nd | Click code editor to type)")
         else:
             self.canvas.configure(highlightbackground="#161f2c")
-            self.mode_var.set("Editor Focus (Press F5 or click LCD to play)")
+            self.pc_canvas.configure(highlightbackground="#161f2c")
+            self.mode_var.set("Editor Focus (Press F5 or click a screen to play)")
 
     def _update_cursor_pos(self) -> None:
         idx = self.editor.index("insert")
@@ -1039,56 +1271,98 @@ class UcatStudioApp:
         self.disasm_txt.configure(state=tk.DISABLED)
         return prog
 
+    def _render_single_screen(
+        self, panel: Dict[str, object], vm: ucat.UcatVM,
+        has_color: bool, has_mono_px: bool, scale: int, cw: int, ch: int,
+    ) -> None:
+        tk = self.tk
+        target = str(panel["target"])
+        is_pc = (target == "pc")
+        canvas = panel["canvas"]
+        canvas.delete("screen_text")
+        routed = self._screen_allows(target)
+
+        if has_color:
+            panel["title_var"].set(f"{'PC PPU' if is_pc else '160x120 PLAYPAL'} ({cw}x{ch})")
+            rgb_arr = vm._pack.PLAYPAL_RGB[vm.display_cfb]
+            if Image is not None and ImageTk is not None:
+                im = Image.fromarray(rgb_arr).resize((cw, ch), Image.Resampling.NEAREST)
+                ph = ImageTk.PhotoImage(im)
+                panel["img_ref"] = ph
+            else:
+                ppm = f"P6\n{ucat.UCAT_DISP_CW} {ucat.UCAT_DISP_CH}\n255\n".encode("ascii") + rgb_arr.tobytes()
+                raw = tk.PhotoImage(data=ppm)
+                ph = raw.zoom(scale) if cw >= ucat.UCAT_DISP_CW * scale else raw.zoom(3).subsample(2)
+                panel["img_ref"] = (raw, ph)
+            canvas.configure(width=cw, height=ch, bg="#020305")
+            canvas.itemconfigure(panel["img_id"], image=ph)
+        else:
+            lut = self.PC_MONO_LUT if is_pc else self.MONO_LUT
+            if vm.logs and not has_mono_px:
+                panel["title_var"].set("PC CONSOLE (#screen)" if is_pc else "128x64 #screen LCD")
+            else:
+                panel["title_var"].set(f"{'PC DISPLAY' if is_pc else '128x64 MONO'} ({cw}x{ch})")
+            canvas.configure(width=cw, height=ch, bg=panel["canvas_bg"])
+            rgb = bytearray(self.PPM_MONO_HDR)
+            for bv in vm.display_fb:
+                rgb.extend(lut[bv])
+            raw = tk.PhotoImage(data=bytes(rgb))
+            ph = raw.zoom(scale)
+            panel["img_ref"] = (raw, ph)
+            canvas.itemconfigure(panel["img_id"], image=ph)
+
+            if vm.logs and not has_mono_px:
+                top_y = 28 if self.show_which_overlay else 10
+                row_step = max(16, (ch - top_y - 8) // 7)
+                font_sz = 11 if scale >= 3 else 9
+                max_chars = 34 if scale >= 3 else 28
+                if routed:
+                    ink = "#7ee787" if is_pc else "#0e1610"
+                    prefix = "> " if is_pc else ""
+                    for row_i, line_txt in enumerate(vm.logs[-7:]):
+                        canvas.create_text(
+                            10, top_y + row_i * row_step, anchor="nw",
+                            text=(prefix + line_txt)[:max_chars], fill=ink,
+                            font=("Consolas", font_sz, "bold"), tags=("screen_text",),
+                        )
+                else:
+                    other = "TI-83" if is_pc else "PC"
+                    canvas.create_text(
+                        cw // 2, ch // 2, anchor="center",
+                        text=f"(#screen routed to {other} only)",
+                        fill="#7d8590" if is_pc else "#2d3b2e",
+                        font=("Consolas", 9, "bold"), tags=("screen_text",),
+                    )
+
+        if is_pc:
+            self.pc_img_ref = panel["img_ref"]
+        else:
+            self.img_ref = panel["img_ref"]
+
+        if vm.logs and routed:
+            panel["banner_var"].set(f"[#screen -> {target.upper()}] {vm.logs[-1][:34]}")
+        elif vm.logs:
+            panel["banner_var"].set(f"[#screen muted: {self.screen_route} only]")
+        else:
+            panel["banner_var"].set("")
+
+        panel["fps_var"].set(f"FRAMES: {vm.frames}")
+        self._draw_which_badge(panel)
+
     def render_vm_ui(self) -> None:
         tk = self.tk
         vm = self.vm
         if vm is None:
             return
 
-        self.canvas.delete("screen_text")
         has_color = bool(vm.color_mode and vm.display_cfb is not None)
         has_mono_px = any(vm.display_fb)
-        has_pixels = has_color or has_mono_px
+        scale, cw, ch = self._compute_display_dims(has_color)
 
-        if has_color:
-            self.lcd_title_var.set("UCAT COLOR PPU (160x120 PLAYPAL -> 480x360)")
-            rgb_arr = vm._pack.PLAYPAL_RGB[vm.display_cfb]
-            if Image is not None and ImageTk is not None:
-                im = Image.fromarray(rgb_arr).resize((480, 360), Image.Resampling.NEAREST)
-                ph = ImageTk.PhotoImage(im)
-                self.img_ref = ph
-            else:
-                ppm = f"P6\n{ucat.UCAT_DISP_CW} {ucat.UCAT_DISP_CH}\n255\n".encode("ascii") + rgb_arr.tobytes()
-                raw = tk.PhotoImage(data=ppm)
-                ph = raw.zoom(3)
-                self.img_ref = (raw, ph)
-            self.canvas.configure(width=480, height=360, bg="#020305")
-            self.canvas.itemconfigure(self.canvas_img_id, image=ph)
-        else:
-            self.lcd_title_var.set("UCAT VIRTUAL LCD (128x64 #screen)" if (vm.logs and not has_mono_px) else "UCAT VIRTUAL LCD (128x64 MONO)")
-            w, h = ucat.UCAT_DISP_W * self.SCALE, ucat.UCAT_DISP_H * self.SCALE
-            self.canvas.configure(width=w, height=h, bg=self.LCD_BG)
-            rgb = bytearray(self.PPM_MONO_HDR)
-            for bv in vm.display_fb:
-                rgb.extend(self.MONO_LUT[bv])
-            raw = tk.PhotoImage(data=bytes(rgb))
-            ph = raw.zoom(self.SCALE)
-            self.img_ref = (raw, ph)
-            self.canvas.itemconfigure(self.canvas_img_id, image=ph)
-            if vm.logs and not has_mono_px:
-                for row_i, line_txt in enumerate(vm.logs[-7:]):
-                    self.canvas.create_text(
-                        10, 12 + row_i * 25, anchor="nw",
-                        text=line_txt[:34], fill="#0e1610",
-                        font=("Consolas", 12, "bold"), tags=("screen_text",),
-                    )
-
-        if vm.logs:
-            self.screen_banner_var.set(f"[#screen] {vm.logs[-1][:52]}")
-        else:
-            self.screen_banner_var.set("")
-
-        self.fps_var.set(f"FRAMES: {vm.frames}")
+        if self.show_pc:
+            self._render_single_screen(self.pc_panel, vm, has_color, has_mono_px, scale, cw, ch)
+        if self.show_ti:
+            self._render_single_screen(self.ti_panel, vm, has_color, has_mono_px, scale, cw, ch)
 
         # Drain #screen & HAL syscalls
         if self.log_cursor < len(vm.logs) or self.sys_cursor < len(vm.syscalls):
@@ -1195,12 +1469,18 @@ class UcatStudioApp:
                 self.status_var.set(f"RUNTIME ERROR: {res} at PC=0x{self.vm.pc:04X}")
 
     def _reset_screen_preview(self) -> None:
-        self.screen_banner_var.set("")
-        self.fps_var.set("FRAMES: 0")
-        self.canvas.delete("screen_text")
-        self.canvas.configure(width=ucat.UCAT_DISP_W * self.SCALE, height=ucat.UCAT_DISP_H * self.SCALE, bg=self.LCD_BG)
-        self.canvas.itemconfigure(self.canvas_img_id, image="")
+        _, cw, ch = self._compute_display_dims(False)
+        for panel in (self.pc_panel, self.ti_panel):
+            panel["banner_var"].set("")
+            panel["fps_var"].set("FRAMES: 0")
+            panel["img_ref"] = None
+            c = panel["canvas"]
+            c.delete("screen_text")
+            c.configure(width=cw, height=ch, bg=panel["canvas_bg"])
+            c.itemconfigure(panel["img_id"], image="")
+            self._draw_which_badge(panel)
         self.img_ref = None
+        self.pc_img_ref = None
 
     def compile_and_run(self) -> None:
         self.stop_vm()
@@ -1375,18 +1655,30 @@ def main() -> int:
         app.vm = ucat.UcatVM(app.verify_now(False))
         assert app.vm.run(100000, yield_on_frame=True) == "FRAME"
         app.render_vm_ui()
-        # Also verify #screen text renders onto the LCD when no pixels are drawn, and DSP auto-flushes without U
+        assert app.show_pc and app.show_ti
+        # Verify #screen renders onto BOTH PC & TI-83 canvases when route is BOTH, and can target 1 at a time
         app.editor.delete("1.0", tk.END)
         app.editor.insert("1.0", "#screen E(SCREEN OK)")
         app.compile_and_run()
         app.stop_vm()
         assert len(app.canvas.find_withtag("screen_text")) == 1
+        assert len(app.pc_canvas.find_withtag("screen_text")) == 1
+        app.toggle_which_screen()
+        assert app.show_which_overlay and len(app.canvas.find_withtag("which_tag")) >= 1 and len(app.pc_canvas.find_withtag("which_tag")) >= 1
+        app.toggle_which_screen()
+        app.cycle_screen_route()  # BOTH -> TI-83
+        assert app.screen_route == "TI-83"
+        assert "[#screen -> TI]" in app.screen_banner_var.get()
+        app.set_screen_visible("pc", False)  # close PC with X -> TI-83 scales up to 3x
+        assert not app.show_pc and app.show_ti and int(app.canvas.cget("width")) == ucat.UCAT_DISP_W * 3
+        app.set_screen_visible("pc", True)
         app.editor.delete("1.0", tk.END)
         app.editor.insert("1.0", "DSP(X=10 Y=10) UH(X=20 Y=10)")
         app.compile_and_run()
         app.stop_vm()
         assert any(app.vm.display_fb)
         assert not app.canvas.find_withtag("screen_text")
+        assert not app.pc_canvas.find_withtag("screen_text")
         root.update_idletasks()
         app.on_close()
         return 0
