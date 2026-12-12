@@ -919,8 +919,7 @@ def _detect_color_hint(prog: ucat.UcatProgram) -> bool:
 def _next_bc_pc(code: bytes, pc: int) -> int:
     op = code[pc]
     if op in (
-        ucat.OP_PUSH_I8, ucat.OP_LOAD_N, ucat.OP_LOAD_X, ucat.OP_LOAD_Y, ucat.OP_LOAD_Z,
-        ucat.OP_STORE_N, ucat.OP_STORE_X, ucat.OP_STORE_Y, ucat.OP_STORE_Z,
+        ucat.OP_PUSH_I8,
         ucat.OP_ARY_LOAD, ucat.OP_ARY_STORE, ucat.OP_ARY_LOAD2D, ucat.OP_ARY_STORE2D,
         ucat.OP_CR_BLOCK, ucat.OP_PRINT_VAR, ucat.OP_KEY, ucat.OP_SCREEN_TARGET,
         ucat.OP_WPRINT_VAL, ucat.OP_CIRCLE, ucat.OP_SOUND, ucat.OP_INPUT_VAL,
@@ -3516,7 +3515,7 @@ def translate_to_c_aot(prog: ucat.UcatProgram) -> SiliconBuild:
     has_calls = False
     walk_pc = 0
     while walk_pc < len(code):
-        if code[walk_pc] in (ucat.OP_CALL, ucat.OP_UWC_CALL):
+        if code[walk_pc] == ucat.OP_CALL:
             has_calls = True
             break
         walk_pc = _next_bc_pc(code, walk_pc)
@@ -3890,8 +3889,14 @@ def run_self_tests() -> int:
     assert "x87 fsin" in dis and "XMM12" in dis
     ez = translate_to_ez80(prog_math).source_text
     assert "assume adl=1" in ez and "ez80_fsin" in ez
+    import re as _re
     caot = translate_to_c_aot(prog_algo).source_text
     assert "float reg_n" in caot and "ary_pool" in caot and "switch (" not in caot
+    for chk_c in (caot, translate_to_c_aot(snake_build.program).source_text if os.path.exists(snake_path) else caot):
+        used_lbls = set(_re.findall(r"goto (L_[0-9A-F]+);", chk_c))
+        def_lbls = set(_re.findall(r"^(L_[0-9A-F]+):;", chk_c, _re.MULTILINE))
+        missing = used_lbls - def_lbls
+        assert not missing, f"Undefined C-AOT labels: {missing}"
     print("  [PASS] x64-asm disassembly, TI-83 eZ80 ADL assembly, and Zero-VM C-AOT translation")
     print("ALL SILICON SELF-TESTS PASSED!")
     return 0
