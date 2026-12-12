@@ -4534,6 +4534,7 @@ static void vm_draw_tilemap(ucat_vm_t *vm, uint8_t map_id, uint8_t tiles_id,
                 continue;
             }
 #endif
+            (void)pix;
             if ((tid == 1 && !border) || (tid == 2 && py < 3) || ((tid >= 3) && (((px ^ py) & 1) == 0 || border))) {
                 fb_set_pixel(vm->fb, sx, sy);
             }
