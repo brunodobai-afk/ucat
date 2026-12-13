@@ -346,7 +346,7 @@ int main(void) {
     /* 8. UCAT v7 comprehensive test: control flow, 12 locals, bitwise/math, #STR/FMT/INPUT, structs/enums, #if, pack, JSON, AppVar, TRY/CATCH, timers */
     const char *v7_src =
         "#define C7_ON\n"
-        "#if TI83\n  N = V(999)\n#elif C7_ON\n"
+        "#if C7_OFF\n  N = V(999)\n#elif C7_ON\n"
         "  #ENUM(ST8) { S_IDLE, S_RUN = 10, S_DONE }\n"
         "#else\n  #ENUM(ST8) { S_IDLE = 99 }\n#endif\n"
         "#STRUCT(Hero8) { x, y, hp }\n"
