@@ -124,4 +124,3 @@ jobs:
           assert out[0] == "OK:34:42:2026:25" and float(out[1]) >= 1.0, out
           print("GCC C-AOT v7 Output:", out)
           EOF
-          EOF
