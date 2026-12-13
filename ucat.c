@@ -126,7 +126,47 @@ typedef struct ucat_lexer {
     uint8_t             alias_count;
     uint8_t             exp_depth;
     ucat_lex_frame_t    exp[4];
+    char                defines[UCAT_MAX_DEFINES][UCAT_MAX_NAME_LEN];
+    uint8_t             define_count;
+    uint8_t             pp_depth;
+    uint8_t             pp_active[16];
+    uint8_t             pp_taken[16];
 } ucat_lexer_t;
+
+static void lex_add_define(ucat_lexer_t *lex, const char *name, uint16_t len) {
+    if (len == 0U || len >= UCAT_MAX_NAME_LEN) return;
+    uint8_t i;
+    for (i = 0; i < lex->define_count; i++) {
+        if (uc_streq_n(name, len, lex->defines[i])) return;
+    }
+    if (lex->define_count < UCAT_MAX_DEFINES) {
+        memcpy(lex->defines[lex->define_count], name, len);
+        lex->defines[lex->define_count][len] = '\0';
+        lex->define_count++;
+    }
+}
+
+static void lex_del_define(ucat_lexer_t *lex, const char *name, uint16_t len) {
+    uint8_t i;
+    for (i = 0; i < lex->define_count; i++) {
+        if (uc_streq_n(name, len, lex->defines[i])) {
+            uint8_t j;
+            for (j = i; (uint8_t)(j + 1U) < lex->define_count; j++) {
+                memcpy(lex->defines[j], lex->defines[j + 1U], UCAT_MAX_NAME_LEN);
+            }
+            lex->define_count--;
+            return;
+        }
+    }
+}
+
+static int lex_has_define(const ucat_lexer_t *lex, const char *name, uint16_t len) {
+    uint8_t i;
+    for (i = 0; i < lex->define_count; i++) {
+        if (uc_streq_n(name, len, lex->defines[i])) return 1;
+    }
+    return 0;
+}
 
 static void lexer_init(ucat_lexer_t *lex, const char *src, uint16_t len) {
     memset(lex, 0, sizeof(*lex));
@@ -135,6 +175,16 @@ static void lexer_init(ucat_lexer_t *lex, const char *src, uint16_t len) {
     lex->pos  = 0;
     lex->line = 1;
     lex->col  = 1;
+    lex_add_define(lex, "UCAT", 4U);
+    lex_add_define(lex, "C99", 3U);
+#if UCAT_ENABLE_COLOR
+    lex_add_define(lex, "COLOR", 5U);
+#endif
+#if defined(UCAT_TI_FAST) || (defined(UCAT_NO_STDIO) && defined(UCAT_NO_TIME))
+    lex_add_define(lex, "TI83", 4U);
+#else
+    lex_add_define(lex, "PC", 2U);
+#endif
 }
 
 static char lexer_peek(const ucat_lexer_t *lex) {
@@ -216,6 +266,14 @@ static ucat_tok_type_t classify_keyword(const char *s, uint16_t len, uint8_t *ou
         if (s[0] == 'R' && s[1] == 'c') return TOK_KW_RC;
         if (s[0] == 'S' && s[1] == 'p') return TOK_KW_SP;
         if (s[0] == 'B' && s[1] == 'l') return TOK_KW_BL;
+        if (s[0] == 'O' && s[1] == 'R') return TOK_KW_BIT_OR;
+        if (s[0] == 'P' && s[1] == 'w') return TOK_KW_PW;
+        if (s[0] == 'A' && s[1] == 's') return TOK_KW_AS;
+        if (s[0] == 'A' && s[1] == 'c') return TOK_KW_AC;
+        if (s[0] == 'A' && s[1] == 't') return TOK_KW_AT;
+        if (s[0] == 'L' && s[1] == 'n') return TOK_KW_LN;
+        if (s[0] == 'L' && s[1] == 'g') return TOK_KW_LG;
+        if (s[0] == 'E' && s[1] == 'x') return TOK_KW_EX;
         return TOK_IDENT;
     }
     if (len == 3) {
@@ -224,6 +282,61 @@ static ucat_tok_type_t classify_keyword(const char *s, uint16_t len, uint8_t *ou
         if (memcmp(s, "UCW", 3) == 0) return TOK_KW_UCW;
         if (memcmp(s, "UWC", 3) == 0) return TOK_KW_UWC;
         if (memcmp(s, "IUC", 3) == 0) return TOK_KW_IUC;
+        if (memcmp(s, "Els", 3) == 0) return TOK_KW_ELS;
+        if (memcmp(s, "Elf", 3) == 0) return TOK_KW_ELF;
+        if (memcmp(s, "RUL", 3) == 0) return TOK_KW_RUL;
+        if (memcmp(s, "For", 3) == 0) return TOK_KW_FOR;
+        if (memcmp(s, "Brk", 3) == 0) return TOK_KW_BRK;
+        if (memcmp(s, "Cnt", 3) == 0) return TOK_KW_CNT;
+        if (memcmp(s, "Swt", 3) == 0) return TOK_KW_SWT;
+        if (memcmp(s, "Cas", 3) == 0) return TOK_KW_CAS;
+        if (memcmp(s, "Def", 3) == 0) return TOK_KW_DEF;
+        if (memcmp(s, "Ret", 3) == 0) return TOK_KW_RET;
+        if (memcmp(s, "NOT", 3) == 0) return TOK_KW_NOT;
+        if (memcmp(s, "AND", 3) == 0) return TOK_KW_BIT_AND;
+        if (memcmp(s, "NOR", 3) == 0) return TOK_KW_BIT_NOR;
+        if (memcmp(s, "XOR", 3) == 0) return TOK_KW_BIT_XOR;
+        if (memcmp(s, "SHL", 3) == 0) return TOK_KW_SHL;
+        if (memcmp(s, "SHR", 3) == 0) return TOK_KW_SHR;
+        if (memcmp(s, "BNT", 3) == 0) return TOK_KW_BNT;
+        if (memcmp(s, "At2", 3) == 0) return TOK_KW_AT2;
+        if (memcmp(s, "RND", 3) == 0) return TOK_KW_RND;
+        if (memcmp(s, "CEL", 3) == 0) return TOK_KW_CEL;
+        if (memcmp(s, "SGN", 3) == 0) return TOK_KW_SGN;
+        if (memcmp(s, "MIN", 3) == 0) return TOK_KW_MIN;
+        if (memcmp(s, "MAX", 3) == 0) return TOK_KW_MAX;
+        if (memcmp(s, "CLP", 3) == 0) return TOK_KW_CLP;
+        if (memcmp(s, "LRP", 3) == 0) return TOK_KW_LRP;
+        if (memcmp(s, "CHR", 3) == 0) return TOK_KW_CHR;
+        if (memcmp(s, "ORD", 3) == 0) return TOK_KW_ORD;
+        if (memcmp(s, "FMT", 3) == 0) return TOK_KW_FMT;
+        if (memcmp(s, "TRY", 3) == 0) return TOK_KW_TRY;
+    }
+    if (len >= 4) {
+        static const struct { const char *name; ucat_tok_type_t type; } kw4_tbl[] = {
+            { "Else",    TOK_KW_ELS     },
+            { "Elif",    TOK_KW_ELF     },
+            { "CATCH",   TOK_KW_CATCH   },
+            { "STRCAT",  TOK_KW_STRCAT  },
+            { "STRLEN",  TOK_KW_STRLEN  },
+            { "SUBSTR",  TOK_KW_SUBSTR  },
+            { "STRFIND", TOK_KW_STRFIND },
+            { "STRCMP",  TOK_KW_STRCMP  },
+            { "TOSTR",   TOK_KW_TOSTR   },
+            { "TONUM",   TOK_KW_TONUM   },
+            { "INPUT",   TOK_KW_INPUT   },
+            { "FILL",    TOK_KW_FILL    },
+            { "COPY",    TOK_KW_COPY    },
+            { "LENGTH",  TOK_KW_LENGTH  },
+            { "FIND",    TOK_KW_FIND    },
+            { "SORT",    TOK_KW_SORT    }
+        };
+        size_t ki;
+        for (ki = 0; ki < sizeof(kw4_tbl) / sizeof(kw4_tbl[0]); ki++) {
+            if (uc_streq_n(s, len, kw4_tbl[ki].name)) {
+                return kw4_tbl[ki].type;
+            }
+        }
     }
     return TOK_IDENT;
 }
@@ -247,6 +360,95 @@ static ucat_token_t lexer_make_err(uint16_t off, uint16_t line, uint16_t col, uc
     t.col      = col;
     t.err_code = err;
     return t;
+}
+
+static int lex_eval_pp_cond(ucat_lexer_t *lex, uint8_t invert_default) {
+    while (lex->pos < lex->len && (lex->src[lex->pos] == ' ' || lex->src[lex->pos] == '\t')) {
+        (void)lexer_advance(lex);
+    }
+    uint8_t inv = invert_default;
+    if (lex->pos + 3U <= lex->len && memcmp(lex->src + lex->pos, "NOT", 3) == 0 &&
+        (lex->pos + 3U == lex->len || !uc_is_ident_cont(lex->src[lex->pos + 3U]))) {
+        (void)lexer_advance(lex);
+        (void)lexer_advance(lex);
+        (void)lexer_advance(lex);
+        inv = (uint8_t)(inv ^ 1U);
+        while (lex->pos < lex->len && (lex->src[lex->pos] == ' ' || lex->src[lex->pos] == '\t')) {
+            (void)lexer_advance(lex);
+        }
+    }
+    if (lex->pos >= lex->len || !uc_is_alpha(lex->src[lex->pos])) {
+        return -1;
+    }
+    uint16_t s0 = lex->pos;
+    while (lex->pos < lex->len && uc_is_ident_cont(lex->src[lex->pos])) {
+        (void)lexer_advance(lex);
+    }
+    int has = lex_has_define(lex, lex->src + s0, (uint16_t)(lex->pos - s0));
+    return inv ? (has ? 0 : 1) : has;
+}
+
+static int lex_skip_inactive_pp(ucat_lexer_t *lex) {
+    uint16_t nest = 0U;
+    while (lex->pos < lex->len) {
+        char c = lexer_peek(lex);
+        if (uc_is_alpha(c)) {
+            while (lex->pos < lex->len && uc_is_ident_cont(lexer_peek(lex))) (void)lexer_advance(lex);
+            continue;
+        }
+        if (c == '_') {
+            (void)lexer_advance(lex);
+            while (lex->pos < lex->len && lexer_peek(lex) != '_') (void)lexer_advance(lex);
+            if (lex->pos < lex->len) (void)lexer_advance(lex);
+            continue;
+        }
+        if (c == '"') {
+            (void)lexer_advance(lex);
+            while (lex->pos < lex->len) {
+                char sc = lexer_advance(lex);
+                if (sc == '\\' && lex->pos < lex->len) { (void)lexer_advance(lex); continue; }
+                if (sc == '"') break;
+            }
+            continue;
+        }
+        if (c == '#') {
+            (void)lexer_advance(lex);
+            if (lex->pos < lex->len && uc_is_alpha(lexer_peek(lex))) {
+                uint16_t s0 = lex->pos;
+                while (lex->pos < lex->len && uc_is_ident_cont(lexer_peek(lex))) (void)lexer_advance(lex);
+                const char *dn = lex->src + s0;
+                uint16_t dl = (uint16_t)(lex->pos - s0);
+                if (uc_streq_n(dn, dl, "if") || uc_streq_n(dn, dl, "ifdef") || uc_streq_n(dn, dl, "ifndef")) {
+                    nest++;
+                } else if (uc_streq_n(dn, dl, "endif")) {
+                    if (nest == 0U) {
+                        if (lex->pp_depth > 0U) lex->pp_depth--;
+                        return 1;
+                    }
+                    nest--;
+                } else if (nest == 0U && uc_streq_n(dn, dl, "else")) {
+                    uint8_t top = (uint8_t)(lex->pp_depth - 1U);
+                    if (!lex->pp_taken[top]) {
+                        lex->pp_active[top] = 1U;
+                        lex->pp_taken[top]  = 1U;
+                        return 1;
+                    }
+                } else if (nest == 0U && uc_streq_n(dn, dl, "elif")) {
+                    uint8_t top = (uint8_t)(lex->pp_depth - 1U);
+                    int ok = lex_eval_pp_cond(lex, 0U);
+                    if (ok < 0) return 0;
+                    if (!lex->pp_taken[top] && ok) {
+                        lex->pp_active[top] = 1U;
+                        lex->pp_taken[top]  = 1U;
+                        return 1;
+                    }
+                }
+            }
+            continue;
+        }
+        (void)lexer_advance(lex);
+    }
+    return 0;
 }
 
 static ucat_token_t lexer_next(ucat_lexer_t *lex) {
@@ -306,11 +508,21 @@ next_loop:
     tok.col    = lex->col;
 
     if (cpos >= clen) {
+        if (lex->pp_depth > 0U && lex->exp_depth == 0U) {
+            return lexer_make_err(tok.offset, tok.line, tok.col, UCAT_ERR_SYNTAX);
+        }
         tok.type = TOK_EOF;
         return tok;
     }
 
     char c = lexer_peek(lex);
+
+    if (c == '.' && !(cpos + 1U < clen && uc_is_digit(cbuf[cpos + 1U]))) {
+        (void)lexer_advance(lex);
+        tok.type = TOK_DOT;
+        tok.len  = 1;
+        return tok;
+    }
 
     /* Single-character punctuation */
     switch (c) {
@@ -345,6 +557,65 @@ next_loop:
             (void)lexer_cur_buf(lex, &pend, &lpend);
             uint16_t id_len = (uint16_t)(pend - ident_start);
             const char *id  = ibuf + ident_start;
+            if (lex->exp_depth == 0U) {
+                if (uc_streq_n(id, id_len, "define")) {
+                    while (lex->pos < lex->len && (lex->src[lex->pos] == ' ' || lex->src[lex->pos] == '\t')) (void)lexer_advance(lex);
+                    if (lex->pos >= lex->len || !uc_is_alpha(lex->src[lex->pos])) {
+                        return lexer_make_err(tok.offset, tok.line, tok.col, UCAT_ERR_SYNTAX);
+                    }
+                    uint16_t d0 = lex->pos;
+                    while (lex->pos < lex->len && uc_is_ident_cont(lex->src[lex->pos])) (void)lexer_advance(lex);
+                    lex_add_define(lex, lex->src + d0, (uint16_t)(lex->pos - d0));
+                    goto next_loop;
+                }
+                if (uc_streq_n(id, id_len, "undef")) {
+                    while (lex->pos < lex->len && (lex->src[lex->pos] == ' ' || lex->src[lex->pos] == '\t')) (void)lexer_advance(lex);
+                    if (lex->pos >= lex->len || !uc_is_alpha(lex->src[lex->pos])) {
+                        return lexer_make_err(tok.offset, tok.line, tok.col, UCAT_ERR_SYNTAX);
+                    }
+                    uint16_t d0 = lex->pos;
+                    while (lex->pos < lex->len && uc_is_ident_cont(lex->src[lex->pos])) (void)lexer_advance(lex);
+                    lex_del_define(lex, lex->src + d0, (uint16_t)(lex->pos - d0));
+                    goto next_loop;
+                }
+                if (uc_streq_n(id, id_len, "if") || uc_streq_n(id, id_len, "ifdef") || uc_streq_n(id, id_len, "ifndef")) {
+                    uint8_t inv = uc_streq_n(id, id_len, "ifndef") ? 1U : 0U;
+                    int ok = lex_eval_pp_cond(lex, inv);
+                    if (ok < 0 || lex->pp_depth >= 16U) {
+                        return lexer_make_err(tok.offset, tok.line, tok.col, UCAT_ERR_SYNTAX);
+                    }
+                    uint8_t top = lex->pp_depth++;
+                    lex->pp_active[top] = ok ? 1U : 0U;
+                    lex->pp_taken[top]  = ok ? 1U : 0U;
+                    if (!ok) {
+                        if (!lex_skip_inactive_pp(lex)) {
+                            return lexer_make_err(tok.offset, tok.line, tok.col, UCAT_ERR_SYNTAX);
+                        }
+                    }
+                    goto next_loop;
+                }
+                if (uc_streq_n(id, id_len, "elif") || uc_streq_n(id, id_len, "else")) {
+                    if (lex->pp_depth == 0U) {
+                        return lexer_make_err(tok.offset, tok.line, tok.col, UCAT_ERR_SYNTAX);
+                    }
+                    if (uc_streq_n(id, id_len, "elif")) {
+                        int ok = lex_eval_pp_cond(lex, 0U);
+                        if (ok < 0) return lexer_make_err(tok.offset, tok.line, tok.col, UCAT_ERR_SYNTAX);
+                    }
+                    lex->pp_active[lex->pp_depth - 1U] = 0U;
+                    if (!lex_skip_inactive_pp(lex)) {
+                        return lexer_make_err(tok.offset, tok.line, tok.col, UCAT_ERR_SYNTAX);
+                    }
+                    goto next_loop;
+                }
+                if (uc_streq_n(id, id_len, "endif")) {
+                    if (lex->pp_depth == 0U) {
+                        return lexer_make_err(tok.offset, tok.line, tok.col, UCAT_ERR_SYNTAX);
+                    }
+                    lex->pp_depth--;
+                    goto next_loop;
+                }
+            }
             static const struct { const char *name; ucat_tok_type_t type; } dir_tbl[] = {
                 { "ARY",        TOK_DIR_ARY        },
                 { "De",         TOK_DIR_DE         },
@@ -387,7 +658,33 @@ next_loop:
                 { "sprite2d",   TOK_DIR_SPRITE2D   },
                 { "mml",        TOK_DIR_MML        },
                 { "net",        TOK_DIR_NET        },
-                { "ser",        TOK_DIR_SER        }
+                { "ser",        TOK_DIR_SER        },
+                { "STR",        TOK_DIR_STR        },
+                { "STRUCT",     TOK_DIR_STRUCT     },
+                { "loc",        TOK_DIR_LOC        },
+                { "ENUM",       TOK_DIR_ENUM       },
+                { "fopen",      TOK_DIR_FOPEN      },
+                { "fread",      TOK_DIR_FREAD      },
+                { "fwrite",     TOK_DIR_FWRITE     },
+                { "fclose",     TOK_DIR_FCLOSE     },
+                { "fexists",    TOK_DIR_FEXISTS    },
+                { "fdelete",    TOK_DIR_FDELETE    },
+                { "pack8",      TOK_DIR_PACK8      },
+                { "pack16",     TOK_DIR_PACK16     },
+                { "pack32",     TOK_DIR_PACK32     },
+                { "unpack8",    TOK_DIR_UNPACK8    },
+                { "unpack16",   TOK_DIR_UNPACK16   },
+                { "unpack32",   TOK_DIR_UNPACK32   },
+                { "tcp",        TOK_DIR_TCP        },
+                { "http",       TOK_DIR_HTTP       },
+                { "json",       TOK_DIR_JSON       },
+                { "every",      TOK_DIR_EVERY      },
+                { "stoptimer",  TOK_DIR_STOPTIMER  },
+                { "dt",         TOK_DIR_DT         },
+                { "clock",      TOK_DIR_CLOCK      },
+                { "argc",       TOK_DIR_ARGC       },
+                { "argv",       TOK_DIR_ARGV       },
+                { "throw",      TOK_DIR_THROW      }
             };
             size_t di;
             for (di = 0; di < sizeof(dir_tbl) / sizeof(dir_tbl[0]); di++) {
@@ -558,32 +855,77 @@ typedef struct ucat_patch {
     uint8_t  label_id;
 } ucat_patch_t;
 
+typedef struct ucat_struct_def {
+    char    name[UCAT_MAX_NAME_LEN];
+    char    fields[UCAT_MAX_STRUCT_FIELDS][UCAT_MAX_NAME_LEN];
+    uint8_t field_count;
+} ucat_struct_def_t;
+
+typedef struct ucat_enum_def {
+    char       name[UCAT_MAX_NAME_LEN];
+    char       members[UCAT_MAX_STRUCT_FIELDS][UCAT_MAX_NAME_LEN];
+    ucat_num_t values[UCAT_MAX_STRUCT_FIELDS];
+    uint8_t    count;
+} ucat_enum_def_t;
+
+typedef struct ucat_loop_ctx {
+    uint16_t cont_pc;
+    uint8_t  can_cont;
+    uint16_t brk_patches[32];
+    uint8_t  brk_count;
+    uint16_t cont_patches[32];
+    uint8_t  cont_count;
+} ucat_loop_ctx_t;
+
+typedef struct ucat_lval {
+    uint8_t kind;     /* 0=reg, 1=local, 2=ary1d, 3=ary2d */
+    uint8_t id;       /* reg_id, local_slot, or ary_id */
+    uint8_t has_iy;
+    int32_t const_iy; /* >=0 for static struct field offset */
+} ucat_lval_t;
+
 typedef struct ucat_parser {
-    ucat_lexer_t    lex;
-    ucat_token_t    cur;
-    ucat_token_t    next;
-    uint8_t         has_next;
+    ucat_lexer_t      lex;
+    ucat_token_t      cur;
+    ucat_token_t      next;
+    uint8_t           has_next;
 
-    ucat_program_t *prog;
-    ucat_diag_t    *diag;
-    uint8_t         pass; /* 1 = validate + collect symbols, 2 = emit bytecode */
-    uint8_t         emit;
+    ucat_program_t   *prog;
+    ucat_diag_t      *diag;
+    uint8_t           pass; /* 1 = validate + collect symbols, 2 = emit bytecode */
+    uint8_t           emit;
 
-    int8_t          active_func_id;        /* >=0 when inside @name, -1 when outside */
-    int8_t          active_isr;            /* 0/1 inside inline #IUCAT0/1, -1 when none */
-    int16_t         isr_label_id[2];       /* Label id for #IUCATn J(name), or -1 */
-    uint16_t        isr_ref_line[2];
-    uint16_t        isr_ref_col[2];
-    uint16_t        active_skip_patch_pc;  /* JMP placeholder before @func / #IUCAT block */
-    uint16_t        loop_depth;            /* Active (( ... )) nesting */
+    int8_t            active_func_id;        /* >=0 when inside @name, -1 when outside */
+    int8_t            active_isr;            /* 0/1 inside inline #IUCAT0/1, -1 when none */
+    int16_t           isr_label_id[2];       /* Label id for #IUCATn J(name), or -1 */
+    uint16_t          isr_ref_line[2];
+    uint16_t          isr_ref_col[2];
+    uint16_t          active_skip_patch_pc;  /* JMP placeholder before @func / #IUCAT block */
+    uint16_t          loop_depth;            /* Active (( ... )) nesting */
 
-    ucat_patch_t    patches[UCAT_MAX_PATCHES];
-    uint16_t        patch_count;
+    ucat_patch_t      patches[UCAT_MAX_PATCHES];
+    uint16_t          patch_count;
 
-    ucat_alias_t    aliases[UCAT_MAX_ALIASES];
-    uint8_t         alias_count;
+    ucat_alias_t      aliases[UCAT_MAX_ALIASES];
+    uint8_t           alias_count;
 
-    char            lbl_params[UCAT_MAX_LABELS][UCAT_MAX_FUNC_ARGS][UCAT_MAX_NAME_LEN];
+    char              lbl_params[UCAT_MAX_LABELS][UCAT_MAX_FRAME_LOCALS][UCAT_MAX_NAME_LEN];
+    uint8_t           lbl_local_count[UCAT_MAX_LABELS];
+    char              top_locals[UCAT_MAX_FRAME_LOCALS][UCAT_MAX_NAME_LEN];
+    uint8_t           top_local_count;
+
+    char              str_names[UCAT_MAX_STR_VARS][UCAT_MAX_NAME_LEN];
+    uint8_t           str_var_count;
+
+    ucat_struct_def_t structs[UCAT_MAX_STRUCTS];
+    uint8_t           struct_count;
+    int8_t            ary_struct_id[UCAT_MAX_ARRAYS];
+
+    ucat_enum_def_t   enums[UCAT_MAX_STRUCTS];
+    uint8_t           enum_count;
+
+    ucat_loop_ctx_t   loop_ctx[UCAT_MAX_NESTING];
+    uint8_t           loop_ctx_depth;
 } ucat_parser_t;
 
 static ucat_err_t parse_error(ucat_parser_t *p, ucat_err_t err, uint16_t line, uint16_t col, const char *msg) {
@@ -770,18 +1112,87 @@ static int find_array(const ucat_program_t *prog, const char *name, uint16_t len
 }
 
 static int find_active_local(const ucat_parser_t *p, const char *name, uint16_t len) {
-    if (p->active_func_id < 0 || (uint8_t)p->active_func_id >= p->prog->label_count) {
+    if (p->active_func_id >= 0 && (uint8_t)p->active_func_id < p->prog->label_count) {
+        uint8_t lid = (uint8_t)p->active_func_id;
+        uint8_t cnt = p->lbl_local_count[lid];
+        uint8_t i;
+        for (i = 0; i < cnt; i++) {
+            if (uc_streq_n(name, len, p->lbl_params[lid][i])) {
+                return (int)i;
+            }
+        }
         return -1;
     }
-    uint8_t lid = (uint8_t)p->active_func_id;
-    uint8_t argc = p->prog->labels[lid].argc;
     uint8_t i;
-    for (i = 0; i < argc; i++) {
-        if (uc_streq_n(name, len, p->lbl_params[lid][i])) {
+    for (i = 0; i < p->top_local_count; i++) {
+        if (uc_streq_n(name, len, p->top_locals[i])) {
             return (int)i;
         }
     }
     return -1;
+}
+
+static int find_str_var(const ucat_parser_t *p, const char *name, uint16_t len) {
+    uint8_t i;
+    for (i = 0; i < p->str_var_count; i++) {
+        if (uc_streq_n(name, len, p->str_names[i])) {
+            return (int)i;
+        }
+    }
+    return -1;
+}
+
+static int find_struct(const ucat_parser_t *p, const char *name, uint16_t len) {
+    uint8_t i;
+    for (i = 0; i < p->struct_count; i++) {
+        if (uc_streq_n(name, len, p->structs[i].name)) {
+            return (int)i;
+        }
+    }
+    return -1;
+}
+
+static int find_struct_field(const ucat_struct_def_t *sd, const char *name, uint16_t len) {
+    uint8_t i;
+    if (!sd) return -1;
+    for (i = 0; i < sd->field_count; i++) {
+        if (uc_streq_n(name, len, sd->fields[i])) {
+            return (int)i;
+        }
+    }
+    return -1;
+}
+
+static int find_enum_val(const ucat_parser_t *p, const char *ename, uint16_t elen,
+                         const char *mname, uint16_t mlen, ucat_num_t *out_v) {
+    uint8_t i;
+    for (i = 0; i < p->enum_count; i++) {
+        if (p->enums[i].name[0] != '\0' && uc_streq_n(ename, elen, p->enums[i].name)) {
+            uint8_t j;
+            for (j = 0; j < p->enums[i].count; j++) {
+                if (uc_streq_n(mname, mlen, p->enums[i].members[j])) {
+                    *out_v = p->enums[i].values[j];
+                    return 1;
+                }
+            }
+            return -1;
+        }
+    }
+    return 0;
+}
+
+static int find_unqual_enum(const ucat_parser_t *p, const char *mname, uint16_t mlen, ucat_num_t *out_v) {
+    uint8_t i;
+    for (i = 0; i < p->enum_count; i++) {
+        uint8_t j;
+        for (j = 0; j < p->enums[i].count; j++) {
+            if (uc_streq_n(mname, mlen, p->enums[i].members[j])) {
+                *out_v = p->enums[i].values[j];
+                return 1;
+            }
+        }
+    }
+    return 0;
 }
 
 static ucat_err_t add_patch(ucat_parser_t *p, uint16_t patch_pc, uint8_t label_id) {
@@ -845,6 +1256,33 @@ static int is_stmt_tok_type(ucat_tok_type_t tt) {
         case TOK_KW_J:
         case TOK_KW_O:
         case TOK_KW_IF:
+        case TOK_KW_ELS:
+        case TOK_KW_ELF:
+        case TOK_KW_RUL:
+        case TOK_KW_FOR:
+        case TOK_KW_BRK:
+        case TOK_KW_CNT:
+        case TOK_KW_SWT:
+        case TOK_KW_CAS:
+        case TOK_KW_DEF:
+        case TOK_KW_RET:
+        case TOK_KW_TRY:
+        case TOK_KW_CATCH:
+        case TOK_KW_FILL:
+        case TOK_KW_COPY:
+        case TOK_KW_SORT:
+        case TOK_KW_STRCAT:
+        case TOK_KW_SUBSTR:
+        case TOK_KW_CHR:
+        case TOK_KW_TOSTR:
+        case TOK_KW_FMT:
+        case TOK_DIR_STR:
+        case TOK_DIR_STRUCT:
+        case TOK_DIR_LOC:
+        case TOK_DIR_ENUM:
+        case TOK_DIR_EVERY:
+        case TOK_DIR_STOPTIMER:
+        case TOK_DIR_THROW:
         case TOK_AT_LABEL:
             return 1;
         default:
@@ -857,8 +1295,7 @@ static int is_stmt_tok_type(ucat_tok_type_t tt) {
  * Precondition: cur == TOK_LPAREN and peek_next == TOK_LPAREN with adjacent offset. */
 static int is_loop_scope_open(ucat_parser_t *p) {
     ucat_token_t nxt = parser_peek_next(p);
-    ucat_lexer_t scan;
-    lexer_init(&scan, p->lex.src, p->lex.len);
+    ucat_lexer_t scan = p->lex;
     scan.pos  = (uint16_t)(nxt.offset + nxt.len);
     scan.line = nxt.line;
     scan.col  = (uint16_t)(nxt.col + nxt.len);
@@ -883,6 +1320,9 @@ static int is_loop_scope_open(ucat_parser_t *p) {
                     if (after2.type == TOK_KW_W || after2.type == TOK_KW_A ||
                         after2.type == TOK_KW_M || after2.type == TOK_KW_R ||
                         after2.type == TOK_KW_MO ||
+                        after2.type == TOK_KW_SHL || after2.type == TOK_KW_SHR ||
+                        after2.type == TOK_KW_BIT_AND || after2.type == TOK_KW_BIT_OR ||
+                        after2.type == TOK_KW_BIT_NOR || after2.type == TOK_KW_BIT_XOR ||
                         after2.type == TOK_KW_E || after2.type == TOK_KW_NE ||
                         after2.type == TOK_KW_ST || after2.type == TOK_KW_BT ||
                         after2.type == TOK_KW_AN || after2.type == TOK_KW_OR) {
@@ -1128,6 +1568,656 @@ static ucat_err_t parse_v_literal(ucat_parser_t *p, ucat_num_t *out_val) {
     return parser_expect(p, TOK_RPAREN, UCAT_ERR_SYNTAX, "Expected ')' after value in V()");
 }
 
+static ucat_err_t parse_lvalue(ucat_parser_t *p, uint16_t depth, ucat_lval_t *out_lv, int *out_str_id) {
+    ucat_err_t err;
+    *out_str_id = -1;
+    memset(out_lv, 0, sizeof(*out_lv));
+    out_lv->const_iy = -1;
+    if (p->cur.type == TOK_REG) {
+        out_lv->kind = 0U;
+        out_lv->id   = p->cur.sub;
+        return parser_advance(p);
+    }
+    if (p->cur.type != TOK_IDENT) {
+        return parse_err_cur(p, UCAT_ERR_SYNTAX, "Expected variable, array, or struct field");
+    }
+    char name[UCAT_MAX_NAME_LEN];
+    uint16_t nl = p->cur.line, nc = p->cur.col;
+    if (p->cur.len >= sizeof(name)) return parse_err_cur(p, UCAT_ERR_CAPACITY, "Identifier too long");
+    memcpy(name, p->cur.ptr, p->cur.len);
+    name[p->cur.len] = '\0';
+    err = parser_advance(p);
+    if (err != UCAT_OK) return err;
+
+    int sid = find_str_var(p, name, (uint16_t)strlen(name));
+    if (sid >= 0 && p->cur.type != TOK_LBRACK && p->cur.type != TOK_DOT) {
+        *out_str_id = sid;
+        return UCAT_OK;
+    }
+
+    if (p->cur.type != TOK_LBRACK && p->cur.type != TOK_DOT) {
+        int lid = find_active_local(p, name, (uint16_t)strlen(name));
+        if (lid >= 0) {
+            out_lv->kind = 1U;
+            out_lv->id   = (uint8_t)lid;
+            return UCAT_OK;
+        }
+        return parse_error(p, UCAT_ERR_SYNTAX, nl, nc, "Unknown variable identifier");
+    }
+
+    int aid = find_array(p->prog, name, (uint16_t)strlen(name));
+    if (aid < 0) return parse_error(p, UCAT_ERR_UNDEFINED_ARRAY, nl, nc, "Undeclared array or struct");
+    out_lv->id = (uint8_t)aid;
+
+    if (p->cur.type == TOK_LBRACK) {
+        uint16_t lbl = p->cur.line, lbc = p->cur.col;
+        err = parser_advance(p);
+        if (err != UCAT_OK) return err;
+        err = parse_expr(p, 0, (uint16_t)(depth + 1U));
+        if (err != UCAT_OK) return err;
+        if (p->cur.type == TOK_COMMA) {
+            out_lv->kind   = 3U;
+            out_lv->has_iy = 1U;
+            err = parser_advance(p);
+            if (err != UCAT_OK) return err;
+            err = parse_expr(p, 0, (uint16_t)(depth + 1U));
+            if (err != UCAT_OK) return err;
+        } else {
+            out_lv->kind = 2U;
+        }
+        if (p->cur.type == TOK_EOF) {
+            return parse_error(p, UCAT_ERR_UNCLOSED_PAREN, lbl, lbc, "Unclosed '['");
+        }
+        err = parser_expect(p, TOK_RBRACK, UCAT_ERR_SYNTAX, "Expected ']'");
+        if (err != UCAT_OK) return err;
+    } else {
+        /* bare struct.field -> index 0 */
+        err = emit_u8(p, OP_PUSH_0);
+        if (err != UCAT_OK) return err;
+        out_lv->kind = 2U;
+    }
+
+    if (p->cur.type == TOK_DOT) {
+        int8_t stid = p->ary_struct_id[aid];
+        if (stid < 0 || (uint8_t)stid >= p->struct_count) {
+            return parse_err_cur(p, UCAT_ERR_SYNTAX, "'.field' requires #ARY ... as StructName");
+        }
+        err = parser_advance(p);
+        if (err != UCAT_OK) return err;
+        if (p->cur.type != TOK_IDENT) {
+            return parse_err_cur(p, UCAT_ERR_SYNTAX, "Expected struct field name after '.'");
+        }
+        int fi = find_struct_field(&p->structs[(uint8_t)stid], p->cur.ptr, p->cur.len);
+        if (fi < 0) return parse_err_cur(p, UCAT_ERR_SYNTAX, "Unknown struct field");
+        err = parser_advance(p);
+        if (err != UCAT_OK) return err;
+        out_lv->kind     = 3U;
+        out_lv->const_iy = (int32_t)fi;
+    }
+    return UCAT_OK;
+}
+
+static ucat_err_t emit_load_lval(ucat_parser_t *p, const ucat_lval_t *lv) {
+    ucat_err_t err;
+    if (lv->kind == 0U) return emit_u8(p, (uint8_t)(OP_LOAD_N + lv->id));
+    if (lv->kind == 1U) {
+        err = emit_u8(p, OP_LOAD_LOCAL);
+        return (err != UCAT_OK) ? err : emit_u8(p, lv->id);
+    }
+    if (lv->kind == 3U && lv->const_iy >= 0) {
+        err = emit_push_num(p, (ucat_num_t)lv->const_iy);
+        if (err != UCAT_OK) return err;
+    }
+    err = emit_u8(p, (lv->kind == 3U) ? OP_ARY_LOAD2D : OP_ARY_LOAD);
+    return (err != UCAT_OK) ? err : emit_u8(p, lv->id);
+}
+
+static ucat_err_t emit_store_lval_after_idx_val(ucat_parser_t *p, const ucat_lval_t *lv) {
+    ucat_err_t err;
+    if (lv->kind == 0U) return emit_u8(p, (uint8_t)(OP_STORE_N + lv->id));
+    if (lv->kind == 1U) {
+        err = emit_u8(p, OP_STORE_LOCAL);
+        return (err != UCAT_OK) ? err : emit_u8(p, lv->id);
+    }
+    err = emit_u8(p, (lv->kind == 3U) ? OP_ARY_STORE2D : OP_ARY_STORE);
+    return (err != UCAT_OK) ? err : emit_u8(p, lv->id);
+}
+
+static int has_fmt_braces(const char *s, uint16_t len) {
+    uint16_t i;
+    for (i = 0; i < len; i++) {
+        if (s[i] == '\\' && (uint16_t)(i + 1U) < len) {
+            if (s[i + 1U] == '{') return 1;
+            i++;
+            continue;
+        }
+        if (s[i] == '{') {
+            uint16_t k = (uint16_t)(i + 1U);
+            while (k < len && uc_is_space(s[k])) k++;
+            if ((k < len && s[k] == '"') || ((uint16_t)(k + 1U) < len && s[k] == '\\' && s[k + 1U] == '"')) {
+                continue;
+            }
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static ucat_err_t emit_fmt_op(ucat_parser_t *p, uint8_t sub, uint8_t arg, uint16_t str_off) {
+    ucat_err_t err = emit_u8(p, OP_FMT);
+    if (err != UCAT_OK) return err;
+    err = emit_u8(p, sub);
+    if (err != UCAT_OK) return err;
+    err = emit_u8(p, arg);
+    if (err != UCAT_OK) return err;
+    return emit_u16(p, str_off);
+}
+
+static ucat_err_t emit_fmt_string(
+    ucat_parser_t *p, const char *raw, uint16_t raw_len, uint8_t unescape, uint16_t line, uint16_t col
+) {
+    char tmp[256];
+    uint16_t ulen = 0U;
+    if (unescape) {
+        uint16_t i;
+        for (i = 0; i < raw_len && ulen < sizeof(tmp) - 1U; i++) {
+            if (raw[i] == '\\' && (uint16_t)(i + 1U) < raw_len) {
+                char e = raw[++i];
+                switch (e) {
+                    case 'n': tmp[ulen++] = '\n'; break;
+                    case 'r': tmp[ulen++] = '\r'; break;
+                    case 't': tmp[ulen++] = '\t'; break;
+                    case '\\': tmp[ulen++] = '\\'; break;
+                    case '"': tmp[ulen++] = '"'; break;
+                    case '{': tmp[ulen++] = '\x01'; break;
+                    default: tmp[ulen++] = e; break;
+                }
+            } else {
+                tmp[ulen++] = raw[i];
+            }
+        }
+    } else {
+        ulen = (raw_len < sizeof(tmp) - 1U) ? raw_len : (uint16_t)(sizeof(tmp) - 1U);
+        if (ulen > 0U) memcpy(tmp, raw, ulen);
+    }
+    tmp[ulen] = '\0';
+
+    ucat_err_t err = emit_fmt_op(p, 0U, 0U, 0U); /* clear fmt_buf */
+    if (err != UCAT_OK) return err;
+
+    char lit[256];
+    uint16_t ll = 0U;
+    uint16_t pos = 0U;
+    while (pos < ulen) {
+        char ch = tmp[pos];
+        if (ch == '\x01') {
+            if (ll < sizeof(lit) - 1U) lit[ll++] = '{';
+            pos++;
+            continue;
+        }
+        if (ch == '{' && (uint16_t)(pos + 1U) < ulen && tmp[pos + 1U] == '{') {
+            if (ll < sizeof(lit) - 1U) lit[ll++] = '{';
+            pos += 2U;
+            continue;
+        }
+        if (ch == '{') {
+            uint16_t k = (uint16_t)(pos + 1U);
+            while (k < ulen && uc_is_space(tmp[k])) k++;
+            if (k < ulen && tmp[k] == '"') {
+                if (ll < sizeof(lit) - 1U) lit[ll++] = '{';
+                pos++;
+                continue;
+            }
+            if (ll > 0U) {
+                uint16_t off = 0U;
+                err = add_string(p, lit, ll, 0U, &off);
+                if (err != UCAT_OK) return err;
+                err = emit_fmt_op(p, 1U, 0U, off);
+                if (err != UCAT_OK) return err;
+                ll = 0U;
+            }
+            pos++;
+            uint16_t es = pos;
+            uint16_t bd = 1U;
+            while (pos < ulen && bd > 0U) {
+                if (tmp[pos] == '{') bd++;
+                else if (tmp[pos] == '}') { bd--; if (bd == 0U) break; }
+                pos++;
+            }
+            if (bd != 0U) {
+                return parse_error(p, UCAT_ERR_SYNTAX, line, col, "Unclosed '{' in formatted string");
+            }
+            uint16_t ee = pos;
+            pos++; /* skip '}' */
+            while (es < ee && uc_is_space(tmp[es])) es++;
+            while (ee > es && uc_is_space(tmp[ee - 1U])) ee--;
+            uint16_t el = (uint16_t)(ee - es);
+            if (el == 0U) {
+                return parse_error(p, UCAT_ERR_SYNTAX, line, col, "Empty '{}' format placeholder");
+            }
+            int sid = find_str_var(p, tmp + es, el);
+            if (sid >= 0) {
+                err = emit_fmt_op(p, 3U, (uint8_t)sid, 0U);
+                if (err != UCAT_OK) return err;
+            } else {
+                ucat_lexer_t sl = p->lex;
+                ucat_token_t sc = p->cur, sn = p->next;
+                uint8_t sh = p->has_next;
+                lexer_init(&p->lex, tmp + es, el);
+                p->lex.aliases     = p->aliases;
+                p->lex.alias_count = p->alias_count;
+                memcpy(p->lex.defines, sl.defines, sizeof(sl.defines));
+                p->lex.define_count = sl.define_count;
+                p->has_next        = 0;
+                err = parser_advance(p);
+                if (err != UCAT_OK) { p->lex = sl; p->cur = sc; p->next = sn; p->has_next = sh; return err; }
+                err = parse_expr(p, 0, 1U);
+                if (err != UCAT_OK) { p->lex = sl; p->cur = sc; p->next = sn; p->has_next = sh; return err; }
+                if (p->cur.type != TOK_EOF) {
+                    p->lex = sl; p->cur = sc; p->next = sn; p->has_next = sh;
+                    return parse_error(p, UCAT_ERR_SYNTAX, line, col, "Invalid expression inside '{...}'");
+                }
+                p->lex = sl; p->cur = sc; p->next = sn; p->has_next = sh;
+                err = emit_fmt_op(p, 2U, 0U, 0U);
+                if (err != UCAT_OK) return err;
+            }
+            continue;
+        }
+        if (ch == '}' && (uint16_t)(pos + 1U) < ulen && tmp[pos + 1U] == '}') {
+            if (ll < sizeof(lit) - 1U) lit[ll++] = '}';
+            pos += 2U;
+            continue;
+        }
+        if (ll < sizeof(lit) - 1U) lit[ll++] = ch;
+        pos++;
+    }
+    if (ll > 0U) {
+        uint16_t off = 0U;
+        err = add_string(p, lit, ll, 0U, &off);
+        if (err != UCAT_OK) return err;
+        err = emit_fmt_op(p, 1U, 0U, off);
+        if (err != UCAT_OK) return err;
+    }
+    return UCAT_OK;
+}
+
+static ucat_err_t parse_str_ident(ucat_parser_t *p, uint8_t *out_sid) {
+    if (p->cur.type != TOK_IDENT) {
+        return parse_err_cur(p, UCAT_ERR_SYNTAX, "Expected #STR string variable");
+    }
+    int sid = find_str_var(p, p->cur.ptr, p->cur.len);
+    if (sid < 0) return parse_err_cur(p, UCAT_ERR_SYNTAX, "Undeclared #STR variable");
+    *out_sid = (uint8_t)sid;
+    return parser_advance(p);
+}
+
+static ucat_err_t parse_str_or_fmt_arg(ucat_parser_t *p, uint8_t *out_sid) {
+    if (p->cur.type == TOK_IDENT) {
+        int sid = find_str_var(p, p->cur.ptr, p->cur.len);
+        if (sid >= 0) {
+            *out_sid = (uint8_t)sid;
+            return parser_advance(p);
+        }
+    }
+    if (p->cur.type == TOK_STRING) {
+        uint16_t sl = p->cur.line, sc = p->cur.col;
+        ucat_err_t err = emit_fmt_string(p, p->cur.ptr, p->cur.len, 1U, sl, sc);
+        if (err != UCAT_OK) return err;
+        *out_sid = 0xFFU;
+        return parser_advance(p);
+    }
+    return parse_err_cur(p, UCAT_ERR_SYNTAX, "Expected string literal or #STR variable");
+}
+
+static ucat_err_t parse_ary_ident(ucat_parser_t *p, uint8_t *out_aid) {
+    if (p->cur.type != TOK_IDENT) return parse_err_cur(p, UCAT_ERR_SYNTAX, "Expected #ARY identifier");
+    int aid = find_array(p->prog, p->cur.ptr, p->cur.len);
+    if (aid < 0) return parse_err_cur(p, UCAT_ERR_UNDEFINED_ARRAY, "Undeclared array");
+    *out_aid = (uint8_t)aid;
+    return parser_advance(p);
+}
+
+static ucat_err_t parse_jump_target_opt(ucat_parser_t *p, uint8_t is_uwc, uint8_t expr_call);
+
+static ucat_err_t parse_v7_call_expr(ucat_parser_t *p, uint16_t depth) {
+    ucat_tok_type_t tok = p->cur.type;
+    ucat_err_t err;
+
+    /* 0-arg directives usable with or without () */
+    if (tok == TOK_DIR_DT || tok == TOK_DIR_ARGC) {
+        uint8_t sub = (tok == TOK_DIR_DT) ? 12U : 14U;
+        err = parser_advance(p);
+        if (err != UCAT_OK) return err;
+        if (p->cur.type == TOK_LPAREN) {
+            err = parser_advance(p);
+            if (err != UCAT_OK) return err;
+            err = parser_expect(p, TOK_RPAREN, UCAT_ERR_SYNTAX, "Expected ')'");
+            if (err != UCAT_OK) return err;
+        }
+        err = emit_u8(p, OP_SYS_IO);
+        if (err != UCAT_OK) return err;
+        err = emit_u8(p, sub);
+        if (err != UCAT_OK) return err;
+        err = emit_u8(p, 0U);
+        return (err != UCAT_OK) ? err : emit_u8(p, 0U);
+    }
+
+    /* Unary keyword expressions (parentheses optional like Si(x)) */
+    if (tok == TOK_KW_NOT || tok == TOK_KW_BNT ||
+        tok == TOK_KW_AS || tok == TOK_KW_AC || tok == TOK_KW_AT ||
+        tok == TOK_KW_LN || tok == TOK_KW_LG || tok == TOK_KW_EX ||
+        tok == TOK_KW_RND || tok == TOK_KW_CEL || tok == TOK_KW_SGN) {
+        err = parser_advance(p);
+        if (err != UCAT_OK) return err;
+        if (p->cur.type == TOK_LPAREN) {
+            uint16_t ll = p->cur.line, lc = p->cur.col;
+            err = parser_advance(p);
+            if (err != UCAT_OK) return err;
+            err = parse_expr(p, 0, (uint16_t)(depth + 1U));
+            if (err != UCAT_OK) return err;
+            if (p->cur.type == TOK_EOF) return parse_error(p, UCAT_ERR_UNCLOSED_PAREN, ll, lc, "Unclosed '('");
+            err = parser_expect(p, TOK_RPAREN, UCAT_ERR_SYNTAX, "Expected ')'");
+            if (err != UCAT_OK) return err;
+        } else {
+            err = parse_primary(p, (uint16_t)(depth + 1U));
+            if (err != UCAT_OK) return err;
+        }
+        if (tok == TOK_KW_NOT) return emit_u8(p, OP_NOT);
+        if (tok == TOK_KW_BNT) {
+            err = emit_u8(p, OP_BITWISE);
+            return (err != UCAT_OK) ? err : emit_u8(p, 6U);
+        }
+        uint8_t msub = 1U;
+        if (tok == TOK_KW_AC) msub = 2U;
+        else if (tok == TOK_KW_AT) msub = 3U;
+        else if (tok == TOK_KW_LN) msub = 5U;
+        else if (tok == TOK_KW_LG) msub = 6U;
+        else if (tok == TOK_KW_EX) msub = 7U;
+        else if (tok == TOK_KW_RND) msub = 8U;
+        else if (tok == TOK_KW_CEL) msub = 9U;
+        else if (tok == TOK_KW_SGN) msub = 10U;
+        err = emit_u8(p, OP_MATH_EXT);
+        return (err != UCAT_OK) ? err : emit_u8(p, msub);
+    }
+
+    /* All remaining calls require '(' ... ')' */
+    err = parser_advance(p);
+    if (err != UCAT_OK) return err;
+    uint16_t ll = p->cur.line, lc = p->cur.col;
+    err = parser_expect(p, TOK_LPAREN, UCAT_ERR_SYNTAX, "Expected '('");
+    if (err != UCAT_OK) return err;
+
+    /* 2-3 arg math extensions */
+    if (tok == TOK_KW_PW || tok == TOK_KW_AT2 || tok == TOK_KW_MIN ||
+        tok == TOK_KW_MAX || tok == TOK_KW_CLP || tok == TOK_KW_LRP) {
+        uint8_t nreq = (tok == TOK_KW_CLP || tok == TOK_KW_LRP) ? 3U : 2U;
+        uint8_t ai;
+        for (ai = 0; ai < nreq; ai++) {
+            if (ai > 0U) {
+                err = parser_expect(p, TOK_COMMA, UCAT_ERR_SYNTAX, "Expected ','");
+                if (err != UCAT_OK) return err;
+            }
+            err = parse_expr(p, 0, (uint16_t)(depth + 1U));
+            if (err != UCAT_OK) return err;
+        }
+        if (p->cur.type == TOK_EOF) return parse_error(p, UCAT_ERR_UNCLOSED_PAREN, ll, lc, "Unclosed '('");
+        err = parser_expect(p, TOK_RPAREN, UCAT_ERR_SYNTAX, "Expected ')'");
+        if (err != UCAT_OK) return err;
+        uint8_t msub = 0U;
+        if (tok == TOK_KW_AT2) msub = 4U;
+        else if (tok == TOK_KW_MIN) msub = 11U;
+        else if (tok == TOK_KW_MAX) msub = 12U;
+        else if (tok == TOK_KW_CLP) msub = 13U;
+        else if (tok == TOK_KW_LRP) msub = 14U;
+        err = emit_u8(p, OP_MATH_EXT);
+        return (err != UCAT_OK) ? err : emit_u8(p, msub);
+    }
+
+    /* String operations */
+    if (tok == TOK_KW_STRCAT || tok == TOK_KW_STRLEN || tok == TOK_KW_SUBSTR ||
+        tok == TOK_KW_STRFIND || tok == TOK_KW_STRCMP || tok == TOK_KW_CHR ||
+        tok == TOK_KW_ORD || tok == TOK_KW_TOSTR || tok == TOK_KW_TONUM ||
+        tok == TOK_KW_FMT || tok == TOK_KW_INPUT) {
+        uint8_t a_sid = 0U, b_sid = 0U;
+        err = parse_str_ident(p, &a_sid);
+        if (err != UCAT_OK) return err;
+        uint8_t sub = 2U;
+        if (tok == TOK_KW_STRCAT) {
+            err = parser_expect(p, TOK_COMMA, UCAT_ERR_SYNTAX, "Expected ',' in STRCAT");
+            if (err != UCAT_OK) return err;
+            if (p->cur.type == TOK_STRING && !has_fmt_braces(p->cur.ptr, p->cur.len)) {
+                uint16_t off = 0U;
+                err = add_string(p, p->cur.ptr, p->cur.len, 1U, &off);
+                if (err != UCAT_OK) return err;
+                err = parser_advance(p);
+                if (err != UCAT_OK) return err;
+                err = parser_expect(p, TOK_RPAREN, UCAT_ERR_SYNTAX, "Expected ')'");
+                if (err != UCAT_OK) return err;
+                err = emit_u8(p, OP_STR_LIT); if (err != UCAT_OK) return err;
+                err = emit_u8(p, 1U); if (err != UCAT_OK) return err;
+                err = emit_u8(p, a_sid); if (err != UCAT_OK) return err;
+                return emit_u16(p, off);
+            }
+            err = parse_str_or_fmt_arg(p, &b_sid);
+            if (err != UCAT_OK) return err;
+            sub = 1U;
+        } else if (tok == TOK_KW_STRLEN) {
+            sub = 2U;
+        } else if (tok == TOK_KW_SUBSTR) {
+            sub = 3U;
+            err = parser_expect(p, TOK_COMMA, UCAT_ERR_SYNTAX, "Expected ','"); if (err != UCAT_OK) return err;
+            err = parse_str_ident(p, &b_sid); if (err != UCAT_OK) return err;
+            err = parser_expect(p, TOK_COMMA, UCAT_ERR_SYNTAX, "Expected ','"); if (err != UCAT_OK) return err;
+            err = parse_expr(p, 0, (uint16_t)(depth + 1U)); if (err != UCAT_OK) return err;
+            err = parser_expect(p, TOK_COMMA, UCAT_ERR_SYNTAX, "Expected ','"); if (err != UCAT_OK) return err;
+            err = parse_expr(p, 0, (uint16_t)(depth + 1U)); if (err != UCAT_OK) return err;
+        } else if (tok == TOK_KW_STRFIND || tok == TOK_KW_STRCMP) {
+            sub = (tok == TOK_KW_STRFIND) ? 4U : 5U;
+            err = parser_expect(p, TOK_COMMA, UCAT_ERR_SYNTAX, "Expected ','"); if (err != UCAT_OK) return err;
+            err = parse_str_or_fmt_arg(p, &b_sid); if (err != UCAT_OK) return err;
+        } else if (tok == TOK_KW_CHR || tok == TOK_KW_ORD || tok == TOK_KW_TOSTR) {
+            sub = (tok == TOK_KW_CHR) ? 6U : ((tok == TOK_KW_ORD) ? 7U : 8U);
+            err = parser_expect(p, TOK_COMMA, UCAT_ERR_SYNTAX, "Expected ','"); if (err != UCAT_OK) return err;
+            err = parse_expr(p, 0, (uint16_t)(depth + 1U)); if (err != UCAT_OK) return err;
+        } else if (tok == TOK_KW_TONUM) {
+            sub = 9U;
+        } else if (tok == TOK_KW_FMT) {
+            err = parser_expect(p, TOK_COMMA, UCAT_ERR_SYNTAX, "Expected ','"); if (err != UCAT_OK) return err;
+            if (p->cur.type != TOK_STRING) return parse_err_cur(p, UCAT_ERR_SYNTAX, "Expected format string");
+            err = emit_fmt_string(p, p->cur.ptr, p->cur.len, 1U, p->cur.line, p->cur.col);
+            if (err != UCAT_OK) return err;
+            err = parser_advance(p); if (err != UCAT_OK) return err;
+            err = parser_expect(p, TOK_RPAREN, UCAT_ERR_SYNTAX, "Expected ')'"); if (err != UCAT_OK) return err;
+            return emit_fmt_op(p, 6U, a_sid, 0U);
+        } else { /* TOK_KW_INPUT */
+            sub = 12U;
+            if (p->cur.type == TOK_COMMA) {
+                err = parser_advance(p); if (err != UCAT_OK) return err;
+                err = parse_str_or_fmt_arg(p, &b_sid); if (err != UCAT_OK) return err;
+                err = emit_u8(p, OP_STR_OP); if (err != UCAT_OK) return err;
+                err = emit_u8(p, 13U); if (err != UCAT_OK) return err; /* prompt arg in b_sid/fmt */
+                err = emit_u8(p, a_sid); if (err != UCAT_OK) return err;
+                err = emit_u8(p, b_sid); if (err != UCAT_OK) return err;
+                if (p->cur.type == TOK_EOF) return parse_error(p, UCAT_ERR_UNCLOSED_PAREN, ll, lc, "Unclosed '('");
+                return parser_expect(p, TOK_RPAREN, UCAT_ERR_SYNTAX, "Expected ')'");
+            }
+        }
+        if (p->cur.type == TOK_EOF) return parse_error(p, UCAT_ERR_UNCLOSED_PAREN, ll, lc, "Unclosed '('");
+        err = parser_expect(p, TOK_RPAREN, UCAT_ERR_SYNTAX, "Expected ')'");
+        if (err != UCAT_OK) return err;
+        err = emit_u8(p, OP_STR_OP); if (err != UCAT_OK) return err;
+        err = emit_u8(p, sub); if (err != UCAT_OK) return err;
+        err = emit_u8(p, a_sid); if (err != UCAT_OK) return err;
+        return emit_u8(p, b_sid);
+    }
+
+    /* Bulk array utilities */
+    if (tok == TOK_KW_FILL || tok == TOK_KW_COPY || tok == TOK_KW_LENGTH ||
+        tok == TOK_KW_FIND || tok == TOK_KW_SORT) {
+        uint8_t aid0 = 0U, aid1 = 0U, sub = 0U;
+        if (tok == TOK_KW_LENGTH && p->cur.type == TOK_IDENT && find_str_var(p, p->cur.ptr, p->cur.len) >= 0) {
+            err = parse_str_ident(p, &aid0); if (err != UCAT_OK) return err;
+            err = parser_expect(p, TOK_RPAREN, UCAT_ERR_SYNTAX, "Expected ')'"); if (err != UCAT_OK) return err;
+            err = emit_u8(p, OP_STR_OP); if (err != UCAT_OK) return err;
+            err = emit_u8(p, 2U); if (err != UCAT_OK) return err;
+            err = emit_u8(p, aid0); if (err != UCAT_OK) return err;
+            return emit_u8(p, 0U);
+        }
+        err = parse_ary_ident(p, &aid0); if (err != UCAT_OK) return err;
+        if (tok == TOK_KW_FILL) {
+            sub = 0U;
+            err = parser_expect(p, TOK_COMMA, UCAT_ERR_SYNTAX, "Expected ','"); if (err != UCAT_OK) return err;
+            err = parse_expr(p, 0, (uint16_t)(depth + 1U)); if (err != UCAT_OK) return err;
+        } else if (tok == TOK_KW_COPY) {
+            sub = 1U;
+            err = parser_expect(p, TOK_COMMA, UCAT_ERR_SYNTAX, "Expected ','"); if (err != UCAT_OK) return err;
+            err = parse_ary_ident(p, &aid1); if (err != UCAT_OK) return err;
+            err = parser_expect(p, TOK_COMMA, UCAT_ERR_SYNTAX, "Expected ','"); if (err != UCAT_OK) return err;
+            err = parse_expr(p, 0, (uint16_t)(depth + 1U)); if (err != UCAT_OK) return err;
+        } else if (tok == TOK_KW_LENGTH) {
+            sub = 2U;
+        } else if (tok == TOK_KW_FIND) {
+            sub = 3U;
+            err = parser_expect(p, TOK_COMMA, UCAT_ERR_SYNTAX, "Expected ','"); if (err != UCAT_OK) return err;
+            err = parse_expr(p, 0, (uint16_t)(depth + 1U)); if (err != UCAT_OK) return err;
+        } else {
+            sub = 4U;
+        }
+        if (p->cur.type == TOK_EOF) return parse_error(p, UCAT_ERR_UNCLOSED_PAREN, ll, lc, "Unclosed '('");
+        err = parser_expect(p, TOK_RPAREN, UCAT_ERR_SYNTAX, "Expected ')'"); if (err != UCAT_OK) return err;
+        err = emit_u8(p, OP_ARY_UTIL); if (err != UCAT_OK) return err;
+        err = emit_u8(p, sub); if (err != UCAT_OK) return err;
+        err = emit_u8(p, aid0); if (err != UCAT_OK) return err;
+        return emit_u8(p, aid1);
+    }
+
+    /* OP_SYS_IO directives: Files, Pack/Unpack, TCP/HTTP/JSON, Timers, Clock, Argv, Throw */
+    uint8_t ssub = 0U, arg0 = 0U, arg1 = 0U;
+    if (tok == TOK_DIR_FOPEN) {
+        ssub = 0U;
+        err = parse_expr(p, 0, (uint16_t)(depth + 1U)); if (err != UCAT_OK) return err;
+        err = parser_expect(p, TOK_COMMA, UCAT_ERR_SYNTAX, "Expected ','"); if (err != UCAT_OK) return err;
+        err = parse_str_or_fmt_arg(p, &arg0); if (err != UCAT_OK) return err;
+        err = parser_expect(p, TOK_COMMA, UCAT_ERR_SYNTAX, "Expected ','"); if (err != UCAT_OK) return err;
+        if (p->cur.type == TOK_STRING && p->cur.len > 0U) {
+            char m0 = p->cur.ptr[0];
+            uint8_t plus = (p->cur.len > 1U && (p->cur.ptr[1] == '+' || (p->cur.len > 2U && p->cur.ptr[2] == '+'))) ? 1U : 0U;
+            uint8_t bin = (p->cur.len > 1U && p->cur.ptr[1] == 'b') ? 4U : 0U;
+            if (m0 == 'w') arg1 = (uint8_t)(1U + bin);
+            else if (m0 == 'a') arg1 = (uint8_t)(2U + bin);
+            else arg1 = (uint8_t)((plus ? 3U : 0U) + bin);
+            err = parser_advance(p); if (err != UCAT_OK) return err;
+        } else {
+            return parse_err_cur(p, UCAT_ERR_SYNTAX, "Expected file mode string (\"r\",\"w\",\"a\",\"rb\",\"wb\")");
+        }
+    } else if (tok == TOK_DIR_FREAD || tok == TOK_DIR_FWRITE) {
+        ssub = (tok == TOK_DIR_FREAD) ? 1U : 2U;
+        err = parse_expr(p, 0, (uint16_t)(depth + 1U)); if (err != UCAT_OK) return err;
+        err = parser_expect(p, TOK_COMMA, UCAT_ERR_SYNTAX, "Expected ','"); if (err != UCAT_OK) return err;
+        if (p->cur.type == TOK_IDENT && find_str_var(p, p->cur.ptr, p->cur.len) >= 0) {
+            err = parse_str_ident(p, &arg0); if (err != UCAT_OK) return err;
+            arg1 = 1U;
+        } else {
+            err = parse_ary_ident(p, &arg0); if (err != UCAT_OK) return err;
+            arg1 = 0U;
+        }
+        err = parser_expect(p, TOK_COMMA, UCAT_ERR_SYNTAX, "Expected ','"); if (err != UCAT_OK) return err;
+        err = parse_expr(p, 0, (uint16_t)(depth + 1U)); if (err != UCAT_OK) return err;
+    } else if (tok == TOK_DIR_FCLOSE || tok == TOK_DIR_CLOCK || tok == TOK_DIR_THROW) {
+        ssub = (tok == TOK_DIR_FCLOSE) ? 3U : ((tok == TOK_DIR_CLOCK) ? 13U : 16U);
+        err = parse_expr(p, 0, (uint16_t)(depth + 1U)); if (err != UCAT_OK) return err;
+    } else if (tok == TOK_DIR_FEXISTS || tok == TOK_DIR_FDELETE) {
+        ssub = (tok == TOK_DIR_FEXISTS) ? 4U : 5U;
+        err = parse_str_or_fmt_arg(p, &arg0); if (err != UCAT_OK) return err;
+    } else if (tok == TOK_DIR_PACK8 || tok == TOK_DIR_PACK16 || tok == TOK_DIR_PACK32) {
+        ssub = 6U;
+        arg1 = (tok == TOK_DIR_PACK8) ? 1U : ((tok == TOK_DIR_PACK16) ? 2U : 4U);
+        err = parse_ary_ident(p, &arg0); if (err != UCAT_OK) return err;
+        err = parser_expect(p, TOK_COMMA, UCAT_ERR_SYNTAX, "Expected ','"); if (err != UCAT_OK) return err;
+        err = parse_expr(p, 0, (uint16_t)(depth + 1U)); if (err != UCAT_OK) return err;
+        err = parser_expect(p, TOK_COMMA, UCAT_ERR_SYNTAX, "Expected ','"); if (err != UCAT_OK) return err;
+        err = parse_expr(p, 0, (uint16_t)(depth + 1U)); if (err != UCAT_OK) return err;
+    } else if (tok == TOK_DIR_UNPACK8 || tok == TOK_DIR_UNPACK16 || tok == TOK_DIR_UNPACK32) {
+        ssub = 7U;
+        arg1 = (tok == TOK_DIR_UNPACK8) ? 1U : ((tok == TOK_DIR_UNPACK16) ? 2U : 4U);
+        err = parse_ary_ident(p, &arg0); if (err != UCAT_OK) return err;
+        err = parser_expect(p, TOK_COMMA, UCAT_ERR_SYNTAX, "Expected ','"); if (err != UCAT_OK) return err;
+        err = parse_expr(p, 0, (uint16_t)(depth + 1U)); if (err != UCAT_OK) return err;
+    } else if (tok == TOK_DIR_TCP) {
+        ssub = 8U;
+        err = parse_expr(p, 0, (uint16_t)(depth + 1U)); if (err != UCAT_OK) return err;
+        err = parser_expect(p, TOK_COMMA, UCAT_ERR_SYNTAX, "Expected ','"); if (err != UCAT_OK) return err;
+        if (p->cur.type == TOK_IDENT && find_str_var(p, p->cur.ptr, p->cur.len) >= 0) {
+            err = parse_str_ident(p, &arg0); if (err != UCAT_OK) return err;
+            arg1 = 1U;
+        } else {
+            err = parse_ary_ident(p, &arg0); if (err != UCAT_OK) return err;
+            arg1 = 0U;
+        }
+        err = parser_expect(p, TOK_COMMA, UCAT_ERR_SYNTAX, "Expected ','"); if (err != UCAT_OK) return err;
+        err = parse_expr(p, 0, (uint16_t)(depth + 1U)); if (err != UCAT_OK) return err;
+        err = parser_expect(p, TOK_COMMA, UCAT_ERR_SYNTAX, "Expected ','"); if (err != UCAT_OK) return err;
+        err = parse_expr(p, 0, (uint16_t)(depth + 1U)); if (err != UCAT_OK) return err;
+    } else if (tok == TOK_DIR_HTTP) {
+        ssub = 9U;
+        err = parse_expr(p, 0, (uint16_t)(depth + 1U)); if (err != UCAT_OK) return err;
+        err = parser_expect(p, TOK_COMMA, UCAT_ERR_SYNTAX, "Expected ','"); if (err != UCAT_OK) return err;
+        err = parse_str_or_fmt_arg(p, &arg0); if (err != UCAT_OK) return err;
+        err = parser_expect(p, TOK_COMMA, UCAT_ERR_SYNTAX, "Expected ','"); if (err != UCAT_OK) return err;
+        err = parse_str_ident(p, &arg1); if (err != UCAT_OK) return err;
+    } else if (tok == TOK_DIR_JSON) {
+        ssub = 10U;
+        err = parse_str_ident(p, &arg0); if (err != UCAT_OK) return err;
+        err = parser_expect(p, TOK_COMMA, UCAT_ERR_SYNTAX, "Expected ','"); if (err != UCAT_OK) return err;
+        uint8_t ksid = 0xFFU;
+        err = parse_str_or_fmt_arg(p, &ksid); if (err != UCAT_OK) return err;
+        err = parser_expect(p, TOK_COMMA, UCAT_ERR_SYNTAX, "Expected ','"); if (err != UCAT_OK) return err;
+        err = parse_str_ident(p, &arg1); if (err != UCAT_OK) return err;
+        if (ksid != 0xFFU) {
+            /* Move string var into fmt_buf before OP_SYS_IO JSON lookup */
+            err = emit_fmt_op(p, 0U, 0U, 0U); if (err != UCAT_OK) return err;
+            err = emit_fmt_op(p, 3U, ksid, 0U); if (err != UCAT_OK) return err;
+        }
+    } else if (tok == TOK_DIR_EVERY || tok == TOK_DIR_STOPTIMER) {
+        ssub = 11U;
+        arg1 = (tok == TOK_DIR_EVERY) ? 0U : 1U;
+        if (tok == TOK_DIR_EVERY) {
+            err = parse_expr(p, 0, (uint16_t)(depth + 1U)); if (err != UCAT_OK) return err;
+            err = parser_expect(p, TOK_COMMA, UCAT_ERR_SYNTAX, "Expected ','"); if (err != UCAT_OK) return err;
+        }
+        if (p->cur.type == TOK_KW_J) {
+            err = parser_advance(p); if (err != UCAT_OK) return err;
+            char lname[UCAT_MAX_NAME_LEN];
+            uint16_t lnl = 0, lnc = 0;
+            err = parse_paren_ident(p, lname, sizeof(lname), &lnl, &lnc); if (err != UCAT_OK) return err;
+            if (p->emit) {
+                int lid = find_label(p->prog, lname, (uint16_t)strlen(lname));
+                if (lid < 0) return parse_error(p, UCAT_ERR_UNDEFINED_LABEL, lnl, lnc, "Undefined timer label");
+                arg0 = (uint8_t)lid;
+            }
+        } else if (p->cur.type == TOK_IDENT) {
+            int lid = p->emit ? find_label(p->prog, p->cur.ptr, p->cur.len) : 0;
+            if (p->emit && lid < 0) return parse_err_cur(p, UCAT_ERR_UNDEFINED_LABEL, "Undefined timer label");
+            arg0 = (uint8_t)lid;
+            err = parser_advance(p); if (err != UCAT_OK) return err;
+        } else {
+            return parse_err_cur(p, UCAT_ERR_SYNTAX, "Expected timer @label name");
+        }
+    } else { /* TOK_DIR_ARGV */
+        ssub = 15U;
+        err = parse_expr(p, 0, (uint16_t)(depth + 1U)); if (err != UCAT_OK) return err;
+        err = parser_expect(p, TOK_COMMA, UCAT_ERR_SYNTAX, "Expected ','"); if (err != UCAT_OK) return err;
+        err = parse_str_ident(p, &arg0); if (err != UCAT_OK) return err;
+    }
+
+    if (p->cur.type == TOK_EOF) return parse_error(p, UCAT_ERR_UNCLOSED_PAREN, ll, lc, "Unclosed '('");
+    err = parser_expect(p, TOK_RPAREN, UCAT_ERR_SYNTAX, "Expected ')'"); if (err != UCAT_OK) return err;
+    err = emit_u8(p, OP_SYS_IO); if (err != UCAT_OK) return err;
+    err = emit_u8(p, ssub); if (err != UCAT_OK) return err;
+    err = emit_u8(p, arg0); if (err != UCAT_OK) return err;
+    return emit_u8(p, arg1);
+}
+
 /* Parse primary expression */
 static ucat_err_t parse_primary(ucat_parser_t *p, uint16_t depth) {
     if (depth >= UCAT_MAX_NESTING) {
@@ -1157,7 +2247,7 @@ static ucat_err_t parse_primary(ucat_parser_t *p, uint16_t depth) {
         }
 
         case TOK_IDENT: {
-            /* Frame local parameter OR array read: name / name[idx] / name[ix, iy] */
+            /* Frame local parameter, enum.member, struct/array read */
             char name[UCAT_MAX_NAME_LEN];
             uint16_t nline = p->cur.line;
             uint16_t ncol  = p->cur.col;
@@ -1169,12 +2259,42 @@ static ucat_err_t parse_primary(ucat_parser_t *p, uint16_t depth) {
             ucat_err_t err = parser_advance(p);
             if (err != UCAT_OK) return err;
 
+            if (p->cur.type == TOK_DOT) {
+                err = parser_advance(p); /* consume '.' */
+                if (err != UCAT_OK) return err;
+                if (p->cur.type != TOK_IDENT) {
+                    return parse_err_cur(p, UCAT_ERR_SYNTAX, "Expected member name after '.'");
+                }
+                ucat_num_t ev = 0.0f;
+                int eres = find_enum_val(p, name, (uint16_t)strlen(name), p->cur.ptr, p->cur.len, &ev);
+                if (eres == 1) {
+                    err = parser_advance(p);
+                    return (err != UCAT_OK) ? err : emit_push_num(p, ev);
+                }
+                if (eres < 0) return parse_err_cur(p, UCAT_ERR_SYNTAX, "Unknown #ENUM member");
+                int aid = find_array(p->prog, name, (uint16_t)strlen(name));
+                if (aid >= 0 && p->ary_struct_id[aid] >= 0) {
+                    int fi = find_struct_field(&p->structs[(uint8_t)p->ary_struct_id[aid]], p->cur.ptr, p->cur.len);
+                    if (fi < 0) return parse_err_cur(p, UCAT_ERR_SYNTAX, "Unknown struct field");
+                    err = parser_advance(p); if (err != UCAT_OK) return err;
+                    err = emit_u8(p, OP_PUSH_0); if (err != UCAT_OK) return err;
+                    err = emit_push_num(p, (ucat_num_t)fi); if (err != UCAT_OK) return err;
+                    err = emit_u8(p, OP_ARY_LOAD2D); if (err != UCAT_OK) return err;
+                    return emit_u8(p, (uint8_t)aid);
+                }
+                return parse_error(p, UCAT_ERR_SYNTAX, nline, ncol, "Unknown struct or enum prefix before '.'");
+            }
+
             if (p->cur.type != TOK_LBRACK) {
                 int loc_id = find_active_local(p, name, (uint16_t)strlen(name));
                 if (loc_id >= 0) {
                     err = emit_u8(p, OP_LOAD_LOCAL);
                     if (err != UCAT_OK) return err;
                     return emit_u8(p, (uint8_t)loc_id);
+                }
+                ucat_num_t ev = 0.0f;
+                if (find_unqual_enum(p, name, (uint16_t)strlen(name), &ev)) {
+                    return emit_push_num(p, ev);
                 }
                 return parse_error(p, UCAT_ERR_SYNTAX, nline, ncol, "Unknown identifier in expression");
             }
@@ -1204,10 +2324,45 @@ static ucat_err_t parse_primary(ucat_parser_t *p, uint16_t depth) {
             err = parser_expect(p, TOK_RBRACK, UCAT_ERR_SYNTAX, "Expected ']' after array index");
             if (err != UCAT_OK) return err;
 
+            if (p->cur.type == TOK_DOT) {
+                int8_t stid = p->ary_struct_id[ary_id];
+                if (is_2d || stid < 0 || (uint8_t)stid >= p->struct_count) {
+                    return parse_err_cur(p, UCAT_ERR_SYNTAX, "'.field' requires #ARY ... as StructName");
+                }
+                err = parser_advance(p); if (err != UCAT_OK) return err;
+                if (p->cur.type != TOK_IDENT) return parse_err_cur(p, UCAT_ERR_SYNTAX, "Expected field name");
+                int fi = find_struct_field(&p->structs[(uint8_t)stid], p->cur.ptr, p->cur.len);
+                if (fi < 0) return parse_err_cur(p, UCAT_ERR_SYNTAX, "Unknown struct field");
+                err = parser_advance(p); if (err != UCAT_OK) return err;
+                err = emit_push_num(p, (ucat_num_t)fi); if (err != UCAT_OK) return err;
+                is_2d = 1U;
+            }
+
             err = emit_u8(p, is_2d ? OP_ARY_LOAD2D : OP_ARY_LOAD);
             if (err != UCAT_OK) return err;
             return emit_u8(p, (uint8_t)ary_id);
         }
+
+        case TOK_KW_J:
+            return parse_jump_target_opt(p, 0, 1U);
+
+        case TOK_KW_NOT: case TOK_KW_BNT:
+        case TOK_KW_PW: case TOK_KW_AS: case TOK_KW_AC: case TOK_KW_AT: case TOK_KW_AT2:
+        case TOK_KW_LN: case TOK_KW_LG: case TOK_KW_EX:
+        case TOK_KW_RND: case TOK_KW_CEL: case TOK_KW_SGN:
+        case TOK_KW_MIN: case TOK_KW_MAX: case TOK_KW_CLP: case TOK_KW_LRP:
+        case TOK_KW_STRCAT: case TOK_KW_STRLEN: case TOK_KW_SUBSTR:
+        case TOK_KW_STRFIND: case TOK_KW_STRCMP: case TOK_KW_CHR: case TOK_KW_ORD:
+        case TOK_KW_TOSTR: case TOK_KW_TONUM: case TOK_KW_FMT: case TOK_KW_INPUT:
+        case TOK_KW_FILL: case TOK_KW_COPY: case TOK_KW_LENGTH: case TOK_KW_FIND: case TOK_KW_SORT:
+        case TOK_DIR_FOPEN: case TOK_DIR_FREAD: case TOK_DIR_FWRITE: case TOK_DIR_FCLOSE:
+        case TOK_DIR_FEXISTS: case TOK_DIR_FDELETE:
+        case TOK_DIR_PACK8: case TOK_DIR_PACK16: case TOK_DIR_PACK32:
+        case TOK_DIR_UNPACK8: case TOK_DIR_UNPACK16: case TOK_DIR_UNPACK32:
+        case TOK_DIR_TCP: case TOK_DIR_HTTP: case TOK_DIR_JSON:
+        case TOK_DIR_EVERY: case TOK_DIR_STOPTIMER: case TOK_DIR_DT:
+        case TOK_DIR_CLOCK: case TOK_DIR_ARGC: case TOK_DIR_ARGV: case TOK_DIR_THROW:
+            return parse_v7_call_expr(p, depth);
 
         case TOK_KW_IUC: {
             uint8_t key = 0;
@@ -1388,6 +2543,50 @@ static ucat_err_t parse_add_tail(ucat_parser_t *p, uint16_t depth) {
     return UCAT_OK;
 }
 
+static ucat_err_t parse_shift_tail(ucat_parser_t *p, uint16_t depth) {
+    while (p->cur.type == TOK_KW_SHL || p->cur.type == TOK_KW_SHR) {
+        uint8_t sub = (p->cur.type == TOK_KW_SHL) ? 4U : 5U;
+        ucat_err_t err = parser_advance(p);
+        if (err != UCAT_OK) return err;
+        err = parse_primary(p, depth);
+        if (err != UCAT_OK) return err;
+        err = parse_mul_tail(p, depth);
+        if (err != UCAT_OK) return err;
+        err = parse_add_tail(p, depth);
+        if (err != UCAT_OK) return err;
+        err = emit_u8(p, OP_BITWISE);
+        if (err != UCAT_OK) return err;
+        err = emit_u8(p, sub);
+        if (err != UCAT_OK) return err;
+    }
+    return UCAT_OK;
+}
+
+static ucat_err_t parse_bit_tail(ucat_parser_t *p, uint16_t depth) {
+    while (p->cur.type == TOK_KW_BIT_AND || p->cur.type == TOK_KW_BIT_OR ||
+           p->cur.type == TOK_KW_BIT_NOR || p->cur.type == TOK_KW_BIT_XOR) {
+        uint8_t sub = 0U;
+        if (p->cur.type == TOK_KW_BIT_OR) sub = 1U;
+        else if (p->cur.type == TOK_KW_BIT_NOR) sub = 2U;
+        else if (p->cur.type == TOK_KW_BIT_XOR) sub = 3U;
+        ucat_err_t err = parser_advance(p);
+        if (err != UCAT_OK) return err;
+        err = parse_primary(p, depth);
+        if (err != UCAT_OK) return err;
+        err = parse_mul_tail(p, depth);
+        if (err != UCAT_OK) return err;
+        err = parse_add_tail(p, depth);
+        if (err != UCAT_OK) return err;
+        err = parse_shift_tail(p, depth);
+        if (err != UCAT_OK) return err;
+        err = emit_u8(p, OP_BITWISE);
+        if (err != UCAT_OK) return err;
+        err = emit_u8(p, sub);
+        if (err != UCAT_OK) return err;
+    }
+    return UCAT_OK;
+}
+
 static ucat_err_t parse_cmp_tail(ucat_parser_t *p, uint8_t stmt_top, uint16_t depth) {
     uint8_t had_cmp = 0;
     while (p->cur.type == TOK_KW_E || p->cur.type == TOK_KW_NE ||
@@ -1414,6 +2613,10 @@ static ucat_err_t parse_cmp_tail(ucat_parser_t *p, uint8_t stmt_top, uint16_t de
         if (err != UCAT_OK) return err;
         err = parse_add_tail(p, depth);
         if (err != UCAT_OK) return err;
+        err = parse_shift_tail(p, depth);
+        if (err != UCAT_OK) return err;
+        err = parse_bit_tail(p, depth);
+        if (err != UCAT_OK) return err;
         err = emit_u8(p, op);
         if (err != UCAT_OK) return err;
         had_cmp = 1;
@@ -1430,6 +2633,10 @@ static ucat_err_t parse_and_tail(ucat_parser_t *p, uint8_t stmt_top, uint16_t de
         err = parse_mul_tail(p, depth);
         if (err != UCAT_OK) return err;
         err = parse_add_tail(p, depth);
+        if (err != UCAT_OK) return err;
+        err = parse_shift_tail(p, depth);
+        if (err != UCAT_OK) return err;
+        err = parse_bit_tail(p, depth);
         if (err != UCAT_OK) return err;
         err = parse_cmp_tail(p, stmt_top, depth);
         if (err != UCAT_OK) return err;
@@ -1449,6 +2656,10 @@ static ucat_err_t parse_or_tail(ucat_parser_t *p, uint8_t stmt_top, uint16_t dep
         if (err != UCAT_OK) return err;
         err = parse_add_tail(p, depth);
         if (err != UCAT_OK) return err;
+        err = parse_shift_tail(p, depth);
+        if (err != UCAT_OK) return err;
+        err = parse_bit_tail(p, depth);
+        if (err != UCAT_OK) return err;
         err = parse_cmp_tail(p, stmt_top, depth);
         if (err != UCAT_OK) return err;
         err = parse_and_tail(p, stmt_top, depth);
@@ -1466,6 +2677,10 @@ static ucat_err_t parse_expr(ucat_parser_t *p, uint8_t stmt_top, uint16_t depth)
     if (err != UCAT_OK) return err;
     err = parse_add_tail(p, depth);
     if (err != UCAT_OK) return err;
+    err = parse_shift_tail(p, depth);
+    if (err != UCAT_OK) return err;
+    err = parse_bit_tail(p, depth);
+    if (err != UCAT_OK) return err;
     err = parse_cmp_tail(p, stmt_top, depth);
     if (err != UCAT_OK) return err;
     err = parse_and_tail(p, stmt_top, depth);
@@ -1474,7 +2689,7 @@ static ucat_err_t parse_expr(ucat_parser_t *p, uint8_t stmt_top, uint16_t depth)
 }
 
 /* Parse jump/call emit for J(name), J(name(arg0, ...)), or UWC(ms) E J(name) */
-static ucat_err_t parse_jump_target(ucat_parser_t *p, uint8_t is_uwc) {
+static ucat_err_t parse_jump_target_opt(ucat_parser_t *p, uint8_t is_uwc, uint8_t expr_call) {
     ucat_err_t err = parser_expect(p, TOK_KW_J, UCAT_ERR_SYNTAX, "Expected 'J'");
     if (err != UCAT_OK) return err;
 
@@ -1557,39 +2772,46 @@ static ucat_err_t parse_jump_target(ucat_parser_t *p, uint8_t is_uwc) {
         return parse_error(p, UCAT_ERR_SYNTAX, p->lex.line, p->lex.col, "Expected '(' or ')' in J()");
     }
 
-    if (!p->emit) {
-        return UCAT_OK;
-    }
+    if (p->emit) {
+        int lid = find_label(p->prog, name, (uint16_t)strlen(name));
+        if (lid < 0) {
+            return parse_error(p, UCAT_ERR_UNDEFINED_LABEL, nline, ncol, "Undefined label in J()");
+        }
 
-    int lid = find_label(p->prog, name, (uint16_t)strlen(name));
-    if (lid < 0) {
-        return parse_error(p, UCAT_ERR_UNDEFINED_LABEL, nline, ncol, "Undefined label in J()");
-    }
+        const ucat_label_info_t *lbl = &p->prog->labels[lid];
+        if (arg_count != lbl->argc) {
+            return parse_error(p, UCAT_ERR_SYNTAX, nline, ncol, "Argument count mismatch in J(func(...))");
+        }
+        if ((arg_count > 0U || expr_call) && (!lbl->is_func || is_uwc)) {
+            return parse_error(p, UCAT_ERR_SYNTAX, nline, ncol, "Parameterized/expression calls require @name ... @end");
+        }
+        uint8_t op;
+        if (is_uwc) {
+            op = lbl->is_func ? OP_UWC_CALL : OP_UWC_JMP;
+        } else {
+            op = lbl->is_func ? OP_CALL : OP_JMP;
+        }
 
-    const ucat_label_info_t *lbl = &p->prog->labels[lid];
-    if (arg_count != lbl->argc) {
-        return parse_error(p, UCAT_ERR_SYNTAX, nline, ncol, "Argument count mismatch in J(func(...))");
-    }
-    if (arg_count > 0U && (!lbl->is_func || is_uwc)) {
-        return parse_error(p, UCAT_ERR_SYNTAX, nline, ncol, "Parameterized calls require @name(...) ... @end");
-    }
-    uint8_t op;
-    if (is_uwc) {
-        op = lbl->is_func ? OP_UWC_CALL : OP_UWC_JMP;
-    } else {
-        op = lbl->is_func ? OP_CALL : OP_JMP;
-    }
+        err = emit_u8(p, op);
+        if (err != UCAT_OK) return err;
 
-    err = emit_u8(p, op);
-    if (err != UCAT_OK) return err;
-
-    uint16_t patch_pc = p->prog->code_len;
-    if (lbl->start_pc != UCAT_INVALID_PC) {
-        return emit_u16(p, lbl->start_pc);
+        uint16_t patch_pc = p->prog->code_len;
+        if (lbl->start_pc != UCAT_INVALID_PC) {
+            err = emit_u16(p, lbl->start_pc);
+        } else {
+            err = emit_u16(p, 0x0000U);
+            if (err == UCAT_OK) err = add_patch(p, patch_pc, (uint8_t)lid);
+        }
+        if (err != UCAT_OK) return err;
     }
-    err = emit_u16(p, 0x0000U);
-    if (err != UCAT_OK) return err;
-    return add_patch(p, patch_pc, (uint8_t)lid);
+    if (expr_call) {
+        return emit_u8(p, OP_PUSH_RET);
+    }
+    return UCAT_OK;
+}
+
+static ucat_err_t parse_jump_target(ucat_parser_t *p, uint8_t is_uwc) {
+    return parse_jump_target_opt(p, is_uwc, 0U);
 }
 
 /* Shared body parser for #screen / #screenti83 / #screenpc / single-arg #w */
@@ -1638,6 +2860,16 @@ static ucat_err_t parse_screen_body(
             return parse_error(p, UCAT_ERR_UNCLOSED_PAREN, lp_line, lp_col, "Expected ')' after string");
         }
         (void)lexer_advance(&p->lex);
+
+        if (has_fmt_braces(p->lex.src + str_start, str_len)) {
+            ucat_lexer_t after_lex = p->lex;
+            err = emit_fmt_string(p, p->lex.src + str_start, str_len, 1U, q_line, q_col);
+            p->lex = after_lex;
+            if (err != UCAT_OK) return err;
+            err = emit_fmt_op(p, is_w ? 5U : 4U, 0U, 0U);
+            if (err != UCAT_OK) return err;
+            return parser_advance(p);
+        }
 
         uint16_t str_off = 0;
         err = add_string(p, p->lex.src + str_start, str_len, 1, &str_off);
@@ -1694,37 +2926,61 @@ static ucat_err_t parse_screen_body(
         return parser_advance(p);
     }
 
-    /* Check array element access: arr[idx] */
-    if (raw_len >= 4 && raw[raw_len - 1U] == ']') {
-        const char *lbr = (const char *)memchr(raw, '[', raw_len);
-        if (lbr != NULL && lbr > raw) {
-            uint16_t aname_len = (uint16_t)(lbr - raw);
-            int ary_id = find_array(p->prog, raw, aname_len);
-            if (ary_id >= 0) {
-                ucat_lexer_t saved_lex = p->lex;
-                parser_rewind(p, raw_start, lp_line, lp_col);
-                p->lex.len = raw_end;
-                err = parser_advance(p);
-                if (err != UCAT_OK) return err;
-                err = parse_primary(p, 0);
-                if (err != UCAT_OK) return err;
-                if (p->cur.type != TOK_EOF) {
-                    return parse_err_cur(p, UCAT_ERR_SYNTAX, "Unexpected token in array print expression");
-                }
-                p->lex      = saved_lex;
-                p->has_next = 0;
-                err = emit_u8(p, is_w ? OP_WPRINT_VAL : OP_PRINT_VAL);
-                if (err != UCAT_OK) return err;
-                if (is_w) {
-                    err = emit_u8(p, 0U);
-                    if (err != UCAT_OK) return err;
-                }
-                return parser_advance(p);
-            }
+    /* Check #STR string variable */
+    if (raw_len > 0U) {
+        int str_sid = find_str_var(p, raw, raw_len);
+        if (str_sid >= 0) {
+            err = emit_u8(p, OP_STR_OP);
+            if (err != UCAT_OK) return err;
+            err = emit_u8(p, is_w ? 11U : 10U);
+            if (err != UCAT_OK) return err;
+            err = emit_u8(p, (uint8_t)str_sid);
+            if (err != UCAT_OK) return err;
+            err = emit_u8(p, 0U);
+            if (err != UCAT_OK) return err;
+            return parser_advance(p);
         }
     }
 
-    /* Check compile-time #De alias */
+    /* Check array element access, struct field, or enum.member */
+    if ((raw_len >= 4 && memchr(raw, '[', raw_len) != NULL) || memchr(raw, '.', raw_len) != NULL) {
+        const char *lbr = (const char *)memchr(raw, '[', raw_len);
+        const char *dot = (const char *)memchr(raw, '.', raw_len);
+        uint16_t pfx_len = raw_len;
+        if (lbr != NULL) pfx_len = (uint16_t)(lbr - raw);
+        else if (dot != NULL) pfx_len = (uint16_t)(dot - raw);
+        int ary_id = find_array(p->prog, raw, pfx_len);
+        int is_enum_dot = 0;
+        if (ary_id < 0 && dot != NULL) {
+            uint8_t ei;
+            for (ei = 0; ei < p->enum_count; ei++) {
+                if (uc_streq_n(raw, pfx_len, p->enums[ei].name)) { is_enum_dot = 1; break; }
+            }
+        }
+        if (ary_id >= 0 || is_enum_dot) {
+            ucat_lexer_t saved_lex = p->lex;
+            parser_rewind(p, raw_start, lp_line, lp_col);
+            p->lex.len = raw_end;
+            err = parser_advance(p);
+            if (err != UCAT_OK) return err;
+            err = parse_primary(p, 0);
+            if (err != UCAT_OK) return err;
+            if (p->cur.type != TOK_EOF) {
+                return parse_err_cur(p, UCAT_ERR_SYNTAX, "Unexpected token in array/struct print expression");
+            }
+            p->lex      = saved_lex;
+            p->has_next = 0;
+            err = emit_u8(p, is_w ? OP_WPRINT_VAL : OP_PRINT_VAL);
+            if (err != UCAT_OK) return err;
+            if (is_w) {
+                err = emit_u8(p, 0U);
+                if (err != UCAT_OK) return err;
+            }
+            return parser_advance(p);
+        }
+    }
+
+    /* Check compile-time #De / #ENUM alias */
     if (raw_len > 0U && p->lex.aliases != NULL) {
         int alid = find_alias(&p->lex, raw, raw_len);
         if (alid >= 0) {
@@ -1732,6 +2988,8 @@ static ucat_err_t parse_screen_body(
             lexer_init(&p->lex, p->aliases[alid].body, p->aliases[alid].body_len);
             p->lex.aliases     = p->aliases;
             p->lex.alias_count = p->alias_count;
+            memcpy(p->lex.defines, saved_lex.defines, sizeof(saved_lex.defines));
+            p->lex.define_count = saved_lex.define_count;
             p->has_next        = 0;
             err = parser_advance(p);
             if (err != UCAT_OK) return err;
@@ -1872,6 +3130,15 @@ static ucat_err_t parse_w_cmd(ucat_parser_t *p, uint16_t depth) {
     if (err != UCAT_OK) return err;
 
     if (p->cur.type == TOK_STRING) {
+        if (has_fmt_braces(p->cur.ptr, p->cur.len)) {
+            err = emit_fmt_string(p, p->cur.ptr, p->cur.len, 1U, p->cur.line, p->cur.col);
+            if (err != UCAT_OK) return err;
+            err = parser_advance(p);
+            if (err != UCAT_OK) return err;
+            err = parser_expect(p, TOK_RPAREN, UCAT_ERR_SYNTAX, "Expected ')' after #w(x, y, \"text\")");
+            if (err != UCAT_OK) return err;
+            return emit_fmt_op(p, 5U, 1U, 0U);
+        }
         uint16_t str_off = 0U;
         err = add_string(p, p->cur.ptr, p->cur.len, 1, &str_off);
         if (err != UCAT_OK) return err;
@@ -1884,6 +3151,23 @@ static ucat_err_t parse_w_cmd(ucat_parser_t *p, uint16_t depth) {
         err = emit_u8(p, 1U);
         if (err != UCAT_OK) return err;
         return emit_u16(p, str_off);
+    }
+
+    if (p->cur.type == TOK_IDENT) {
+        int w_sid = find_str_var(p, p->cur.ptr, p->cur.len);
+        if (w_sid >= 0) {
+            err = parser_advance(p);
+            if (err != UCAT_OK) return err;
+            err = parser_expect(p, TOK_RPAREN, UCAT_ERR_SYNTAX, "Expected ')' after #w(x, y, str)");
+            if (err != UCAT_OK) return err;
+            err = emit_u8(p, OP_STR_OP);
+            if (err != UCAT_OK) return err;
+            err = emit_u8(p, 11U);
+            if (err != UCAT_OK) return err;
+            err = emit_u8(p, (uint8_t)w_sid);
+            if (err != UCAT_OK) return err;
+            return emit_u8(p, 1U);
+        }
     }
 
     err = parse_expr(p, 0, (uint16_t)(depth + 1U));
@@ -2088,32 +3372,47 @@ static ucat_err_t parse_ary_decl(ucat_parser_t *p) {
     err = parse_paren_ident(p, name, sizeof(name), &nline, &ncol);
     if (err != UCAT_OK) return err;
 
-    if (p->cur.type != TOK_REG || p->cur.sub != UCAT_REG_X) {
-        return parse_err_cur(p, UCAT_ERR_SYNTAX, "Expected 'X=' after #ARY(name)");
-    }
-    err = parser_advance(p);
-    if (err != UCAT_OK) return err;
-    err = parser_expect(p, TOK_EQ_ASSIGN, UCAT_ERR_SYNTAX, "Expected '=' after X in #ARY");
-    if (err != UCAT_OK) return err;
-    uint16_t dim_x = 0;
-    err = parse_ary_dim(p, &dim_x);
-    if (err != UCAT_OK) return err;
+    uint16_t dim_x = 1U, dim_y = 1U;
+    int8_t struct_id = -1;
 
-    if (p->cur.type == TOK_COMMA) {
+    if (p->cur.type == TOK_IDENT && uc_streq_n(p->cur.ptr, p->cur.len, "as")) {
         err = parser_advance(p);
         if (err != UCAT_OK) return err;
-    }
+        if (p->cur.type != TOK_IDENT) return parse_err_cur(p, UCAT_ERR_SYNTAX, "Expected struct type after 'as'");
+        int sid = find_struct(p, p->cur.ptr, p->cur.len);
+        if (sid < 0) return parse_err_cur(p, UCAT_ERR_SYNTAX, "Undefined #STRUCT type");
+        struct_id = (int8_t)sid;
+        dim_y = p->structs[(uint8_t)sid].field_count;
+        err = parser_advance(p);
+        if (err != UCAT_OK) return err;
+    } else {
+        if (p->cur.type != TOK_REG || p->cur.sub != UCAT_REG_X) {
+            return parse_err_cur(p, UCAT_ERR_SYNTAX, "Expected 'X=' or 'as Struct' after #ARY(name)");
+        }
+        err = parser_advance(p); if (err != UCAT_OK) return err;
+        err = parser_expect(p, TOK_EQ_ASSIGN, UCAT_ERR_SYNTAX, "Expected '=' after X in #ARY"); if (err != UCAT_OK) return err;
+        err = parse_ary_dim(p, &dim_x); if (err != UCAT_OK) return err;
 
-    if (p->cur.type != TOK_REG || p->cur.sub != UCAT_REG_Y) {
-        return parse_err_cur(p, UCAT_ERR_SYNTAX, "Expected 'Y=' after X= in #ARY");
+        if (p->cur.type == TOK_COMMA) {
+            err = parser_advance(p); if (err != UCAT_OK) return err;
+        }
+        if (p->cur.type == TOK_IDENT && uc_streq_n(p->cur.ptr, p->cur.len, "as")) {
+            err = parser_advance(p); if (err != UCAT_OK) return err;
+            if (p->cur.type != TOK_IDENT) return parse_err_cur(p, UCAT_ERR_SYNTAX, "Expected struct type after 'as'");
+            int sid = find_struct(p, p->cur.ptr, p->cur.len);
+            if (sid < 0) return parse_err_cur(p, UCAT_ERR_SYNTAX, "Undefined #STRUCT type");
+            struct_id = (int8_t)sid;
+            dim_y = p->structs[(uint8_t)sid].field_count;
+            err = parser_advance(p); if (err != UCAT_OK) return err;
+        } else {
+            if (p->cur.type != TOK_REG || p->cur.sub != UCAT_REG_Y) {
+                return parse_err_cur(p, UCAT_ERR_SYNTAX, "Expected 'Y=' or 'as Struct' after X= in #ARY");
+            }
+            err = parser_advance(p); if (err != UCAT_OK) return err;
+            err = parser_expect(p, TOK_EQ_ASSIGN, UCAT_ERR_SYNTAX, "Expected '=' after Y in #ARY"); if (err != UCAT_OK) return err;
+            err = parse_ary_dim(p, &dim_y); if (err != UCAT_OK) return err;
+        }
     }
-    err = parser_advance(p);
-    if (err != UCAT_OK) return err;
-    err = parser_expect(p, TOK_EQ_ASSIGN, UCAT_ERR_SYNTAX, "Expected '=' after Y in #ARY");
-    if (err != UCAT_OK) return err;
-    uint16_t dim_y = 0;
-    err = parse_ary_dim(p, &dim_y);
-    if (err != UCAT_OK) return err;
 
     if (p->pass == 1) {
         if (find_array(p->prog, name, (uint16_t)strlen(name)) >= 0) {
@@ -2126,12 +3425,14 @@ static ucat_err_t parse_ary_decl(ucat_parser_t *p) {
         if (total > (uint32_t)(UCAT_MAX_ARRAY_POOL - p->prog->array_pool_used)) {
             return parse_error(p, UCAT_ERR_CAPACITY, nline, ncol, "Array pool capacity exceeded");
         }
-        ucat_array_info_t *ary = &p->prog->arrays[p->prog->array_count++];
+        uint8_t aid = p->prog->array_count++;
+        ucat_array_info_t *ary = &p->prog->arrays[aid];
         memcpy(ary->name, name, strlen(name) + 1U);
         ary->base  = p->prog->array_pool_used;
         ary->dim_x = dim_x;
         ary->dim_y = dim_y;
         ary->size  = (uint16_t)total;
+        p->ary_struct_id[aid] = struct_id;
         p->prog->array_pool_used = (uint16_t)(p->prog->array_pool_used + (uint16_t)total);
     }
     return UCAT_OK;
@@ -2278,9 +3579,64 @@ static ucat_err_t parse_syscall(ucat_parser_t *p) {
     return emit_u16(p, str_off);
 }
 
-/* Parse conditional suffix `E( block )` or `E J(name)` after an expression */
+static ucat_err_t parse_paren_block(ucat_parser_t *p, uint16_t depth, const char *err_ctx) {
+    uint16_t lp_line = p->cur.line, lp_col = p->cur.col;
+    ucat_err_t err = parser_expect(p, TOK_LPAREN, UCAT_ERR_SYNTAX, "Expected '('");
+    if (err != UCAT_OK) return err;
+    while (p->cur.type != TOK_RPAREN) {
+        if (p->cur.type == TOK_EOF) {
+            return parse_error(p, UCAT_ERR_UNCLOSED_PAREN, lp_line, lp_col, err_ctx);
+        }
+        err = parse_statement(p, (uint16_t)(depth + 1U));
+        if (err != UCAT_OK) return err;
+    }
+    return parser_advance(p);
+}
+
+static ucat_err_t parse_if_tail(ucat_parser_t *p, uint16_t jz_patch, uint16_t depth) {
+    ucat_err_t err;
+    uint16_t end_patches[16];
+    uint8_t ep_cnt = 0U;
+
+    while (p->cur.type == TOK_KW_ELF || p->cur.type == TOK_KW_ELS) {
+        if (ep_cnt >= 16U) return parse_err_cur(p, UCAT_ERR_CAPACITY, "Too many Elf branches");
+        err = emit_u8(p, OP_JMP); if (err != UCAT_OK) return err;
+        end_patches[ep_cnt++] = p->prog->code_len;
+        err = emit_u16(p, 0x0000U); if (err != UCAT_OK) return err;
+        if (p->emit && jz_patch != UCAT_INVALID_PC) {
+            uc_write_u16(p->prog->code + jz_patch, p->prog->code_len);
+        }
+        if (p->cur.type == TOK_KW_ELF) {
+            err = parser_advance(p); if (err != UCAT_OK) return err;
+            uint16_t cl = p->cur.line, cc = p->cur.col;
+            err = parser_expect(p, TOK_LPAREN, UCAT_ERR_SYNTAX, "Expected '(' after Elf"); if (err != UCAT_OK) return err;
+            err = parse_expr(p, 0, (uint16_t)(depth + 1U)); if (err != UCAT_OK) return err;
+            if (p->cur.type == TOK_EOF) return parse_error(p, UCAT_ERR_UNCLOSED_PAREN, cl, cc, "Unclosed '(' in Elf");
+            err = parser_expect(p, TOK_RPAREN, UCAT_ERR_SYNTAX, "Expected ')' after Elf condition"); if (err != UCAT_OK) return err;
+            err = emit_u8(p, OP_JZ); if (err != UCAT_OK) return err;
+            jz_patch = p->prog->code_len;
+            err = emit_u16(p, 0x0000U); if (err != UCAT_OK) return err;
+            err = parse_paren_block(p, depth, "Unclosed '(' in Elf block");
+            if (err != UCAT_OK) return err;
+        } else {
+            err = parser_advance(p); if (err != UCAT_OK) return err;
+            jz_patch = UCAT_INVALID_PC;
+            err = parse_paren_block(p, depth, "Unclosed '(' in Els block");
+            if (err != UCAT_OK) return err;
+            break;
+        }
+    }
+    if (p->emit) {
+        if (jz_patch != UCAT_INVALID_PC) uc_write_u16(p->prog->code + jz_patch, p->prog->code_len);
+        uint8_t i;
+        for (i = 0; i < ep_cnt; i++) uc_write_u16(p->prog->code + end_patches[i], p->prog->code_len);
+    }
+    return UCAT_OK;
+}
+
+/* Parse conditional suffix `E( block )`, `If( block ) [Elf... Els...]`, or `E J(name)` */
 static ucat_err_t parse_cond_suffix(ucat_parser_t *p, uint16_t depth) {
-    ucat_err_t err = parser_advance(p); /* consume 'E' */
+    ucat_err_t err = parser_advance(p); /* consume 'E' or 'If' */
     if (err != UCAT_OK) return err;
 
     if (p->cur.type == TOK_KW_J) {
@@ -2300,34 +3656,18 @@ static ucat_err_t parse_cond_suffix(ucat_parser_t *p, uint16_t depth) {
     }
 
     if (p->cur.type == TOK_LPAREN) {
-        uint16_t lp_line = p->cur.line;
-        uint16_t lp_col  = p->cur.col;
-        err = parser_advance(p); /* consume '(' */
-        if (err != UCAT_OK) return err;
-
         err = emit_u8(p, OP_JZ);
         if (err != UCAT_OK) return err;
         uint16_t jz_patch = p->prog->code_len;
         err = emit_u16(p, 0x0000U);
         if (err != UCAT_OK) return err;
 
-        while (p->cur.type != TOK_RPAREN) {
-            if (p->cur.type == TOK_EOF) {
-                return parse_error(p, UCAT_ERR_UNCLOSED_PAREN, lp_line, lp_col, "Unclosed '(' in E() conditional block");
-            }
-            err = parse_statement(p, (uint16_t)(depth + 1U));
-            if (err != UCAT_OK) return err;
-        }
-        err = parser_advance(p); /* consume ')' */
+        err = parse_paren_block(p, depth, "Unclosed '(' in E()/If() conditional block");
         if (err != UCAT_OK) return err;
-
-        if (p->emit) {
-            uc_write_u16(p->prog->code + jz_patch, p->prog->code_len);
-        }
-        return UCAT_OK;
+        return parse_if_tail(p, jz_patch, depth);
     }
 
-    return parse_err_cur(p, UCAT_ERR_SYNTAX, "Expected '(' or 'J(label)' after 'E'");
+    return parse_err_cur(p, UCAT_ERR_SYNTAX, "Expected '(' or 'J(label)' after 'E'/'If'");
 }
 
 static ucat_err_t parse_ppu_args(ucat_parser_t *p, uint8_t op, uint8_t arg_count, uint16_t depth) {
@@ -2671,6 +4011,232 @@ static ucat_err_t parse_comm_cmd(ucat_parser_t *p, uint8_t bus_id, uint16_t dept
 }
 
 /* Parse a single statement */
+static ucat_err_t parse_str_decl(ucat_parser_t *p, uint16_t depth) {
+    ucat_err_t err = parser_advance(p); /* #STR */
+    if (err != UCAT_OK) return err;
+    uint16_t nl = 0, nc = 0, ll = p->cur.line, lc = p->cur.col;
+    err = parser_expect(p, TOK_LPAREN, UCAT_ERR_SYNTAX, "Expected '(' after #STR"); if (err != UCAT_OK) return err;
+    if (p->cur.type != TOK_IDENT) return parse_err_cur(p, UCAT_ERR_SYNTAX, "Expected string variable name in #STR");
+    char name[UCAT_MAX_NAME_LEN];
+    if (p->cur.len >= sizeof(name)) return parse_err_cur(p, UCAT_ERR_CAPACITY, "String name too long");
+    nl = p->cur.line; nc = p->cur.col;
+    memcpy(name, p->cur.ptr, p->cur.len);
+    name[p->cur.len] = '\0';
+    err = parser_advance(p); if (err != UCAT_OK) return err;
+    if (p->cur.type == TOK_COMMA) {
+        err = parser_advance(p); if (err != UCAT_OK) return err;
+        ucat_num_t unused_len = 0;
+        if (p->cur.type == TOK_KW_V) err = parse_v_literal(p, &unused_len);
+        else if (p->cur.type == TOK_NUM) err = parser_advance(p);
+        else return parse_err_cur(p, UCAT_ERR_SYNTAX, "Expected optional length in #STR(name, len)");
+        if (err != UCAT_OK) return err;
+    }
+    if (p->cur.type == TOK_EOF) return parse_error(p, UCAT_ERR_UNCLOSED_PAREN, ll, lc, "Unclosed '(' in #STR");
+    err = parser_expect(p, TOK_RPAREN, UCAT_ERR_SYNTAX, "Expected ')' in #STR"); if (err != UCAT_OK) return err;
+
+    uint8_t sid = 0U;
+    if (p->pass == 1) {
+        if (find_str_var(p, name, (uint16_t)strlen(name)) >= 0) {
+            return parse_error(p, UCAT_ERR_SYNTAX, nl, nc, "Duplicate #STR declaration");
+        }
+        if (p->str_var_count >= UCAT_MAX_STR_VARS) {
+            return parse_error(p, UCAT_ERR_CAPACITY, nl, nc, "Exceeded UCAT_MAX_STR_VARS");
+        }
+        sid = p->str_var_count++;
+        memcpy(p->str_names[sid], name, strlen(name) + 1U);
+    } else {
+        sid = (uint8_t)find_str_var(p, name, (uint16_t)strlen(name));
+    }
+
+    if (p->cur.type == TOK_EQ_ASSIGN) {
+        err = parser_advance(p); if (err != UCAT_OK) return err;
+        if (p->cur.type == TOK_STRING) {
+            if (has_fmt_braces(p->cur.ptr, p->cur.len)) {
+                err = emit_fmt_string(p, p->cur.ptr, p->cur.len, 1U, p->cur.line, p->cur.col);
+                if (err != UCAT_OK) return err;
+                err = parser_advance(p); if (err != UCAT_OK) return err;
+                err = emit_fmt_op(p, 6U, sid, 0U);
+                if (err != UCAT_OK) return err;
+                return emit_u8(p, OP_POP);
+            }
+            uint16_t off = 0U;
+            err = add_string(p, p->cur.ptr, p->cur.len, 1U, &off); if (err != UCAT_OK) return err;
+            err = parser_advance(p); if (err != UCAT_OK) return err;
+            err = emit_u8(p, OP_STR_LIT); if (err != UCAT_OK) return err;
+            err = emit_u8(p, 0U); if (err != UCAT_OK) return err;
+            err = emit_u8(p, sid); if (err != UCAT_OK) return err;
+            return emit_u16(p, off);
+        }
+        (void)depth;
+        return parse_err_cur(p, UCAT_ERR_SYNTAX, "Expected quoted string initializer for #STR");
+    }
+    return UCAT_OK;
+}
+
+static ucat_err_t parse_struct_decl(ucat_parser_t *p) {
+    ucat_err_t err = parser_advance(p); /* #STRUCT */
+    if (err != UCAT_OK) return err;
+    char name[UCAT_MAX_NAME_LEN];
+    uint16_t nl = 0, nc = 0;
+    err = parse_paren_ident(p, name, sizeof(name), &nl, &nc); if (err != UCAT_OK) return err;
+    uint16_t bl = p->cur.line, bc = p->cur.col;
+    err = parser_expect(p, TOK_LBRACE, UCAT_ERR_SYNTAX, "Expected '{' after #STRUCT(name)"); if (err != UCAT_OK) return err;
+
+    ucat_struct_def_t tmp;
+    memset(&tmp, 0, sizeof(tmp));
+    memcpy(tmp.name, name, strlen(name) + 1U);
+    while (p->cur.type != TOK_RBRACE) {
+        if (p->cur.type == TOK_EOF) return parse_error(p, UCAT_ERR_SYNTAX, bl, bc, "Unclosed '{' in #STRUCT");
+        if (p->cur.type != TOK_IDENT) return parse_err_cur(p, UCAT_ERR_SYNTAX, "Expected field identifier in #STRUCT");
+        if (tmp.field_count >= UCAT_MAX_STRUCT_FIELDS) return parse_err_cur(p, UCAT_ERR_CAPACITY, "Too many #STRUCT fields");
+        if (p->cur.len >= UCAT_MAX_NAME_LEN) return parse_err_cur(p, UCAT_ERR_CAPACITY, "Struct field name too long");
+        memcpy(tmp.fields[tmp.field_count], p->cur.ptr, p->cur.len);
+        tmp.fields[tmp.field_count][p->cur.len] = '\0';
+        tmp.field_count++;
+        err = parser_advance(p); if (err != UCAT_OK) return err;
+        if (p->cur.type == TOK_COMMA) { err = parser_advance(p); if (err != UCAT_OK) return err; }
+    }
+    if (tmp.field_count == 0U) return parse_error(p, UCAT_ERR_SYNTAX, bl, bc, "Empty #STRUCT definition");
+    err = parser_advance(p); if (err != UCAT_OK) return err;
+
+    if (p->pass == 1) {
+        if (find_struct(p, tmp.name, (uint16_t)strlen(tmp.name)) >= 0) {
+            return parse_error(p, UCAT_ERR_SYNTAX, nl, nc, "Duplicate #STRUCT definition");
+        }
+        if (p->struct_count >= UCAT_MAX_STRUCTS) {
+            return parse_error(p, UCAT_ERR_CAPACITY, nl, nc, "Exceeded UCAT_MAX_STRUCTS");
+        }
+        p->structs[p->struct_count++] = tmp;
+    }
+    return UCAT_OK;
+}
+
+static ucat_err_t parse_enum_decl(ucat_parser_t *p) {
+    ucat_err_t err = parser_advance(p); /* #ENUM */
+    if (err != UCAT_OK) return err;
+    char ename[UCAT_MAX_NAME_LEN];
+    ename[0] = '\0';
+    uint16_t nl = p->cur.line, nc = p->cur.col;
+    if (p->cur.type == TOK_LPAREN) {
+        err = parse_paren_ident(p, ename, sizeof(ename), &nl, &nc); if (err != UCAT_OK) return err;
+    }
+    uint16_t bl = p->cur.line, bc = p->cur.col;
+    err = parser_expect(p, TOK_LBRACE, UCAT_ERR_SYNTAX, "Expected '{' in #ENUM"); if (err != UCAT_OK) return err;
+
+    ucat_enum_def_t ed;
+    memset(&ed, 0, sizeof(ed));
+    if (ename[0]) memcpy(ed.name, ename, strlen(ename) + 1U);
+
+    ucat_num_t next_val = 0.0f;
+    while (p->cur.type != TOK_RBRACE) {
+        if (p->cur.type == TOK_EOF) return parse_error(p, UCAT_ERR_SYNTAX, bl, bc, "Unclosed '{' in #ENUM");
+        if (p->cur.type != TOK_IDENT) return parse_err_cur(p, UCAT_ERR_SYNTAX, "Expected member name in #ENUM");
+        if (ed.count >= UCAT_MAX_STRUCT_FIELDS) return parse_err_cur(p, UCAT_ERR_CAPACITY, "Too many #ENUM members");
+        if (p->cur.len >= UCAT_MAX_NAME_LEN) return parse_err_cur(p, UCAT_ERR_CAPACITY, "Enum member name too long");
+        char mname[UCAT_MAX_NAME_LEN];
+        memcpy(mname, p->cur.ptr, p->cur.len);
+        mname[p->cur.len] = '\0';
+        err = parser_advance(p); if (err != UCAT_OK) return err;
+
+        if (p->cur.type == TOK_EQ_ASSIGN) {
+            err = parser_advance(p); if (err != UCAT_OK) return err;
+            uint8_t neg = 0U;
+            if (p->cur.type == TOK_MINUS) { neg = 1U; err = parser_advance(p); if (err != UCAT_OK) return err; }
+            if (p->cur.type == TOK_KW_V) { err = parse_v_literal(p, &next_val); if (err != UCAT_OK) return err; }
+            else if (p->cur.type == TOK_NUM) { next_val = p->cur.num_val; err = parser_advance(p); if (err != UCAT_OK) return err; }
+            else return parse_err_cur(p, UCAT_ERR_SYNTAX, "Expected number after '=' in #ENUM");
+            if (neg) next_val = -next_val;
+        }
+        memcpy(ed.members[ed.count], mname, strlen(mname) + 1U);
+        ed.values[ed.count] = next_val;
+        ed.count++;
+
+        next_val = next_val + 1.0f;
+        if (p->cur.type == TOK_COMMA) { err = parser_advance(p); if (err != UCAT_OK) return err; }
+    }
+    err = parser_advance(p); if (err != UCAT_OK) return err;
+    if (p->pass == 1) {
+        if (p->enum_count >= UCAT_MAX_STRUCTS) return parse_error(p, UCAT_ERR_CAPACITY, nl, nc, "Exceeded max #ENUM groups");
+        p->enums[p->enum_count++] = ed;
+    }
+    return UCAT_OK;
+}
+
+static ucat_err_t parse_loc_decl(ucat_parser_t *p, uint16_t depth) {
+    ucat_err_t err = parser_advance(p); /* #loc */
+    if (err != UCAT_OK) return err;
+    uint16_t ll = p->cur.line, lc = p->cur.col;
+    err = parser_expect(p, TOK_LPAREN, UCAT_ERR_SYNTAX, "Expected '(' after #loc"); if (err != UCAT_OK) return err;
+    while (p->cur.type != TOK_RPAREN) {
+        if (p->cur.type == TOK_EOF) return parse_error(p, UCAT_ERR_UNCLOSED_PAREN, ll, lc, "Unclosed '(' in #loc");
+        if (p->cur.type != TOK_IDENT) return parse_err_cur(p, UCAT_ERR_SYNTAX, "Expected identifier in #loc");
+        if (p->cur.len >= UCAT_MAX_NAME_LEN) return parse_err_cur(p, UCAT_ERR_CAPACITY, "Local name too long");
+        char lname[UCAT_MAX_NAME_LEN];
+        memcpy(lname, p->cur.ptr, p->cur.len);
+        lname[p->cur.len] = '\0';
+
+        int slot = find_active_local(p, lname, p->cur.len);
+        if (p->pass == 1 && slot < 0) {
+            if (p->active_func_id >= 0) {
+                uint8_t lid = (uint8_t)p->active_func_id;
+                if (p->lbl_local_count[lid] >= UCAT_MAX_FRAME_LOCALS) {
+                    return parse_err_cur(p, UCAT_ERR_CAPACITY, "Exceeded max local slots in @fn");
+                }
+                slot = (int)p->lbl_local_count[lid]++;
+                memcpy(p->lbl_params[lid][slot], lname, strlen(lname) + 1U);
+            } else {
+                if (p->top_local_count >= UCAT_MAX_FRAME_LOCALS) {
+                    return parse_err_cur(p, UCAT_ERR_CAPACITY, "Exceeded max top-level #loc vars");
+                }
+                slot = (int)p->top_local_count++;
+                memcpy(p->top_locals[slot], lname, strlen(lname) + 1U);
+            }
+        }
+        err = parser_advance(p); if (err != UCAT_OK) return err;
+        if (p->cur.type == TOK_EQ_ASSIGN) {
+            err = parser_advance(p); if (err != UCAT_OK) return err;
+            err = parse_expr(p, 0, (uint16_t)(depth + 1U)); if (err != UCAT_OK) return err;
+            err = emit_u8(p, OP_STORE_LOCAL); if (err != UCAT_OK) return err;
+            err = emit_u8(p, (uint8_t)(slot >= 0 ? slot : 0)); if (err != UCAT_OK) return err;
+        }
+        if (p->cur.type == TOK_COMMA) { err = parser_advance(p); if (err != UCAT_OK) return err; }
+        else break;
+    }
+    return parser_expect(p, TOK_RPAREN, UCAT_ERR_SYNTAX, "Expected ')' after #loc");
+}
+
+static ucat_err_t loop_ctx_push(ucat_parser_t *p, uint8_t can_cont, uint16_t cont_pc) {
+    if (p->loop_ctx_depth >= UCAT_MAX_NESTING) {
+        return parse_err_cur(p, UCAT_ERR_CAPACITY, "Control loop nesting exceeded");
+    }
+    ucat_loop_ctx_t *ctx = &p->loop_ctx[p->loop_ctx_depth++];
+    memset(ctx, 0, sizeof(*ctx));
+    ctx->can_cont = can_cont;
+    ctx->cont_pc  = cont_pc;
+    return UCAT_OK;
+}
+
+static void loop_ctx_patch_cont(ucat_parser_t *p, uint16_t target_pc) {
+    if (p->loop_ctx_depth == 0U || !p->emit) return;
+    ucat_loop_ctx_t *ctx = &p->loop_ctx[p->loop_ctx_depth - 1U];
+    uint8_t i;
+    for (i = 0; i < ctx->cont_count; i++) {
+        uc_write_u16(p->prog->code + ctx->cont_patches[i], target_pc);
+    }
+    ctx->cont_count = 0U;
+}
+
+static void loop_ctx_pop_patch_brk(ucat_parser_t *p, uint16_t end_pc) {
+    if (p->loop_ctx_depth == 0U) return;
+    ucat_loop_ctx_t *ctx = &p->loop_ctx[--p->loop_ctx_depth];
+    if (p->emit) {
+        uint8_t i;
+        for (i = 0; i < ctx->brk_count; i++) {
+            uc_write_u16(p->prog->code + ctx->brk_patches[i], end_pc);
+        }
+    }
+}
+
 static ucat_err_t parse_statement(ucat_parser_t *p, uint16_t depth) {
     ucat_err_t err;
 
@@ -2782,6 +4348,301 @@ static ucat_err_t parse_statement(ucat_parser_t *p, uint16_t depth) {
 
         case TOK_DIR_SER:
             return parse_comm_cmd(p, 1U, depth);
+
+        case TOK_DIR_STR:
+            return parse_str_decl(p, depth);
+
+        case TOK_DIR_STRUCT:
+            return parse_struct_decl(p);
+
+        case TOK_DIR_LOC:
+            return parse_loc_decl(p, depth);
+
+        case TOK_DIR_ENUM:
+            return parse_enum_decl(p);
+
+        case TOK_KW_IF: {
+            err = parser_advance(p); if (err != UCAT_OK) return err;
+            uint16_t cl = p->cur.line, cc = p->cur.col;
+            err = parser_expect(p, TOK_LPAREN, UCAT_ERR_SYNTAX, "Expected '(' after If"); if (err != UCAT_OK) return err;
+            err = parse_expr(p, 0, (uint16_t)(depth + 1U)); if (err != UCAT_OK) return err;
+            if (p->cur.type == TOK_EOF) return parse_error(p, UCAT_ERR_UNCLOSED_PAREN, cl, cc, "Unclosed '(' in If");
+            err = parser_expect(p, TOK_RPAREN, UCAT_ERR_SYNTAX, "Expected ')' after If condition"); if (err != UCAT_OK) return err;
+            err = emit_u8(p, OP_JZ); if (err != UCAT_OK) return err;
+            uint16_t jz_patch = p->prog->code_len;
+            err = emit_u16(p, 0x0000U); if (err != UCAT_OK) return err;
+            err = parse_paren_block(p, depth, "Unclosed '(' in If block"); if (err != UCAT_OK) return err;
+            return parse_if_tail(p, jz_patch, depth);
+        }
+
+        case TOK_KW_RUL: {
+            err = parser_advance(p); if (err != UCAT_OK) return err;
+            uint16_t cl = p->cur.line, cc = p->cur.col;
+            err = parser_expect(p, TOK_LPAREN, UCAT_ERR_SYNTAX, "Expected '(' after RUL"); if (err != UCAT_OK) return err;
+            uint16_t cstart = p->cur.offset, cline = p->cur.line, ccol = p->cur.col;
+            uint16_t pdepth = 1U;
+            while (pdepth > 0U) {
+                if (p->cur.type == TOK_EOF) return parse_error(p, UCAT_ERR_UNCLOSED_PAREN, cl, cc, "Unclosed '(' in RUL condition");
+                if (p->cur.type == TOK_LPAREN) pdepth++;
+                else if (p->cur.type == TOK_RPAREN) { pdepth--; if (pdepth == 0U) break; }
+                err = parser_advance(p); if (err != UCAT_OK) return err;
+            }
+            uint16_t cend = (uint16_t)(p->cur.offset);
+            err = parser_advance(p); if (err != UCAT_OK) return err; /* consume ')' */
+
+            uint16_t body_pc = p->prog->code_len;
+            err = loop_ctx_push(p, 1U, UCAT_INVALID_PC); if (err != UCAT_OK) return err;
+            err = parse_paren_block(p, depth, "Unclosed '(' in RUL body");
+            if (err != UCAT_OK) return err;
+
+            loop_ctx_patch_cont(p, p->prog->code_len);
+
+            /* Evaluate RUL exit condition (loops back while cond == 0) */
+            ucat_lexer_t after_lex = p->lex;
+            ucat_token_t after_cur = p->cur, after_nxt = p->next;
+            uint8_t after_hn = p->has_next;
+            parser_rewind(p, cstart, cline, ccol);
+            p->lex.len = cend;
+            err = parser_advance(p);
+            if (err == UCAT_OK) err = parse_expr(p, 0, (uint16_t)(depth + 1U));
+            if (err == UCAT_OK && p->cur.type != TOK_EOF) err = parse_err_cur(p, UCAT_ERR_SYNTAX, "Unexpected token in RUL condition");
+            p->lex = after_lex; p->cur = after_cur; p->next = after_nxt; p->has_next = after_hn;
+            if (err != UCAT_OK) return err;
+
+            err = emit_u8(p, OP_JZ); if (err != UCAT_OK) return err;
+            err = emit_u16(p, body_pc); if (err != UCAT_OK) return err;
+            loop_ctx_pop_patch_brk(p, p->prog->code_len);
+            return UCAT_OK;
+        }
+
+        case TOK_KW_FOR: {
+            err = parser_advance(p); if (err != UCAT_OK) return err;
+            uint16_t hl = p->cur.line, hc = p->cur.col;
+            err = parser_expect(p, TOK_LPAREN, UCAT_ERR_SYNTAX, "Expected '(' after For"); if (err != UCAT_OK) return err;
+            ucat_lval_t lv; int lsid = -1;
+            err = parse_lvalue(p, depth, &lv, &lsid); if (err != UCAT_OK) return err;
+            if (lsid >= 0 || lv.kind > 1U) {
+                /* Wait: support scalar register/local/1D var cleanly */
+                if (lsid >= 0) return parse_err_cur(p, UCAT_ERR_SYNTAX, "For loop variable cannot be a string");
+            }
+            if (lv.kind == 2U || lv.kind == 3U) {
+                /* Keep For simple on registers & locals OR 0-index arrays */
+                return parse_error(p, UCAT_ERR_SYNTAX, hl, hc, "Use register (N,X,Y,Z) or #loc var for For loop counter");
+            }
+            err = parser_expect(p, TOK_COMMA, UCAT_ERR_SYNTAX, "Expected ',' after For variable"); if (err != UCAT_OK) return err;
+            err = parse_expr(p, 0, (uint16_t)(depth + 1U)); if (err != UCAT_OK) return err;
+            err = emit_store_lval_after_idx_val(p, &lv); if (err != UCAT_OK) return err;
+            err = parser_expect(p, TOK_COMMA, UCAT_ERR_SYNTAX, "Expected ',' after For start"); if (err != UCAT_OK) return err;
+
+            /* Record end token span + optional step expression */
+            uint8_t step_neg = 0U, has_step = 0U;
+            uint16_t end_start = (uint16_t)p->cur.offset, end_line = p->cur.line, end_col = p->cur.col;
+            uint16_t step_start = 0U, step_line = 0U, step_col = 0U, step_end = 0U;
+            uint16_t pd = 1U;
+            uint16_t end_stop = end_start;
+            while (pd > 0U) {
+                if (p->cur.type == TOK_EOF) return parse_error(p, UCAT_ERR_UNCLOSED_PAREN, hl, hc, "Unclosed '(' in For()");
+                if (p->cur.type == TOK_LPAREN) pd++;
+                else if (p->cur.type == TOK_RPAREN) {
+                    pd--;
+                    if (pd == 0U) {
+                        if (!has_step) end_stop = p->cur.offset;
+                        else step_end = p->cur.offset;
+                        break;
+                    }
+                } else if (p->cur.type == TOK_COMMA && pd == 1U && !has_step) {
+                    end_stop = p->cur.offset;
+                    has_step = 1U;
+                    err = parser_advance(p); if (err != UCAT_OK) return err;
+                    step_start = p->cur.offset; step_line = p->cur.line; step_col = p->cur.col;
+                    if (p->cur.type == TOK_MINUS) step_neg = 1U;
+                    continue;
+                }
+                err = parser_advance(p); if (err != UCAT_OK) return err;
+            }
+            err = parser_advance(p); if (err != UCAT_OK) return err; /* ')' */
+
+            uint16_t hdr_pc = p->prog->code_len;
+            err = emit_load_lval(p, &lv); if (err != UCAT_OK) return err;
+            /* Sub-parse end expression */
+            ucat_lexer_t slex = p->lex;
+            ucat_token_t scur = p->cur, snxt = p->next;
+            uint8_t shn = p->has_next;
+            parser_rewind(p, end_start, end_line, end_col);
+            p->lex.len = end_stop;
+            err = parser_advance(p);
+            if (err == UCAT_OK) err = parse_expr(p, 0, (uint16_t)(depth + 1U));
+            if (err == UCAT_OK && p->cur.type != TOK_EOF) err = parse_err_cur(p, UCAT_ERR_SYNTAX, "Invalid For end expression");
+            p->lex = slex; p->cur = scur; p->next = snxt; p->has_next = shn;
+            if (err != UCAT_OK) return err;
+            err = emit_u8(p, step_neg ? OP_GT : OP_LT); if (err != UCAT_OK) return err;
+            err = emit_u8(p, OP_JZ); if (err != UCAT_OK) return err;
+            uint16_t for_exit_patch = p->prog->code_len;
+            err = emit_u16(p, 0x0000U); if (err != UCAT_OK) return err;
+
+            err = loop_ctx_push(p, 1U, UCAT_INVALID_PC); if (err != UCAT_OK) return err;
+            err = parse_paren_block(p, depth, "Unclosed '(' in For loop body");
+            if (err != UCAT_OK) return err;
+
+            loop_ctx_patch_cont(p, p->prog->code_len);
+            err = emit_load_lval(p, &lv); if (err != UCAT_OK) return err;
+            if (has_step) {
+                slex = p->lex; scur = p->cur; snxt = p->next; shn = p->has_next;
+                parser_rewind(p, step_start, step_line, step_col);
+                p->lex.len = step_end;
+                err = parser_advance(p);
+                if (err == UCAT_OK) err = parse_expr(p, 0, (uint16_t)(depth + 1U));
+                if (err == UCAT_OK && p->cur.type != TOK_EOF) err = parse_err_cur(p, UCAT_ERR_SYNTAX, "Invalid For step expression");
+                p->lex = slex; p->cur = scur; p->next = snxt; p->has_next = shn;
+                if (err != UCAT_OK) return err;
+            } else {
+                err = emit_u8(p, OP_PUSH_1); if (err != UCAT_OK) return err;
+            }
+            err = emit_u8(p, OP_ADD); if (err != UCAT_OK) return err;
+            err = emit_store_lval_after_idx_val(p, &lv); if (err != UCAT_OK) return err;
+            err = emit_u8(p, OP_JMP); if (err != UCAT_OK) return err;
+            err = emit_u16(p, hdr_pc); if (err != UCAT_OK) return err;
+            if (p->emit) uc_write_u16(p->prog->code + for_exit_patch, p->prog->code_len);
+            loop_ctx_pop_patch_brk(p, p->prog->code_len);
+            return UCAT_OK;
+        }
+
+        case TOK_KW_BRK: {
+            err = parser_advance(p); if (err != UCAT_OK) return err;
+            if (p->loop_ctx_depth == 0U) return parse_err_cur(p, UCAT_ERR_SYNTAX, "Brk used outside loop or Swt");
+            ucat_loop_ctx_t *ctx = &p->loop_ctx[p->loop_ctx_depth - 1U];
+            if (ctx->brk_count >= 32U) return parse_err_cur(p, UCAT_ERR_CAPACITY, "Too many Brk statements in loop");
+            err = emit_u8(p, OP_JMP); if (err != UCAT_OK) return err;
+            ctx->brk_patches[ctx->brk_count++] = p->prog->code_len;
+            return emit_u16(p, 0x0000U);
+        }
+
+        case TOK_KW_CNT: {
+            err = parser_advance(p); if (err != UCAT_OK) return err;
+            int found = -1;
+            int di = (int)p->loop_ctx_depth - 1;
+            while (di >= 0) {
+                if (p->loop_ctx[di].can_cont) { found = di; break; }
+                di--;
+            }
+            if (found < 0) return parse_err_cur(p, UCAT_ERR_SYNTAX, "Cnt used outside loop");
+            ucat_loop_ctx_t *ctx = &p->loop_ctx[found];
+            err = emit_u8(p, OP_JMP); if (err != UCAT_OK) return err;
+            if (ctx->cont_pc != UCAT_INVALID_PC) return emit_u16(p, ctx->cont_pc);
+            if (ctx->cont_count >= 32U) return parse_err_cur(p, UCAT_ERR_CAPACITY, "Too many Cnt statements in loop");
+            ctx->cont_patches[ctx->cont_count++] = p->prog->code_len;
+            return emit_u16(p, 0x0000U);
+        }
+
+        case TOK_KW_SWT: {
+            err = parser_advance(p); if (err != UCAT_OK) return err;
+            uint16_t sl = p->cur.line, sc = p->cur.col;
+            err = parser_expect(p, TOK_LPAREN, UCAT_ERR_SYNTAX, "Expected '(' after Swt"); if (err != UCAT_OK) return err;
+            err = parse_expr(p, 0, (uint16_t)(depth + 1U)); if (err != UCAT_OK) return err;
+            if (p->cur.type == TOK_EOF) return parse_error(p, UCAT_ERR_UNCLOSED_PAREN, sl, sc, "Unclosed '(' in Swt");
+            err = parser_expect(p, TOK_RPAREN, UCAT_ERR_SYNTAX, "Expected ')' after Swt value"); if (err != UCAT_OK) return err;
+            uint16_t bl = p->cur.line, bc = p->cur.col;
+            err = parser_expect(p, TOK_LPAREN, UCAT_ERR_SYNTAX, "Expected '(' for Swt body"); if (err != UCAT_OK) return err;
+
+            err = loop_ctx_push(p, 0U, UCAT_INVALID_PC); if (err != UCAT_OK) return err;
+            uint16_t end_patches[32];
+            uint8_t ep_cnt = 0U, saw_def = 0U;
+            while (p->cur.type != TOK_RPAREN) {
+                if (p->cur.type == TOK_EOF) return parse_error(p, UCAT_ERR_UNCLOSED_PAREN, bl, bc, "Unclosed '(' in Swt body");
+                if (p->cur.type == TOK_KW_CAS) {
+                    if (saw_def) return parse_err_cur(p, UCAT_ERR_SYNTAX, "Cas cannot follow Def in Swt");
+                    err = parser_advance(p); if (err != UCAT_OK) return err;
+                    uint16_t cl = p->cur.line, cc = p->cur.col;
+                    err = parser_expect(p, TOK_LPAREN, UCAT_ERR_SYNTAX, "Expected '(' after Cas"); if (err != UCAT_OK) return err;
+                    uint8_t val_i = 0U;
+                    for (;;) {
+                        err = emit_u8(p, OP_DUP); if (err != UCAT_OK) return err;
+                        err = parse_expr(p, 0, (uint16_t)(depth + 1U)); if (err != UCAT_OK) return err;
+                        err = emit_u8(p, OP_EQ); if (err != UCAT_OK) return err;
+                        if (val_i > 0U) { err = emit_u8(p, OP_OR); if (err != UCAT_OK) return err; }
+                        val_i++;
+                        if (p->cur.type == TOK_COMMA) { err = parser_advance(p); if (err != UCAT_OK) return err; }
+                        else break;
+                    }
+                    if (p->cur.type == TOK_EOF) return parse_error(p, UCAT_ERR_UNCLOSED_PAREN, cl, cc, "Unclosed '(' in Cas");
+                    err = parser_expect(p, TOK_RPAREN, UCAT_ERR_SYNTAX, "Expected ')' after Cas value"); if (err != UCAT_OK) return err;
+                    err = emit_u8(p, OP_JZ); if (err != UCAT_OK) return err;
+                    uint16_t next_cas = p->prog->code_len;
+                    err = emit_u16(p, 0x0000U); if (err != UCAT_OK) return err;
+                    err = emit_u8(p, OP_POP); if (err != UCAT_OK) return err; /* pop matched switch value */
+                    err = parse_paren_block(p, depth, "Unclosed '(' in Cas block"); if (err != UCAT_OK) return err;
+                    if (ep_cnt >= 32U) return parse_err_cur(p, UCAT_ERR_CAPACITY, "Too many Cas arms");
+                    err = emit_u8(p, OP_JMP); if (err != UCAT_OK) return err;
+                    end_patches[ep_cnt++] = p->prog->code_len;
+                    err = emit_u16(p, 0x0000U); if (err != UCAT_OK) return err;
+                    if (p->emit) uc_write_u16(p->prog->code + next_cas, p->prog->code_len);
+                } else if (p->cur.type == TOK_KW_DEF) {
+                    if (saw_def) return parse_err_cur(p, UCAT_ERR_SYNTAX, "Duplicate Def in Swt");
+                    saw_def = 1U;
+                    err = parser_advance(p); if (err != UCAT_OK) return err;
+                    err = emit_u8(p, OP_POP); if (err != UCAT_OK) return err; /* discard unmatched switch value */
+                    err = parse_paren_block(p, depth, "Unclosed '(' in Def block"); if (err != UCAT_OK) return err;
+                } else {
+                    return parse_err_cur(p, UCAT_ERR_SYNTAX, "Expected Cas(...) or Def(...) inside Swt");
+                }
+            }
+            err = parser_advance(p); if (err != UCAT_OK) return err; /* ')' */
+            if (!saw_def) {
+                err = emit_u8(p, OP_POP); if (err != UCAT_OK) return err;
+            }
+            if (p->emit) {
+                uint8_t i;
+                for (i = 0; i < ep_cnt; i++) uc_write_u16(p->prog->code + end_patches[i], p->prog->code_len);
+            }
+            loop_ctx_pop_patch_brk(p, p->prog->code_len);
+            return UCAT_OK;
+        }
+
+        case TOK_KW_RET: {
+            if (p->active_func_id < 0 && p->active_isr < 0) {
+                return parse_err_cur(p, UCAT_ERR_SYNTAX, "Ret() must be inside an @func ... @end subroutine");
+            }
+            err = parser_advance(p); if (err != UCAT_OK) return err;
+            uint16_t rl = p->cur.line, rc = p->cur.col;
+            err = parser_expect(p, TOK_LPAREN, UCAT_ERR_SYNTAX, "Expected '(' after Ret"); if (err != UCAT_OK) return err;
+            err = parse_expr(p, 0, (uint16_t)(depth + 1U)); if (err != UCAT_OK) return err;
+            if (p->cur.type == TOK_EOF) return parse_error(p, UCAT_ERR_UNCLOSED_PAREN, rl, rc, "Unclosed '(' in Ret");
+            err = parser_expect(p, TOK_RPAREN, UCAT_ERR_SYNTAX, "Expected ')' after Ret expression"); if (err != UCAT_OK) return err;
+            return emit_u8(p, OP_RET_VAL);
+        }
+
+        case TOK_KW_TRY: {
+            err = parser_advance(p); if (err != UCAT_OK) return err;
+            err = emit_u8(p, OP_TRY_BEGIN); if (err != UCAT_OK) return err;
+            uint16_t catch_patch = p->prog->code_len;
+            err = emit_u16(p, 0x0000U); if (err != UCAT_OK) return err;
+            err = parse_paren_block(p, depth, "Unclosed '(' in TRY block"); if (err != UCAT_OK) return err;
+            err = emit_u8(p, OP_TRY_END); if (err != UCAT_OK) return err;
+            err = emit_u8(p, OP_JMP); if (err != UCAT_OK) return err;
+            uint16_t after_catch = p->prog->code_len;
+            err = emit_u16(p, 0x0000U); if (err != UCAT_OK) return err;
+
+            if (p->emit) uc_write_u16(p->prog->code + catch_patch, p->prog->code_len);
+            err = parser_expect(p, TOK_KW_CATCH, UCAT_ERR_SYNTAX, "Expected CATCH after TRY block"); if (err != UCAT_OK) return err;
+            uint16_t cl = p->cur.line, cc = p->cur.col;
+            err = parser_expect(p, TOK_LPAREN, UCAT_ERR_SYNTAX, "Expected '(' after CATCH"); if (err != UCAT_OK) return err;
+            if (p->cur.type == TOK_RPAREN) {
+                err = emit_u8(p, OP_POP); if (err != UCAT_OK) return err;
+                err = parser_advance(p); if (err != UCAT_OK) return err;
+            } else {
+                ucat_lval_t lv; int lsid = -1;
+                err = parse_lvalue(p, depth, &lv, &lsid); if (err != UCAT_OK) return err;
+                if (lsid >= 0 || lv.kind > 1U) {
+                    return parse_err_cur(p, UCAT_ERR_SYNTAX, "CATCH variable must be register (N,X,Y,Z) or #loc var");
+                }
+                if (p->cur.type == TOK_EOF) return parse_error(p, UCAT_ERR_UNCLOSED_PAREN, cl, cc, "Unclosed '(' in CATCH");
+                err = parser_expect(p, TOK_RPAREN, UCAT_ERR_SYNTAX, "Expected ')' after CATCH variable"); if (err != UCAT_OK) return err;
+                err = emit_store_lval_after_idx_val(p, &lv); if (err != UCAT_OK) return err;
+            }
+            err = parse_paren_block(p, depth, "Unclosed '(' in CATCH block"); if (err != UCAT_OK) return err;
+            if (p->emit) uc_write_u16(p->prog->code + after_catch, p->prog->code_len);
+            return UCAT_OK;
+        }
 
         case TOK_DIR_IUCAT0:
         case TOK_DIR_IUCAT1: {
@@ -2930,6 +4791,7 @@ static ucat_err_t parse_statement(ucat_parser_t *p, uint16_t depth) {
                 if (p->pass == 1) {
                     p->prog->labels[cur_lid].argc    = argc;
                     p->prog->labels[cur_lid].is_func = 1U;
+                    p->lbl_local_count[cur_lid]      = argc;
                 } else if (argc > 0U) {
                     err = emit_u8(p, OP_ENTER_ARGS);
                     if (err != UCAT_OK) return err;
@@ -3087,7 +4949,7 @@ static ucat_err_t parse_statement(ucat_parser_t *p, uint16_t depth) {
         }
 
         case TOK_IDENT: {
-            /* Frame local assignment/read OR array assignment/read */
+            /* #STR assignment, local assignment, struct.field, array access, or enum expression */
             char name[UCAT_MAX_NAME_LEN];
             uint16_t nline = p->cur.line;
             uint16_t ncol  = p->cur.col;
@@ -3098,8 +4960,42 @@ static ucat_err_t parse_statement(ucat_parser_t *p, uint16_t depth) {
             name[p->cur.len] = '\0';
 
             ucat_token_t nxt = parser_peek_next(p);
+            int str_sid = find_str_var(p, name, (uint16_t)strlen(name));
+            if (str_sid >= 0 && nxt.type == TOK_EQ_ASSIGN) {
+                err = parser_advance(p); if (err != UCAT_OK) return err;
+                err = parser_advance(p); if (err != UCAT_OK) return err;
+                if (p->cur.type == TOK_STRING) {
+                    if (has_fmt_braces(p->cur.ptr, p->cur.len)) {
+                        err = emit_fmt_string(p, p->cur.ptr, p->cur.len, 1U, p->cur.line, p->cur.col);
+                        if (err != UCAT_OK) return err;
+                        err = parser_advance(p); if (err != UCAT_OK) return err;
+                        err = emit_fmt_op(p, 6U, (uint8_t)str_sid, 0U);
+                        if (err != UCAT_OK) return err;
+                        return emit_u8(p, OP_POP);
+                    }
+                    uint16_t off = 0U;
+                    err = add_string(p, p->cur.ptr, p->cur.len, 1U, &off); if (err != UCAT_OK) return err;
+                    err = parser_advance(p); if (err != UCAT_OK) return err;
+                    err = emit_u8(p, OP_STR_LIT); if (err != UCAT_OK) return err;
+                    err = emit_u8(p, 0U); if (err != UCAT_OK) return err;
+                    err = emit_u8(p, (uint8_t)str_sid); if (err != UCAT_OK) return err;
+                    return emit_u16(p, off);
+                }
+                if (p->cur.type == TOK_IDENT) {
+                    int rsid = find_str_var(p, p->cur.ptr, p->cur.len);
+                    if (rsid >= 0) {
+                        err = parser_advance(p); if (err != UCAT_OK) return err;
+                        err = emit_u8(p, OP_STR_OP); if (err != UCAT_OK) return err;
+                        err = emit_u8(p, 0U); if (err != UCAT_OK) return err;
+                        err = emit_u8(p, (uint8_t)str_sid); if (err != UCAT_OK) return err;
+                        return emit_u8(p, (uint8_t)rsid);
+                    }
+                }
+                return parse_err_cur(p, UCAT_ERR_SYNTAX, "Expected string literal or #STR variable after '='");
+            }
+
             int loc_id = find_active_local(p, name, (uint16_t)strlen(name));
-            if (loc_id >= 0 && nxt.type != TOK_LBRACK) {
+            if (loc_id >= 0 && nxt.type != TOK_LBRACK && nxt.type != TOK_DOT) {
                 if (nxt.type == TOK_EQ_ASSIGN) {
                     err = parser_advance(p); /* ident */
                     if (err != UCAT_OK) return err;
@@ -3113,7 +5009,34 @@ static ucat_err_t parse_statement(ucat_parser_t *p, uint16_t depth) {
                 }
                 goto parse_expr_stmt;
             }
+            if (nxt.type == TOK_DOT) {
+                int aid0 = find_array(p->prog, name, (uint16_t)strlen(name));
+                if (aid0 >= 0 && p->ary_struct_id[aid0] >= 0) {
+                    err = parser_advance(p); if (err != UCAT_OK) return err;
+                    err = parser_advance(p); if (err != UCAT_OK) return err;
+                    if (p->cur.type != TOK_IDENT) return parse_err_cur(p, UCAT_ERR_SYNTAX, "Expected struct field name");
+                    int fi = find_struct_field(&p->structs[(uint8_t)p->ary_struct_id[aid0]], p->cur.ptr, p->cur.len);
+                    if (fi < 0) return parse_err_cur(p, UCAT_ERR_SYNTAX, "Unknown struct field");
+                    err = parser_advance(p); if (err != UCAT_OK) return err;
+                    err = emit_u8(p, OP_PUSH_0); if (err != UCAT_OK) return err;
+                    err = emit_push_num(p, (ucat_num_t)fi); if (err != UCAT_OK) return err;
+                    if (p->cur.type == TOK_EQ_ASSIGN) {
+                        err = parser_advance(p); if (err != UCAT_OK) return err;
+                        err = parse_expr(p, 0, (uint16_t)(depth + 1U)); if (err != UCAT_OK) return err;
+                        err = emit_u8(p, OP_ARY_STORE2D); if (err != UCAT_OK) return err;
+                        return emit_u8(p, (uint8_t)aid0);
+                    }
+                    err = emit_u8(p, OP_ARY_LOAD2D); if (err != UCAT_OK) return err;
+                    err = emit_u8(p, (uint8_t)aid0); if (err != UCAT_OK) return err;
+                    goto parse_ary_expr_tail;
+                }
+                goto parse_expr_stmt;
+            }
             if (nxt.type != TOK_LBRACK) {
+                ucat_num_t uev = 0.0f;
+                if (find_unqual_enum(p, name, (uint16_t)strlen(name), &uev)) {
+                    goto parse_expr_stmt;
+                }
                 return parse_error(p, UCAT_ERR_SYNTAX, nline, ncol, "Unknown statement or identifier");
             }
             int ary_id = find_array(p->prog, name, (uint16_t)strlen(name));
@@ -3145,6 +5068,20 @@ static ucat_err_t parse_statement(ucat_parser_t *p, uint16_t depth) {
             err = parser_expect(p, TOK_RBRACK, UCAT_ERR_SYNTAX, "Expected ']'");
             if (err != UCAT_OK) return err;
 
+            if (p->cur.type == TOK_DOT) {
+                int8_t stid = p->ary_struct_id[ary_id];
+                if (is_2d || stid < 0 || (uint8_t)stid >= p->struct_count) {
+                    return parse_err_cur(p, UCAT_ERR_SYNTAX, "'.field' requires #ARY ... as StructName");
+                }
+                err = parser_advance(p); if (err != UCAT_OK) return err;
+                if (p->cur.type != TOK_IDENT) return parse_err_cur(p, UCAT_ERR_SYNTAX, "Expected field name");
+                int fi = find_struct_field(&p->structs[(uint8_t)stid], p->cur.ptr, p->cur.len);
+                if (fi < 0) return parse_err_cur(p, UCAT_ERR_SYNTAX, "Unknown struct field");
+                err = parser_advance(p); if (err != UCAT_OK) return err;
+                err = emit_push_num(p, (ucat_num_t)fi); if (err != UCAT_OK) return err;
+                is_2d = 1U;
+            }
+
             if (p->cur.type == TOK_EQ_ASSIGN) {
                 err = parser_advance(p); /* consume '=' */
                 if (err != UCAT_OK) return err;
@@ -3155,15 +5092,20 @@ static ucat_err_t parse_statement(ucat_parser_t *p, uint16_t depth) {
                 return emit_u8(p, (uint8_t)ary_id);
             }
 
-            /* It was an array read starting an expression (e.g., arr[X] E V(1) E(...)) */
+            /* It was an array/struct read starting an expression (e.g., arr[X] E V(1) E(...)) */
             err = emit_u8(p, is_2d ? OP_ARY_LOAD2D : OP_ARY_LOAD);
             if (err != UCAT_OK) return err;
             err = emit_u8(p, (uint8_t)ary_id);
             if (err != UCAT_OK) return err;
 
+        parse_ary_expr_tail:
             err = parse_mul_tail(p, (uint16_t)(depth + 1U));
             if (err != UCAT_OK) return err;
             err = parse_add_tail(p, (uint16_t)(depth + 1U));
+            if (err != UCAT_OK) return err;
+            err = parse_shift_tail(p, (uint16_t)(depth + 1U));
+            if (err != UCAT_OK) return err;
+            err = parse_bit_tail(p, (uint16_t)(depth + 1U));
             if (err != UCAT_OK) return err;
             err = parse_cmp_tail(p, 1, (uint16_t)(depth + 1U));
             if (err != UCAT_OK) return err;
@@ -3194,6 +5136,8 @@ static ucat_err_t parse_statement(ucat_parser_t *p, uint16_t depth) {
 
                 uint16_t loop_start_pc = p->prog->code_len;
                 p->loop_depth++;
+                err = loop_ctx_push(p, 1U, loop_start_pc);
+                if (err != UCAT_OK) return err;
 
                 while (1) {
                     if (p->cur.type == TOK_EOF) {
@@ -3217,7 +5161,10 @@ static ucat_err_t parse_statement(ucat_parser_t *p, uint16_t depth) {
                 p->loop_depth--;
                 err = emit_u8(p, OP_JMP);
                 if (err != UCAT_OK) return err;
-                return emit_u16(p, loop_start_pc);
+                err = emit_u16(p, loop_start_pc);
+                if (err != UCAT_OK) return err;
+                loop_ctx_pop_patch_brk(p, p->prog->code_len);
+                return UCAT_OK;
             }
             goto parse_expr_stmt;
         }
@@ -3252,6 +5199,22 @@ static ucat_err_t parse_statement(ucat_parser_t *p, uint16_t depth) {
         case TOK_DIR_QDIV:
         case TOK_DIR_IMUL:
         case TOK_DIR_IDIV:
+        case TOK_KW_NOT: case TOK_KW_BNT:
+        case TOK_KW_PW: case TOK_KW_AS: case TOK_KW_AC: case TOK_KW_AT: case TOK_KW_AT2:
+        case TOK_KW_LN: case TOK_KW_LG: case TOK_KW_EX:
+        case TOK_KW_RND: case TOK_KW_CEL: case TOK_KW_SGN:
+        case TOK_KW_MIN: case TOK_KW_MAX: case TOK_KW_CLP: case TOK_KW_LRP:
+        case TOK_KW_STRCAT: case TOK_KW_STRLEN: case TOK_KW_SUBSTR:
+        case TOK_KW_STRFIND: case TOK_KW_STRCMP: case TOK_KW_CHR: case TOK_KW_ORD:
+        case TOK_KW_TOSTR: case TOK_KW_TONUM: case TOK_KW_FMT: case TOK_KW_INPUT:
+        case TOK_KW_FILL: case TOK_KW_COPY: case TOK_KW_LENGTH: case TOK_KW_FIND: case TOK_KW_SORT:
+        case TOK_DIR_FOPEN: case TOK_DIR_FREAD: case TOK_DIR_FWRITE: case TOK_DIR_FCLOSE:
+        case TOK_DIR_FEXISTS: case TOK_DIR_FDELETE:
+        case TOK_DIR_PACK8: case TOK_DIR_PACK16: case TOK_DIR_PACK32:
+        case TOK_DIR_UNPACK8: case TOK_DIR_UNPACK16: case TOK_DIR_UNPACK32:
+        case TOK_DIR_TCP: case TOK_DIR_HTTP: case TOK_DIR_JSON:
+        case TOK_DIR_EVERY: case TOK_DIR_STOPTIMER: case TOK_DIR_DT:
+        case TOK_DIR_CLOCK: case TOK_DIR_ARGC: case TOK_DIR_ARGV: case TOK_DIR_THROW:
         case TOK_MINUS:
         case TOK_NUM:
         parse_expr_stmt:
@@ -3260,7 +5223,7 @@ static ucat_err_t parse_statement(ucat_parser_t *p, uint16_t depth) {
             if (p->cur.type == TOK_KW_E || p->cur.type == TOK_KW_IF) {
                 return parse_cond_suffix(p, depth);
             }
-            return UCAT_OK;
+            return emit_u8(p, OP_POP);
 
         default:
             return parse_err_cur(p, UCAT_ERR_SYNTAX, "Unexpected token at statement start");
@@ -3295,6 +5258,7 @@ ucat_err_t ucat_compile(const char *source, ucat_program_t *out_prog, ucat_diag_
 
     ucat_parser_t parser;
     memset(&parser, 0, sizeof(parser));
+    memset(parser.ary_struct_id, -1, sizeof(parser.ary_struct_id));
     parser.prog           = out_prog;
     parser.diag           = out_diag;
     parser.active_func_id  = -1;
@@ -3332,6 +5296,7 @@ ucat_err_t ucat_compile(const char *source, ucat_program_t *out_prog, ucat_diag_
     parser.isr_label_id[0] = -1;
     parser.isr_label_id[1] = -1;
     parser.loop_depth     = 0;
+    parser.loop_ctx_depth = 0;
     parser.patch_count    = 0;
     parser.has_next       = 0;
     parser.alias_count    = 0;
@@ -4600,6 +6565,524 @@ static void vm_draw_sprite2d(ucat_vm_t *vm, uint8_t sheet_id, int32_t spr_id,
     }
 }
 
+static void vm_cstr_copy(char *dst, size_t max_sz, const char *src) {
+    if (!dst || max_sz == 0U) return;
+    if (!src) { dst[0] = '\0'; return; }
+    size_t slen = strlen(src);
+    if (slen >= max_sz) slen = max_sz - 1U;
+    if (slen > 0U) memcpy(dst, src, slen);
+    dst[slen] = '\0';
+}
+
+static void vm_cstr_cat(char *dst, size_t max_sz, const char *src) {
+    if (!dst || max_sz == 0U || !src) return;
+    size_t dlen = strlen(dst);
+    if (dlen + 1U >= max_sz) return;
+    size_t rem = max_sz - 1U - dlen;
+    size_t slen = strlen(src);
+    if (slen > rem) slen = rem;
+    if (slen > 0U) memcpy(dst + dlen, src, slen);
+    dst[dlen + slen] = '\0';
+}
+
+static ucat_num_t vm_parse_num(const char *s) {
+    if (!s) return 0.0f;
+    while (*s == ' ' || *s == '\t' || *s == '\n' || *s == '\r') s++;
+    double sign = 1.0;
+    if (*s == '-') { sign = -1.0; s++; }
+    else if (*s == '+') { s++; }
+    double val = 0.0;
+    while (*s >= '0' && *s <= '9') {
+        val = val * 10.0 + (double)(*s - '0');
+        s++;
+    }
+    if (*s == '.') {
+        s++;
+        double div = 10.0;
+        while (*s >= '0' && *s <= '9') {
+            val += (double)(*s - '0') / div;
+            div *= 10.0;
+            s++;
+        }
+    }
+    return (ucat_num_t)(sign * val);
+}
+
+static ucat_num_t vm_exec_math_ext(uint8_t sub, ucat_num_t *stack, unsigned int *sp_io, ucat_err_t *out_err) {
+    unsigned int sp = *sp_io;
+    ucat_num_t a = 0.0f, b = 0.0f, c = 0.0f;
+    *out_err = UCAT_OK;
+    if (sub == 0U || sub == 4U || sub == 11U || sub == 12U) {
+        if (sp < 2U) { *out_err = UCAT_ERR_STACK_UNDERFLOW; return 0.0f; }
+        b = stack[--sp];
+        a = stack[--sp];
+    } else if (sub == 13U || sub == 14U) {
+        if (sp < 3U) { *out_err = UCAT_ERR_STACK_UNDERFLOW; return 0.0f; }
+        c = stack[--sp];
+        b = stack[--sp];
+        a = stack[--sp];
+    } else {
+        if (sp < 1U) { *out_err = UCAT_ERR_STACK_UNDERFLOW; return 0.0f; }
+        a = stack[--sp];
+    }
+    *sp_io = sp;
+
+    float fa = (float)a, fb = (float)b, fc = (float)c;
+    switch (sub) {
+        case 0U: return (ucat_num_t)powf(fa, fb);
+        case 1U:
+            if (fa < -1.0001f || fa > 1.0001f) { *out_err = UCAT_ERR_DOMAIN; return 0.0f; }
+            if (fa < -1.0f) fa = -1.0f; else if (fa > 1.0f) fa = 1.0f;
+            return (ucat_num_t)asinf(fa);
+        case 2U:
+            if (fa < -1.0001f || fa > 1.0001f) { *out_err = UCAT_ERR_DOMAIN; return 0.0f; }
+            if (fa < -1.0f) fa = -1.0f; else if (fa > 1.0f) fa = 1.0f;
+            return (ucat_num_t)acosf(fa);
+        case 3U: return (ucat_num_t)atanf(fa);
+        case 4U: return (ucat_num_t)atan2f(fa, fb);
+        case 5U:
+            if (fa <= 0.0f) { *out_err = UCAT_ERR_DOMAIN; return 0.0f; }
+            return (ucat_num_t)logf(fa);
+        case 6U:
+            if (fa <= 0.0f) { *out_err = UCAT_ERR_DOMAIN; return 0.0f; }
+            return (ucat_num_t)log10f(fa);
+        case 7U: return (ucat_num_t)expf(fa);
+        case 8U: return (ucat_num_t)((fa >= 0.0f) ? floorf(fa + 0.5f) : ceilf(fa - 0.5f));
+        case 9U: return (ucat_num_t)ceilf(fa);
+        case 10U: return (fa > 0.0f) ? 1.0f : ((fa < 0.0f) ? -1.0f : 0.0f);
+        case 11U: return (a < b) ? a : b;
+        case 12U: return (a > b) ? a : b;
+        case 13U: return (a < b) ? b : ((a > c) ? c : a);
+        case 14U: return (ucat_num_t)(fa + (fb - fa) * fc);
+        default: return 0.0f;
+    }
+}
+
+static ucat_num_t vm_exec_sys_io(
+    ucat_vm_t *vm, const ucat_program_t *prog, uint8_t sub, uint8_t arg0, uint8_t arg1,
+    ucat_num_t *stack, unsigned int *sp_io, ucat_err_t *out_err
+) {
+    unsigned int sp = *sp_io;
+    *out_err = UCAT_OK;
+    const ucat_hal_t *hal = vm->hal;
+    (void)prog;
+
+    switch (sub) {
+        case 0U: { /* FOPEN */
+            if (sp < 1U) { *out_err = UCAT_ERR_STACK_UNDERFLOW; return 0.0f; }
+            int32_t h = (int32_t)stack[--sp];
+            *sp_io = sp;
+            if (h < 0 || (uint32_t)h >= UCAT_MAX_FILES) return 0.0f;
+            const char *path = (arg0 < UCAT_MAX_STR_VARS) ? vm->str_vars[arg0] : vm->fmt_buf;
+            if (strncmp(path, "appvar:", 7) == 0) {
+                vm_cstr_copy(vm->vfile_names[h], sizeof(vm->vfile_names[h]), path);
+                if ((arg1 & 3U) == 1U) vm->vfile_len[h] = 0U;
+                vm->file_handles[h] = NULL;
+                return 1.0f;
+            }
+#ifndef UCAT_NO_STDIO
+            static const char * const modes[8] = { "r", "w", "a", "r+", "rb", "wb", "ab", "r+b" };
+            if (vm->file_handles[h] != NULL) {
+                fclose((FILE *)vm->file_handles[h]);
+                vm->file_handles[h] = NULL;
+            }
+            FILE *fp = fopen(path, modes[arg1 & 7U]);
+            if (!fp) return 0.0f;
+            vm->file_handles[h] = (void *)fp;
+            vm->vfile_names[h][0] = '\0';
+            return 1.0f;
+#else
+            vm_cstr_copy(vm->vfile_names[h], sizeof(vm->vfile_names[h]), path);
+            if ((arg1 & 3U) == 1U) vm->vfile_len[h] = 0U;
+            return 1.0f;
+#endif
+        }
+
+        case 1U: { /* FREAD */
+            if (sp < 2U) { *out_err = UCAT_ERR_STACK_UNDERFLOW; return 0.0f; }
+            int32_t cnt = (int32_t)stack[--sp];
+            int32_t h   = (int32_t)stack[--sp];
+            *sp_io = sp;
+            if (h < 0 || (uint32_t)h >= UCAT_MAX_FILES || cnt <= 0) return 0.0f;
+#ifndef UCAT_NO_STDIO
+            if (vm->file_handles[h] != NULL) {
+                FILE *fp = (FILE *)vm->file_handles[h];
+                if (arg1 == 1U && arg0 < UCAT_MAX_STR_VARS) {
+                    size_t cap = (size_t)cnt;
+                    if (cap >= UCAT_STR_VAR_LEN) cap = UCAT_STR_VAR_LEN - 1U;
+                    size_t nread = fread(vm->str_vars[arg0], 1U, cap, fp);
+                    vm->str_vars[arg0][nread] = '\0';
+                    return (ucat_num_t)nread;
+                }
+                if (arg1 == 0U && arg0 < prog->array_count) {
+                    const ucat_array_info_t *ary = &prog->arrays[arg0];
+                    uint16_t lim = ((uint32_t)cnt > ary->size) ? ary->size : (uint16_t)cnt;
+                    uint16_t i;
+                    for (i = 0U; i < lim; i++) {
+                        int ch = fgetc(fp);
+                        if (ch == EOF) break;
+                        vm->ary_pool[ary->base + i] = (ucat_num_t)(uint8_t)ch;
+                    }
+                    return (ucat_num_t)i;
+                }
+            }
+#endif
+            if (vm->vfile_names[h][0] != '\0') {
+                uint16_t avail = vm->vfile_len[h];
+                if ((uint16_t)cnt < avail) avail = (uint16_t)cnt;
+                if (arg1 == 1U && arg0 < UCAT_MAX_STR_VARS) {
+                    if (avail >= UCAT_STR_VAR_LEN) avail = UCAT_STR_VAR_LEN - 1U;
+                    if (avail > 0U) memcpy(vm->str_vars[arg0], vm->vfile_data[h], avail);
+                    vm->str_vars[arg0][avail] = '\0';
+                    return (ucat_num_t)avail;
+                }
+                if (arg1 == 0U && arg0 < prog->array_count) {
+                    const ucat_array_info_t *ary = &prog->arrays[arg0];
+                    if (avail > ary->size) avail = ary->size;
+                    uint16_t i;
+                    for (i = 0U; i < avail; i++) vm->ary_pool[ary->base + i] = (ucat_num_t)vm->vfile_data[h][i];
+                    return (ucat_num_t)avail;
+                }
+            }
+            return 0.0f;
+        }
+
+        case 2U: { /* FWRITE */
+            if (sp < 2U) { *out_err = UCAT_ERR_STACK_UNDERFLOW; return 0.0f; }
+            int32_t cnt = (int32_t)stack[--sp];
+            int32_t h   = (int32_t)stack[--sp];
+            *sp_io = sp;
+            if (h < 0 || (uint32_t)h >= UCAT_MAX_FILES || cnt <= 0) return 0.0f;
+#ifndef UCAT_NO_STDIO
+            if (vm->file_handles[h] != NULL) {
+                FILE *fp = (FILE *)vm->file_handles[h];
+                if (arg1 == 1U && arg0 < UCAT_MAX_STR_VARS) {
+                    size_t sl = strlen(vm->str_vars[arg0]);
+                    size_t nw = ((size_t)cnt < sl) ? (size_t)cnt : sl;
+                    size_t written = fwrite(vm->str_vars[arg0], 1U, nw, fp);
+                    fflush(fp);
+                    return (ucat_num_t)written;
+                }
+                if (arg1 == 0U && arg0 < prog->array_count) {
+                    const ucat_array_info_t *ary = &prog->arrays[arg0];
+                    uint16_t lim = ((uint32_t)cnt > ary->size) ? ary->size : (uint16_t)cnt;
+                    uint16_t i;
+                    for (i = 0U; i < lim; i++) {
+                        fputc((int)(uint8_t)(int32_t)vm->ary_pool[ary->base + i], fp);
+                    }
+                    fflush(fp);
+                    return (ucat_num_t)lim;
+                }
+            }
+#endif
+            if (vm->vfile_names[h][0] != '\0') {
+                uint16_t lim = ((uint16_t)cnt > 256U) ? 256U : (uint16_t)cnt;
+                if (arg1 == 1U && arg0 < UCAT_MAX_STR_VARS) {
+                    size_t sl = strlen(vm->str_vars[arg0]);
+                    if (sl < lim) lim = (uint16_t)sl;
+                    if (lim > 0U) memcpy(vm->vfile_data[h], vm->str_vars[arg0], lim);
+                    vm->vfile_len[h] = lim;
+                    return (ucat_num_t)lim;
+                }
+                if (arg1 == 0U && arg0 < prog->array_count) {
+                    const ucat_array_info_t *ary = &prog->arrays[arg0];
+                    if (ary->size < lim) lim = ary->size;
+                    uint16_t i;
+                    for (i = 0U; i < lim; i++) vm->vfile_data[h][i] = (uint8_t)(int32_t)vm->ary_pool[ary->base + i];
+                    vm->vfile_len[h] = lim;
+                    return (ucat_num_t)lim;
+                }
+            }
+            return 0.0f;
+        }
+
+        case 3U: { /* FCLOSE */
+            if (sp < 1U) { *out_err = UCAT_ERR_STACK_UNDERFLOW; return 0.0f; }
+            int32_t h = (int32_t)stack[--sp];
+            *sp_io = sp;
+            if (h < 0 || (uint32_t)h >= UCAT_MAX_FILES) return 0.0f;
+#ifndef UCAT_NO_STDIO
+            if (vm->file_handles[h] != NULL) {
+                fclose((FILE *)vm->file_handles[h]);
+                vm->file_handles[h] = NULL;
+            }
+#endif
+            return 1.0f;
+        }
+
+        case 4U: /* FEXISTS */
+        case 5U: { /* FDELETE */
+            const char *path = (arg0 < UCAT_MAX_STR_VARS) ? vm->str_vars[arg0] : vm->fmt_buf;
+            if (sub == 4U) {
+                uint8_t fi;
+                for (fi = 0U; fi < UCAT_MAX_FILES; fi++) {
+                    if (vm->vfile_names[fi][0] != '\0' && strcmp(vm->vfile_names[fi], path) == 0) return 1.0f;
+                }
+#ifndef UCAT_NO_STDIO
+                FILE *fp = fopen(path, "rb");
+                if (fp) { fclose(fp); return 1.0f; }
+#endif
+                return 0.0f;
+            }
+#ifndef UCAT_NO_STDIO
+            return (remove(path) == 0) ? 1.0f : 0.0f;
+#else
+            return 0.0f;
+#endif
+        }
+
+        case 6U: { /* PACK8/16/32 */
+            if (sp < 2U) { *out_err = UCAT_ERR_STACK_UNDERFLOW; return 0.0f; }
+            int32_t val = (int32_t)stack[--sp];
+            int32_t off = (int32_t)stack[--sp];
+            *sp_io = sp;
+            if (arg0 >= prog->array_count || off < 0) return 0.0f;
+            const ucat_array_info_t *ary = &prog->arrays[arg0];
+            uint32_t uv = (uint32_t)val;
+            uint8_t wi;
+            for (wi = 0U; wi < arg1; wi++) {
+                uint32_t idx = (uint32_t)off + wi;
+                if (idx >= ary->size) return 0.0f;
+                vm->ary_pool[ary->base + idx] = (ucat_num_t)((uv >> (8U * wi)) & 0xFFU);
+            }
+            return 1.0f;
+        }
+
+        case 7U: { /* UNPACK8/16/32 */
+            if (sp < 1U) { *out_err = UCAT_ERR_STACK_UNDERFLOW; return 0.0f; }
+            int32_t off = (int32_t)stack[--sp];
+            *sp_io = sp;
+            if (arg0 >= prog->array_count || off < 0) return 0.0f;
+            const ucat_array_info_t *ary = &prog->arrays[arg0];
+            if ((uint32_t)off + arg1 > ary->size) return 0.0f;
+            uint32_t uv = 0U;
+            uint8_t wi;
+            for (wi = 0U; wi < arg1; wi++) {
+                uint32_t b = (uint32_t)(uint8_t)(int32_t)vm->ary_pool[ary->base + (uint32_t)off + wi];
+                uv |= (b << (8U * wi));
+            }
+            if (arg1 == 2U && (uv & 0x8000U)) return (ucat_num_t)(int32_t)(uv | 0xFFFF0000U);
+            if (arg1 == 4U) return (ucat_num_t)(int32_t)uv;
+            return (ucat_num_t)uv;
+        }
+
+        case 8U: { /* TCP loopback/syscall */
+            if (sp < 3U) { *out_err = UCAT_ERR_STACK_UNDERFLOW; return 0.0f; }
+            ucat_num_t chf = stack[--sp], lenf = stack[--sp], modf = stack[--sp];
+            *sp_io = sp;
+            int32_t mode = (int32_t)modf, cnt = (int32_t)lenf;
+            ucat_num_t ret = 1.0f;
+            if (mode == 3 && arg1 == 1U && arg0 < UCAT_MAX_STR_VARS) {
+                size_t sl = strlen(vm->str_vars[arg0]);
+                uint16_t ncpy = (cnt <= 0 || (size_t)cnt > sl) ? (uint16_t)sl : (uint16_t)cnt;
+                if (ncpy > 64U) ncpy = 64U;
+                uint16_t i;
+                for (i = 0U; i < ncpy; i++) g_ucat_comm_ring[0][i] = (ucat_num_t)(uint8_t)vm->str_vars[arg0][i];
+                g_ucat_comm_len[0] = ncpy;
+                ret = (ucat_num_t)ncpy;
+            } else if (mode == 4 && arg1 == 1U && arg0 < UCAT_MAX_STR_VARS) {
+                uint16_t avail = g_ucat_comm_len[0];
+                if (cnt > 0 && (uint16_t)cnt < avail) avail = (uint16_t)cnt;
+                if (avail >= UCAT_STR_VAR_LEN) avail = UCAT_STR_VAR_LEN - 1U;
+                uint16_t i;
+                for (i = 0U; i < avail; i++) vm->str_vars[arg0][i] = (char)(uint8_t)(int32_t)g_ucat_comm_ring[0][i];
+                vm->str_vars[arg0][avail] = '\0';
+                g_ucat_comm_len[0] = 0U;
+                ret = (ucat_num_t)avail;
+            } else if (mode == 3 && arg1 == 0U && arg0 < prog->array_count) {
+                const ucat_array_info_t *ary = &prog->arrays[arg0];
+                uint16_t ncpy = (cnt <= 0) ? 0U : ((uint16_t)cnt > ary->size ? ary->size : (uint16_t)cnt);
+                if (ncpy > 64U) ncpy = 64U;
+                if (ncpy > 0U) memcpy(g_ucat_comm_ring[0], vm->ary_pool + ary->base, (size_t)ncpy * sizeof(ucat_num_t));
+                g_ucat_comm_len[0] = ncpy;
+                ret = (ucat_num_t)ncpy;
+            } else if (mode == 4 && arg1 == 0U && arg0 < prog->array_count) {
+                const ucat_array_info_t *ary = &prog->arrays[arg0];
+                uint16_t avail = g_ucat_comm_len[0];
+                uint16_t lim = (cnt <= 0) ? 0U : ((uint16_t)cnt > ary->size ? ary->size : (uint16_t)cnt);
+                if (avail > lim) avail = lim;
+                if (avail > 0U) memcpy(vm->ary_pool + ary->base, g_ucat_comm_ring[0], (size_t)avail * sizeof(ucat_num_t));
+                g_ucat_comm_len[0] = 0U;
+                ret = (ucat_num_t)avail;
+            }
+            if (hal && hal->syscall) {
+                ucat_num_t tr[4] = { modf, (ucat_num_t)arg0, lenf, chf };
+                hal->syscall(vm->user_ctx, UCAT_SYS_WLAN, "tcp", tr);
+            }
+            return ret;
+        }
+
+        case 9U: { /* HTTP */
+            if (sp < 1U) { *out_err = UCAT_ERR_STACK_UNDERFLOW; return 0.0f; }
+            ucat_num_t meth = stack[--sp];
+            *sp_io = sp;
+            const char *url = (arg0 < UCAT_MAX_STR_VARS) ? vm->str_vars[arg0] : vm->fmt_buf;
+            if ((int32_t)meth == 2 && arg1 < UCAT_MAX_STR_VARS) {
+                /* Extract request path from "GET /path HTTP/..." */
+                const char *sp1 = strchr(url, ' ');
+                if (sp1) {
+                    sp1++;
+                    const char *sp2 = strchr(sp1, ' ');
+                    size_t pl = sp2 ? (size_t)(sp2 - sp1) : strlen(sp1);
+                    if (pl >= UCAT_STR_VAR_LEN) pl = UCAT_STR_VAR_LEN - 1U;
+                    memcpy(vm->str_vars[arg1], sp1, pl);
+                    vm->str_vars[arg1][pl] = '\0';
+                    return 200.0f;
+                }
+            }
+            if (hal && hal->syscall) {
+                ucat_num_t tr[4] = { meth, (ucat_num_t)arg0, (ucat_num_t)arg1, 0.0f };
+                hal->syscall(vm->user_ctx, UCAT_SYS_WLAN, "http", tr);
+                return tr[0];
+            }
+            if (arg1 < UCAT_MAX_STR_VARS && vm->str_vars[arg1][0] == '\0') {
+                vm_cstr_copy(vm->str_vars[arg1], UCAT_STR_VAR_LEN, "HTTP/1.1 200 OK\r\n\r\nOK");
+            }
+            return 200.0f;
+        }
+
+        case 10U: { /* JSON lookup */
+            if (arg0 >= UCAT_MAX_STR_VARS || arg1 >= UCAT_MAX_STR_VARS) return 0.0f;
+            const char *js = vm->str_vars[arg0];
+            const char *key = vm->fmt_buf;
+            size_t klen = strlen(key);
+            if (klen == 0U) return 0.0f;
+            const char *p = js;
+            while ((p = strstr(p, key)) != NULL) {
+                if (p > js && p[-1] == '"' && p[klen] == '"') {
+                    const char *q = p + klen + 1U;
+                    while (*q == ' ' || *q == '\t' || *q == '\r' || *q == '\n') q++;
+                    if (*q == ':') {
+                        q++;
+                        while (*q == ' ' || *q == '\t') q++;
+                        if (*q == '"') {
+                            q++;
+                            size_t oi = 0U;
+                            while (*q && *q != '"' && oi + 1U < UCAT_STR_VAR_LEN) {
+                                vm->str_vars[arg1][oi++] = *q++;
+                            }
+                            vm->str_vars[arg1][oi] = '\0';
+                            return 1.0f;
+                        }
+                        size_t oi = 0U;
+                        const char *vs = q;
+                        while (*q && *q != ',' && *q != '}' && *q != ']' &&
+                               *q != ' ' && *q != '\t' && *q != '\r' && *q != '\n' &&
+                               oi + 1U < UCAT_STR_VAR_LEN) {
+                            vm->str_vars[arg1][oi++] = *q++;
+                        }
+                        vm->str_vars[arg1][oi] = '\0';
+                        if (strncmp(vs, "true", 4) == 0) return 1.0f;
+                        if (strncmp(vs, "false", 5) == 0) return 0.0f;
+                        return vm_parse_num(vm->str_vars[arg1]);
+                    }
+                }
+                p += klen;
+            }
+            vm->str_vars[arg1][0] = '\0';
+            return 0.0f;
+        }
+
+        case 11U: { /* TIMER_CTRL: 0=every, 1=stoptimer */
+            if (arg0 >= prog->label_count) return 0.0f;
+            uint16_t tgt = prog->labels[arg0].start_pc;
+            uint8_t is_call = prog->labels[arg0].is_func;
+            if (arg1 == 0U) {
+                if (sp < 1U) { *out_err = UCAT_ERR_STACK_UNDERFLOW; return 0.0f; }
+                ucat_num_t msf = stack[--sp];
+                *sp_io = sp;
+                uint32_t ms = (msf > 1.0f) ? (uint32_t)msf : 1U;
+                uint32_t fire = vm_now_ms(vm) + ms;
+                int8_t free_slot = -1;
+                uint8_t ti;
+                for (ti = 0U; ti < UCAT_MAX_TIMERS; ti++) {
+                    if (vm->timers[ti].active && vm->timers[ti].target_pc == tgt) {
+                        vm->timers[ti].fire_ms = fire;
+                        vm->timers[ti].period_ms = ms;
+                        vm->timers[ti].repeat = 1U;
+                        return 1.0f;
+                    }
+                    if (!vm->timers[ti].active && free_slot < 0) free_slot = (int8_t)ti;
+                }
+                if (free_slot < 0) { *out_err = UCAT_ERR_CAPACITY; return 0.0f; }
+                vm->timers[free_slot].fire_ms   = fire;
+                vm->timers[free_slot].period_ms = ms;
+                vm->timers[free_slot].target_pc = tgt;
+                vm->timers[free_slot].is_call   = is_call;
+                vm->timers[free_slot].repeat    = 1U;
+                vm->timers[free_slot].active    = 1U;
+                vm->active_timers++;
+                return 1.0f;
+            }
+            uint8_t ti;
+            uint8_t stopped = 0U;
+            for (ti = 0U; ti < UCAT_MAX_TIMERS; ti++) {
+                if (vm->timers[ti].active && vm->timers[ti].target_pc == tgt) {
+                    vm->timers[ti].active = 0U;
+                    vm->timers[ti].repeat = 0U;
+                    if (vm->active_timers > 0U) vm->active_timers--;
+                    stopped = 1U;
+                }
+            }
+            return stopped ? 1.0f : 0.0f;
+        }
+
+        case 12U: /* DT */
+            return vm->frame_dt_ms;
+
+        case 13U: { /* CLOCK */
+            if (sp < 1U) { *out_err = UCAT_ERR_STACK_UNDERFLOW; return 0.0f; }
+            int32_t part = (int32_t)stack[--sp];
+            *sp_io = sp;
+#ifndef UCAT_NO_TIME
+            time_t now = time(NULL);
+            struct tm *lt = localtime(&now);
+            if (!lt) return 0.0f;
+            switch (part) {
+                case 0: return (ucat_num_t)(lt->tm_year + 1900);
+                case 1: return (ucat_num_t)(lt->tm_mon + 1);
+                case 2: return (ucat_num_t)lt->tm_mday;
+                case 3: return (ucat_num_t)lt->tm_hour;
+                case 4: return (ucat_num_t)lt->tm_min;
+                case 5: return (ucat_num_t)lt->tm_sec;
+                case 6: return (ucat_num_t)(uint32_t)(now & 0xFFFFFFUL);
+                default: return 0.0f;
+            }
+#else
+            (void)part;
+            return 0.0f;
+#endif
+        }
+
+        case 14U: /* ARGC */
+            return (ucat_num_t)vm->cli_argc;
+
+        case 15U: { /* ARGV */
+            if (sp < 1U) { *out_err = UCAT_ERR_STACK_UNDERFLOW; return 0.0f; }
+            int32_t idx = (int32_t)stack[--sp];
+            *sp_io = sp;
+            if (arg0 >= UCAT_MAX_STR_VARS) return 0.0f;
+            if (idx < 0 || idx >= vm->cli_argc || !vm->cli_argv || !vm->cli_argv[idx]) {
+                vm->str_vars[arg0][0] = '\0';
+                return 0.0f;
+            }
+            vm_cstr_copy(vm->str_vars[arg0], UCAT_STR_VAR_LEN, vm->cli_argv[idx]);
+            return (ucat_num_t)strlen(vm->str_vars[arg0]);
+        }
+
+        case 16U: { /* THROW */
+            if (sp < 1U) { *out_err = UCAT_ERR_STACK_UNDERFLOW; return 0.0f; }
+            int32_t code_val = (int32_t)stack[--sp];
+            *sp_io = sp;
+            *out_err = (code_val > 0) ? (ucat_err_t)code_val : UCAT_ERR_IO;
+            return 0.0f;
+        }
+
+        default:
+            return 0.0f;
+    }
+}
+
 static ucat_num_t g_ucat_comm_ring[2][64];
 static uint16_t   g_ucat_comm_len[2] = { 0U, 0U };
 
@@ -4618,6 +7101,8 @@ void ucat_vm_init(ucat_vm_t *vm, ucat_program_t *prog, const ucat_hal_t *hal, vo
     vm->draw_b        = 255U;
     vm->rng_state     = 0x13579BDFUL;
     vm->start_ms      = vm_now_ms(vm);
+    vm->prev_flush_ms = vm->start_ms;
+    vm->frame_dt_ms   = 16.0f;
     if (prog && prog->valid) {
         uint8_t ai;
         for (ai = 0; ai < prog->array_count; ai++) {
@@ -4640,6 +7125,18 @@ void ucat_vm_trigger_irq(ucat_vm_t *vm, uint8_t irq_num) {
     if (vm && irq_num < 2U) {
         vm->irq_req[irq_num] = 1U;
     }
+}
+
+void ucat_vm_set_args(ucat_vm_t *vm, int argc, const char * const *argv) {
+    if (!vm) return;
+    vm->cli_argc = argc;
+    vm->cli_argv = argv;
+}
+
+void ucat_vm_push_input(ucat_vm_t *vm, const char *line) {
+    if (!vm || !line || vm->input_q_count >= 4U) return;
+    vm_cstr_copy(vm->input_queue[vm->input_q_count], UCAT_STR_VAR_LEN, line);
+    vm->input_q_count++;
 }
 
 /* Check pending hardware IRQs and scheduled UWC timers */
@@ -4671,8 +7168,12 @@ static ucat_err_t vm_service_events(ucat_vm_t *vm, uint16_t *pc, uint16_t *csp) 
             if (vm->timers[i].active && (int32_t)(now - vm->timers[i].fire_ms) >= 0) {
                 uint16_t target  = vm->timers[i].target_pc;
                 uint8_t  is_call = vm->timers[i].is_call;
-                vm->timers[i].active = 0U;
-                vm->active_timers--;
+                if (vm->timers[i].repeat) {
+                    vm->timers[i].fire_ms = now + vm->timers[i].period_ms;
+                } else {
+                    vm->timers[i].active = 0U;
+                    vm->active_timers--;
+                }
                 if (is_call) {
                     if (*csp >= UCAT_CALL_STACK_SIZE) {
                         return UCAT_ERR_CALL_OVERFLOW;
@@ -4745,12 +7246,13 @@ ucat_err_t ucat_vm_run(ucat_vm_t *vm, uint32_t max_steps) {
     ucat_err_t err = UCAT_OK;
 
     for (;;) {
+    vm_loop_top:
         if (max_steps != 0U && steps >= max_steps) {
             err = UCAT_ERR_STEP_LIMIT;
             goto vm_exit;
         }
 
-        if (vm->irq_req[0] || vm->irq_req[1] || vm->active_timers != 0U) {
+        if (sp == 0U && (vm->irq_req[0] || vm->irq_req[1] || vm->active_timers != 0U)) {
             uint16_t tmp_pc  = (uint16_t)pc;
             uint16_t tmp_csp = (uint16_t)csp;
             err = vm_service_events(vm, &tmp_pc, &tmp_csp);
@@ -5251,7 +7753,12 @@ ucat_err_t ucat_vm_run(ucat_vm_t *vm, uint32_t max_steps) {
                 break;
             }
 
-            case OP_DISPLAY_UNTIL:
+            case OP_DISPLAY_UNTIL: {
+#ifndef UCAT_NO_TIME
+                uint32_t now_fl = vm_now_ms(vm);
+                vm->frame_dt_ms   = (ucat_num_t)(uint32_t)(now_fl - vm->prev_flush_ms);
+                vm->prev_flush_ms = now_fl;
+#endif
                 if (hal && hal->flush_display) {
 #if UCAT_ENABLE_COLOR
                     if (vm->color_mode) {
@@ -5263,6 +7770,7 @@ ucat_err_t ucat_vm_run(ucat_vm_t *vm, uint32_t max_steps) {
                     }
                 }
                 break;
+            }
 
             case OP_UCW: {
                 ucat_num_t msf;
@@ -5276,7 +7784,7 @@ ucat_err_t ucat_vm_run(ucat_vm_t *vm, uint32_t max_steps) {
                         vm_sleep_ms(vm, slice);
                         waited += slice;
                         /* Service pending IRQs / timed UWC jumps while waiting */
-                        if (vm->irq_req[0] || vm->irq_req[1] || vm->active_timers != 0U) {
+                        if (sp == 0U && (vm->irq_req[0] || vm->irq_req[1] || vm->active_timers != 0U)) {
                             uint16_t prev_pc = pc;
                             uint16_t tmp_pc  = pc;
                             uint16_t tmp_csp = csp;
@@ -5324,8 +7832,10 @@ ucat_err_t ucat_vm_run(ucat_vm_t *vm, uint32_t max_steps) {
                         goto vm_exit;
                     }
                     vm->timers[free_slot].fire_ms   = fire;
+                    vm->timers[free_slot].period_ms = 0U;
                     vm->timers[free_slot].target_pc = target;
                     vm->timers[free_slot].is_call   = is_call;
+                    vm->timers[free_slot].repeat    = 0U;
                     vm->timers[free_slot].active    = 1U;
                     vm->active_timers++;
                 }
@@ -5613,7 +8123,7 @@ ucat_err_t ucat_vm_run(ucat_vm_t *vm, uint32_t max_steps) {
 
             case OP_ENTER_ARGS: {
                 uint8_t argc = code[pc++];
-                uint32_t base = (csp < UCAT_CALL_STACK_SIZE) ? (uint32_t)csp * UCAT_MAX_FUNC_ARGS : 0U;
+                uint32_t base = (csp < UCAT_CALL_STACK_SIZE) ? (uint32_t)csp * UCAT_MAX_FRAME_LOCALS : 0U;
                 if (argc > UCAT_MAX_FUNC_ARGS) argc = UCAT_MAX_FUNC_ARGS;
                 int16_t ai;
                 for (ai = (int16_t)argc - 1; ai >= 0; ai--) {
@@ -5626,8 +8136,9 @@ ucat_err_t ucat_vm_run(ucat_vm_t *vm, uint32_t max_steps) {
 
             case OP_LOAD_LOCAL: {
                 uint8_t slot = code[pc++];
-                uint32_t base = (csp < UCAT_CALL_STACK_SIZE) ? (uint32_t)csp * UCAT_MAX_FUNC_ARGS : 0U;
-                VM_PUSH(vm->locals[base + (uint32_t)(slot & (UCAT_MAX_FUNC_ARGS - 1U))]);
+                uint32_t base = (csp < UCAT_CALL_STACK_SIZE) ? (uint32_t)csp * UCAT_MAX_FRAME_LOCALS : 0U;
+                uint32_t off  = (slot < UCAT_MAX_FRAME_LOCALS) ? (uint32_t)slot : 0U;
+                VM_PUSH(vm->locals[base + off]);
                 break;
             }
 
@@ -5635,8 +8146,9 @@ ucat_err_t ucat_vm_run(ucat_vm_t *vm, uint32_t max_steps) {
                 uint8_t slot = code[pc++];
                 ucat_num_t vv;
                 VM_POP(vv);
-                uint32_t base = (csp < UCAT_CALL_STACK_SIZE) ? (uint32_t)csp * UCAT_MAX_FUNC_ARGS : 0U;
-                vm->locals[base + (uint32_t)(slot & (UCAT_MAX_FUNC_ARGS - 1U))] = vv;
+                uint32_t base = (csp < UCAT_CALL_STACK_SIZE) ? (uint32_t)csp * UCAT_MAX_FRAME_LOCALS : 0U;
+                uint32_t off  = (slot < UCAT_MAX_FRAME_LOCALS) ? (uint32_t)slot : 0U;
+                vm->locals[base + off] = vv;
                 break;
             }
 
@@ -5724,6 +8236,354 @@ ucat_err_t ucat_vm_run(ucat_vm_t *vm, uint32_t max_steps) {
                                  (bus == 0U) ? "net" : "ser", comm_regs);
                 }
                 reg_n = comm_regs[UCAT_REG_N];
+                break;
+            }
+
+            case OP_DUP:
+                if (sp == 0U) { err = UCAT_ERR_STACK_UNDERFLOW; goto vm_exit; }
+                VM_PUSH(stack[sp - 1U]);
+                break;
+
+            case OP_RET_VAL: {
+                ucat_num_t rv;
+                VM_POP(rv);
+                vm->ret_val = rv;
+                if (csp == 0U) {
+                    vm->halted = 1U;
+                    err = UCAT_OK;
+                    goto vm_exit;
+                }
+                csp--;
+                pc = call_stack[csp];
+                if (vm->irq_stack[csp] != 0U) {
+                    vm->irq_active &= (uint8_t)~(1U << (vm->irq_stack[csp] - 1U));
+                }
+                break;
+            }
+
+            case OP_PUSH_RET:
+                VM_PUSH(vm->ret_val);
+                break;
+
+            case OP_NOT: {
+                ucat_num_t a;
+                VM_POP(a);
+                VM_PUSH((a == 0.0f) ? 1.0f : 0.0f);
+                break;
+            }
+
+            case OP_BITWISE: {
+                uint8_t sub = code[pc++];
+                if (sub == 6U) {
+                    ucat_num_t a;
+                    VM_POP(a);
+                    VM_PUSH((ucat_num_t)(~(int32_t)a));
+                } else {
+                    ucat_num_t bf, af;
+                    VM_POP(bf);
+                    VM_POP(af);
+                    uint32_t ua = (uint32_t)(int32_t)af;
+                    uint32_t ub = (uint32_t)(int32_t)bf;
+                    int32_t res = 0;
+                    switch (sub) {
+                        case 0U: res = (int32_t)(ua & ub); break;
+                        case 1U: res = (int32_t)(ua | ub); break;
+                        case 2U: res = (int32_t)(~(ua | ub)); break;
+                        case 3U: res = (int32_t)(ua ^ ub); break;
+                        case 4U: res = (int32_t)(ua << (ub & 31U)); break;
+                        case 5U: res = (int32_t)(ua >> (ub & 31U)); break;
+                        default: break;
+                    }
+                    VM_PUSH((ucat_num_t)res);
+                }
+                break;
+            }
+
+            case OP_MATH_EXT: {
+                uint8_t sub = code[pc++];
+                unsigned int tmp_sp = sp;
+                ucat_num_t res = vm_exec_math_ext(sub, stack, &tmp_sp, &err);
+                sp = tmp_sp;
+                if (err != UCAT_OK) goto vm_exit;
+                VM_PUSH(res);
+                break;
+            }
+
+            case OP_STR_LIT: {
+                uint8_t mode  = code[pc++];
+                uint8_t sid   = code[pc++];
+                uint16_t soff = uc_read_u16(code + pc);
+                pc = (uint16_t)(pc + 2U);
+                if (sid < UCAT_MAX_STR_VARS) {
+                    if (mode == 0U) vm_cstr_copy(vm->str_vars[sid], UCAT_STR_VAR_LEN, prog->strings + soff);
+                    else vm_cstr_cat(vm->str_vars[sid], UCAT_STR_VAR_LEN, prog->strings + soff);
+                }
+                if (mode != 0U) {
+                    VM_PUSH((sid < UCAT_MAX_STR_VARS) ? (ucat_num_t)strlen(vm->str_vars[sid]) : 0.0f);
+                }
+                break;
+            }
+
+            case OP_STR_OP: {
+                uint8_t sub  = code[pc++];
+                uint8_t asid = code[pc++];
+                uint8_t bsid = code[pc++];
+                switch (sub) {
+                    case 0U:
+                        if (asid < UCAT_MAX_STR_VARS && bsid < UCAT_MAX_STR_VARS) {
+                            vm_cstr_copy(vm->str_vars[asid], UCAT_STR_VAR_LEN, vm->str_vars[bsid]);
+                        }
+                        break;
+                    case 1U: {
+                        const char *src = (bsid < UCAT_MAX_STR_VARS) ? vm->str_vars[bsid] : vm->fmt_buf;
+                        if (asid < UCAT_MAX_STR_VARS) vm_cstr_cat(vm->str_vars[asid], UCAT_STR_VAR_LEN, src);
+                        VM_PUSH((asid < UCAT_MAX_STR_VARS) ? (ucat_num_t)strlen(vm->str_vars[asid]) : 0.0f);
+                        break;
+                    }
+                    case 2U:
+                        VM_PUSH((asid < UCAT_MAX_STR_VARS) ? (ucat_num_t)strlen(vm->str_vars[asid]) : 0.0f);
+                        break;
+                    case 3U: {
+                        ucat_num_t cntf, startf;
+                        VM_POP(cntf); VM_POP(startf);
+                        int32_t st = (int32_t)startf, ct = (int32_t)cntf;
+                        if (asid < UCAT_MAX_STR_VARS && bsid < UCAT_MAX_STR_VARS) {
+                            size_t sl = strlen(vm->str_vars[bsid]);
+                            if (st < 0) st = 0;
+                            if ((size_t)st >= sl || ct <= 0) {
+                                vm->str_vars[asid][0] = '\0';
+                            } else {
+                                size_t ncpy = sl - (size_t)st;
+                                if ((size_t)ct < ncpy) ncpy = (size_t)ct;
+                                if (ncpy >= UCAT_STR_VAR_LEN) ncpy = UCAT_STR_VAR_LEN - 1U;
+                                memmove(vm->str_vars[asid], vm->str_vars[bsid] + st, ncpy);
+                                vm->str_vars[asid][ncpy] = '\0';
+                            }
+                            VM_PUSH((ucat_num_t)strlen(vm->str_vars[asid]));
+                        } else {
+                            VM_PUSH(0.0f);
+                        }
+                        break;
+                    }
+                    case 4U: {
+                        const char *hay = (asid < UCAT_MAX_STR_VARS) ? vm->str_vars[asid] : "";
+                        const char *ndl = (bsid < UCAT_MAX_STR_VARS) ? vm->str_vars[bsid] : vm->fmt_buf;
+                        const char *hit = strstr(hay, ndl);
+                        VM_PUSH(hit ? (ucat_num_t)(size_t)(hit - hay) : -1.0f);
+                        break;
+                    }
+                    case 5U: {
+                        const char *sa = (asid < UCAT_MAX_STR_VARS) ? vm->str_vars[asid] : "";
+                        const char *sb = (bsid < UCAT_MAX_STR_VARS) ? vm->str_vars[bsid] : vm->fmt_buf;
+                        int cmp = strcmp(sa, sb);
+                        VM_PUSH((cmp < 0) ? -1.0f : ((cmp > 0) ? 1.0f : 0.0f));
+                        break;
+                    }
+                    case 6U: {
+                        ucat_num_t cf;
+                        VM_POP(cf);
+                        if (asid < UCAT_MAX_STR_VARS) {
+                            vm->str_vars[asid][0] = (char)(uint8_t)(int32_t)cf;
+                            vm->str_vars[asid][1] = '\0';
+                        }
+                        VM_PUSH(1.0f);
+                        break;
+                    }
+                    case 7U: {
+                        ucat_num_t idxf;
+                        VM_POP(idxf);
+                        int32_t idx = (int32_t)idxf;
+                        if (asid < UCAT_MAX_STR_VARS && idx >= 0 && (size_t)idx < strlen(vm->str_vars[asid])) {
+                            VM_PUSH((ucat_num_t)(uint8_t)vm->str_vars[asid][idx]);
+                        } else {
+                            VM_PUSH(-1.0f);
+                        }
+                        break;
+                    }
+                    case 8U: {
+                        ucat_num_t vf;
+                        VM_POP(vf);
+                        if (asid < UCAT_MAX_STR_VARS) vm_fmt_num(vf, vm->str_vars[asid], UCAT_STR_VAR_LEN);
+                        VM_PUSH((asid < UCAT_MAX_STR_VARS) ? (ucat_num_t)strlen(vm->str_vars[asid]) : 0.0f);
+                        break;
+                    }
+                    case 9U:
+                        VM_PUSH((asid < UCAT_MAX_STR_VARS) ? vm_parse_num(vm->str_vars[asid]) : 0.0f);
+                        break;
+                    case 10U:
+                        if (asid < UCAT_MAX_STR_VARS && hal && hal->print_str) {
+                            hal->print_str(vm->user_ctx, vm->str_vars[asid]);
+                        }
+                        break;
+                    case 11U: {
+                        int32_t wx = vm->text_x, wy = vm->text_y;
+                        if (bsid) {
+                            ucat_num_t yf, xf;
+                            VM_POP(yf); VM_POP(xf);
+                            wx = (int32_t)xf; wy = (int32_t)yf;
+                        }
+                        if (asid < UCAT_MAX_STR_VARS) fb_draw_text(vm, wx, wy, vm->str_vars[asid], bsid ? 0U : 1U);
+                        break;
+                    }
+                    case 12U:
+                    case 13U: {
+                        if (sub == 13U && hal && hal->print_str) {
+                            const char *prm = (bsid < UCAT_MAX_STR_VARS) ? vm->str_vars[bsid] : vm->fmt_buf;
+                            hal->print_str(vm->user_ctx, prm);
+                        }
+                        if (asid < UCAT_MAX_STR_VARS) {
+                            if (vm->input_q_count > 0U) {
+                                vm_cstr_copy(vm->str_vars[asid], UCAT_STR_VAR_LEN, vm->input_queue[0]);
+                                uint8_t qi;
+                                for (qi = 1U; qi < vm->input_q_count; qi++) {
+                                    vm_cstr_copy(vm->input_queue[qi - 1U], UCAT_STR_VAR_LEN, vm->input_queue[qi]);
+                                }
+                                vm->input_q_count--;
+                            } else {
+#ifndef UCAT_NO_STDIO
+                                if (fgets(vm->str_vars[asid], UCAT_STR_VAR_LEN, stdin) != NULL) {
+                                    size_t sl = strlen(vm->str_vars[asid]);
+                                    while (sl > 0U && (vm->str_vars[asid][sl - 1U] == '\n' || vm->str_vars[asid][sl - 1U] == '\r')) {
+                                        vm->str_vars[asid][--sl] = '\0';
+                                    }
+                                } else {
+                                    vm->str_vars[asid][0] = '\0';
+                                }
+#else
+                                vm->str_vars[asid][0] = '\0';
+#endif
+                            }
+                            VM_PUSH((ucat_num_t)strlen(vm->str_vars[asid]));
+                        } else {
+                            VM_PUSH(0.0f);
+                        }
+                        break;
+                    }
+                    default:
+                        break;
+                }
+                break;
+            }
+
+            case OP_FMT: {
+                uint8_t sub  = code[pc++];
+                uint8_t arg  = code[pc++];
+                uint16_t soff = uc_read_u16(code + pc);
+                pc = (uint16_t)(pc + 2U);
+                switch (sub) {
+                    case 0U: vm->fmt_buf[0] = '\0'; break;
+                    case 1U: vm_cstr_cat(vm->fmt_buf, UCAT_STR_VAR_LEN, prog->strings + soff); break;
+                    case 2U: {
+                        ucat_num_t v;
+                        VM_POP(v);
+                        char nbuf[24];
+                        vm_fmt_num(v, nbuf, sizeof(nbuf));
+                        vm_cstr_cat(vm->fmt_buf, UCAT_STR_VAR_LEN, nbuf);
+                        break;
+                    }
+                    case 3U:
+                        if (arg < UCAT_MAX_STR_VARS) vm_cstr_cat(vm->fmt_buf, UCAT_STR_VAR_LEN, vm->str_vars[arg]);
+                        break;
+                    case 4U:
+                        if (hal && hal->print_str) hal->print_str(vm->user_ctx, vm->fmt_buf);
+                        break;
+                    case 5U: {
+                        int32_t wx = vm->text_x, wy = vm->text_y;
+                        if (arg) {
+                            ucat_num_t yf, xf;
+                            VM_POP(yf); VM_POP(xf);
+                            wx = (int32_t)xf; wy = (int32_t)yf;
+                        }
+                        fb_draw_text(vm, wx, wy, vm->fmt_buf, arg ? 0U : 1U);
+                        break;
+                    }
+                    case 6U:
+                        if (arg < UCAT_MAX_STR_VARS) vm_cstr_copy(vm->str_vars[arg], UCAT_STR_VAR_LEN, vm->fmt_buf);
+                        VM_PUSH((ucat_num_t)strlen(vm->fmt_buf));
+                        break;
+                    default:
+                        break;
+                }
+                break;
+            }
+
+            case OP_ARY_UTIL: {
+                uint8_t sub  = code[pc++];
+                uint8_t aid0 = code[pc++];
+                uint8_t aid1 = code[pc++];
+                if (aid0 >= prog->array_count) {
+                    if (sub == 3U) VM_PUSH(-1.0f); else VM_PUSH(0.0f);
+                    break;
+                }
+                const ucat_array_info_t *a0 = &prog->arrays[aid0];
+                if (sub == 0U) {
+                    ucat_num_t val; VM_POP(val);
+                    uint16_t i;
+                    for (i = 0U; i < a0->size; i++) vm->ary_pool[a0->base + i] = val;
+                    VM_PUSH((ucat_num_t)a0->size);
+                } else if (sub == 1U) {
+                    ucat_num_t cntf; VM_POP(cntf);
+                    if (aid1 >= prog->array_count) { VM_PUSH(0.0f); break; }
+                    const ucat_array_info_t *a1 = &prog->arrays[aid1];
+                    int32_t cnt = (int32_t)cntf;
+                    uint16_t lim = (cnt <= 0) ? 0U : (uint16_t)cnt;
+                    if (lim > a0->size) lim = a0->size;
+                    if (lim > a1->size) lim = a1->size;
+                    if (lim > 0U) memmove(vm->ary_pool + a0->base, vm->ary_pool + a1->base, (size_t)lim * sizeof(ucat_num_t));
+                    VM_PUSH((ucat_num_t)lim);
+                } else if (sub == 2U) {
+                    VM_PUSH((ucat_num_t)a0->size);
+                } else if (sub == 3U) {
+                    ucat_num_t val; VM_POP(val);
+                    int32_t hit = -1;
+                    uint16_t i;
+                    for (i = 0U; i < a0->size; i++) {
+                        if (vm->ary_pool[a0->base + i] == val) { hit = (int32_t)i; break; }
+                    }
+                    VM_PUSH((ucat_num_t)hit);
+                } else if (sub == 4U) {
+                    uint16_t i;
+                    for (i = 1U; i < a0->size; i++) {
+                        ucat_num_t key = vm->ary_pool[a0->base + i];
+                        int32_t j = (int32_t)i - 1;
+                        while (j >= 0 && vm->ary_pool[a0->base + (uint32_t)j] > key) {
+                            vm->ary_pool[a0->base + (uint32_t)j + 1U] = vm->ary_pool[a0->base + (uint32_t)j];
+                            j--;
+                        }
+                        vm->ary_pool[a0->base + (uint32_t)(j + 1)] = key;
+                    }
+                    VM_PUSH((ucat_num_t)a0->size);
+                }
+                break;
+            }
+
+            case OP_TRY_BEGIN: {
+                uint16_t catch_pc = uc_read_u16(code + pc);
+                pc = (uint16_t)(pc + 2U);
+                if (vm->try_depth >= UCAT_TRY_STACK_SIZE) {
+                    err = UCAT_ERR_CALL_OVERFLOW;
+                    goto vm_exit;
+                }
+                ucat_try_frame_t *tf = &vm->try_stack[vm->try_depth++];
+                tf->catch_pc = catch_pc;
+                tf->sp       = (uint16_t)sp;
+                tf->csp      = (uint16_t)csp;
+                break;
+            }
+
+            case OP_TRY_END:
+                if (vm->try_depth > 0U) vm->try_depth--;
+                break;
+
+            case OP_SYS_IO: {
+                uint8_t sub  = code[pc++];
+                uint8_t arg0 = code[pc++];
+                uint8_t arg1 = code[pc++];
+                unsigned int tmp_sp = sp;
+                ucat_num_t res = vm_exec_sys_io(vm, prog, sub, arg0, arg1, stack, &tmp_sp, &err);
+                sp = tmp_sp;
+                if (err != UCAT_OK) goto vm_exit;
+                VM_PUSH(res);
                 break;
             }
 
@@ -5874,6 +8734,16 @@ ucat_err_t ucat_vm_run(ucat_vm_t *vm, uint32_t max_steps) {
     }
 
 vm_exit:
+    if (err != UCAT_OK && vm->try_depth > 0U && sp < UCAT_STACK_SIZE) {
+        ucat_try_frame_t tf = vm->try_stack[--vm->try_depth];
+        sp  = tf.sp;
+        csp = tf.csp;
+        pc  = tf.catch_pc;
+        stack[sp++] = (ucat_num_t)err;
+        err = UCAT_OK;
+        vm->halted = 0U;
+        goto vm_loop_top;
+    }
     vm->regs[UCAT_REG_N] = reg_n;
     vm->regs[UCAT_REG_X] = reg_x;
     vm->regs[UCAT_REG_Y] = reg_y;
@@ -5913,6 +8783,7 @@ const char *ucat_err_str(ucat_err_t err) {
         case UCAT_ERR_CLEARED_FUNC:    return "Attempted jump to CR()-cleared function block";
         case UCAT_ERR_STEP_LIMIT:      return "VM execution step budget reached";
         case UCAT_ERR_INVALID_PROGRAM: return "Invalid or uncompiled program";
+        case UCAT_ERR_IO:              return "Runtime I/O or user-thrown error";
         default:                       return "Unknown error";
     }
 }

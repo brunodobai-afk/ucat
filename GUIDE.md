@@ -39,14 +39,7 @@ python ucat_game_studio.py  # Dedicated PC Game Studio
 > 1. Click **More info**
 > 2. Click **Run anyway**
 >
-> You can also verify the file's SHA-256 hash against the digest listed on the GitHub Release page, or run directly from inspectable Python source below.
-
-### Option B: Run from Source (Windows / macOS / Linux)
-Requires **Python 3.10+**:
-```powershell
-pip install pillow numpy
-python ucat_studio.py
-```
+> You can also verify the file's SHA-256 hash against the digest listed on the GitHub Release page, or run directly from inspectable Python source above.
 
 ### Keyboard Shortcuts in UCAT Studio
 | Shortcut / Action | What it does |
@@ -88,6 +81,13 @@ In UCAT, `#` is **never** a comment (comments use `_..._`). `#` is exclusively t
 | **`#tilemap(...)` / `#sprite2d(...)`** | Fast 2D scrolling tilemap & flipped/scaled sprite blitter | `#tilemap(lvl, 0, cx, 0, 16, 0)` |
 | **`#mml("...")`** | Polyphonic MML chiptune music track (`;` voices) | `#mml("t146 o4 c e g ; o2 c")` |
 | **`#net(...)` / `#ser(...)`** | Non-blocking UDP socket (`#wlan`) or UART packet I/O into `#ARY` | `#net(1, pkt, 4, 17777)` |
+| **`#STR(s)` / `#STRUCT` / `#ENUM` / `#loc`** | Strings (`16x128B`), record fields (`as T`), enums, function locals | `#STR(s) = "X={X}"` / `#loc(t)` |
+| **`#define` / `#if` / `#elif` / `#else` / `#endif`** | Conditional compilation and flag defines | `#if TI83 ... #else ... #endif` |
+| **`#every(ms, fn)` / `#stoptimer(fn)` / `#dt`** | Repeating millisecond interval timers + frame delta ms | `#every(1000, tick)` / `#dt` |
+| **`#fopen` / `#fread` / `#fwrite` / `#fclose`** | Host file or TI `"appvar:..."` persistent storage | `#fopen(0, "appvar:save", "w")` |
+| **`#pack8/16/32` / `#unpack8/16/32`** | Pack/unpack compact binary integers inside arrays | `#pack16(pkt, 0, X)` |
+| **`#tcp` / `#http` / `#json` / `#throw`** | TCP sockets, HTTP fetch, JSON field read, `TRY`/`CATCH` throw | `#json(cfg, "mode", dst)` |
+| **`#clock(part)` / `#argc` / `#argv`** | Wall-clock date/time (`0..6`) and CLI argument access | `#clock(0)` |
 | **`#De(alias, expr)`** | Compile-time macro alias (0 bytes runtime RAM) | `#De(px, state[0])` |
 | **`#IUCAT0` / `#IUCAT1`** | Hardware interrupt vector 0 or 1 | `#IUCAT0 ... @end` |
 | **`O(#command)`** | Hardware bridge call (`switch` hook in C VM) | `O(#gpio)` or `O(#wlan)` |
@@ -253,8 +253,9 @@ IUC(Clear)   E  J(restart)
 
 ### 3.5 Timing, Keyboard Input & Hardware Interrupts
 
-- **`UCW(ms)`** — *Until Clock Wait.* Sleeps `ms` milliseconds while slicing into `<= 10 ms` intervals so pending `UWC` timers and `#IUCAT0`/`#IUCAT1` interrupts fire promptly.
-- **`UWC(ms) E J(name)`** — *Until Wait Clock.* Schedules a non-blocking timer that calls `@name` (if subroutine) or jumps to `@name` (if label) after `ms` milliseconds (`UCAT_MAX_TIMERS = 8`).
+- **`UCW(ms)`** — *Until Clock Wait.* Sleeps `ms` milliseconds while slicing into `<= 10 ms` intervals so pending `UWC` / `#every` timers and `#IUCAT0`/`#IUCAT1` interrupts fire promptly.
+- **`UWC(ms) E J(name)`** — *Until Wait Clock.* Non-blocking one-shot timer: schedules a call to `@name` (if subroutine) or jump to `@name` (if label) after `ms` milliseconds (`UCAT_MAX_TIMERS = 8`) and **immediately continues** running subsequent instructions. Services timers cleanly between instructions (`sp == 0`), across `UCW`/`U` frame flushes, and across Native x64 Silicon loops without freezing. Note: keep `E` or `F` between `UWC(ms)` and `J(name)`.
+- **`#every(ms, name)` / `#stoptimer(name)`** — Starts or stops a repeating non-blocking interval timer calling `@name` every `ms` milliseconds. `#dt` returns milliseconds elapsed since the previous `U` flush.
 - **`IUC(Key)`** — Evaluates to `1.0` if `Key` is currently held or latched since last check, else `0.0`:
   - **Named keys:** `Up`, `Down`, `Left`, `Right`, `Enter` (`Return`), `Space`, `Esc` (`Escape`), `Back` (`Backspace`), `Clear`, `2nd`, `Alpha`, `Mode`, `Del` (`Delete`), `Shift`, `Ctrl` (`Control`), `Alt`, `Tab`, `Caps` (`CapsLock`), `Ins` (`Insert`), `Home`, `End`, `PgUp` (`PageUp`), `PgDn` (`PageDown`), `Click` (`MouseLeft`), `RClick` (`MouseRight`), `Any` (triggers if *any* key is pressed!), `F1`..`F12`
   - **Punctuation & Alphanumeric:** `A`–`Z`, `0`–`9`, symbols (`Plus`, `Minus`, `Comma`, `Period`, `Slash`, `Equal`, `Semi`, or single chars `+`, `-`, etc.)
@@ -289,18 +290,24 @@ Pass 1 parses syntax, collects all `#ARY`, `#De`, `@name`/`@end`, validates bala
 
 | Constant | Default | Meaning |
 | --- | --- | --- |
-| `UCAT_MAX_CODE_SIZE` | `8192` bytes | Maximum compiled bytecode buffer |
-| `UCAT_MAX_STRINGS_SIZE` | `2048` bytes | String pool for `#screen E(...)` and `O(#...)` (`1024` on TI DOOM build) |
-| `UCAT_MAX_LABELS` | `128` | Max `@labels` / subroutines |
+| `UCAT_MAX_CODE_SIZE` | `32768` bytes | Maximum compiled bytecode buffer |
+| `UCAT_MAX_STRINGS_SIZE` | `8192` bytes | String pool (`1024` on TI DOOM build) |
+| `UCAT_MAX_LABELS` | `250` | Max `@labels` / subroutines |
 | `UCAT_MAX_NAME_LEN` | `24` chars | Max identifier length |
-| `UCAT_MAX_ARRAYS` | `24` | Max `#ARY` declarations |
-| `UCAT_MAX_ARRAY_POOL` | `2048` floats | Total array pool elements (`1024` on TI DOOM build) |
-| `UCAT_MAX_INIT_DATA` | `2048` items | Compile-time `#DATA` ROM table pool (shared size limit) |
-| `UCAT_MAX_FUNC_ARGS` | `8` args | Maximum parameters on `@fn(a, b, ...)` subroutines |
-| `UCAT_MAX_ALIASES` | `64` | Max `#De` compile-time macros |
+| `UCAT_MAX_ARRAYS` | `48` | Max `#ARY` declarations |
+| `UCAT_MAX_ARRAY_POOL` | `16384` floats | Total array pool elements (`1024` on TI DOOM build) |
+| `UCAT_MAX_INIT_DATA` | `16384` items | Compile-time `#DATA` ROM table pool |
+| `UCAT_MAX_FUNC_ARGS` | `8` args | Maximum formal parameters on `@fn(a, b, ...)` subroutines |
+| `UCAT_MAX_FRAME_LOCALS` | `12` slots | Frame params + `#loc(...)` locals (`384` total across 32 frames) |
+| `UCAT_MAX_ALIASES` | `128` | Max `#De` compile-time macros |
 | `UCAT_STACK_SIZE` | `64` items | Operand evaluation stack depth |
-| `UCAT_CALL_STACK_SIZE` | `32` frames | Subroutine/ISR call depth (`UCAT_MAX_LOCAL_SLOTS = 256`) |
-| `UCAT_MAX_TIMERS` | `8` | Simultaneous `UWC` timers |
+| `UCAT_CALL_STACK_SIZE` | `32` frames | Subroutine/ISR call depth |
+| `UCAT_MAX_TIMERS` | `8` | Simultaneous `UWC` / `#every` timers |
+| `UCAT_MAX_STR_VARS` | `16` x `128` B | `#STR` string variables (`UCAT_STR_VAR_LEN = 128`) |
+| `UCAT_MAX_FILES` | `4` handles | Concurrent `#fopen` file / `"appvar:"` streams |
+| `UCAT_TRY_STACK_SIZE` | `8` levels | Nested `TRY(...) CATCH(err)(...)` blocks |
+| `UCAT_MAX_STRUCTS` | `16` x `16` fields | `#STRUCT` types and fields |
+| `UCAT_MAX_DEFINES` | `32` | Preprocessor `#define` symbols |
 | `UCAT_MAX_NESTING` | `16` | Max nested blocks/expressions |
 
 ### 3.8 UCAT v6 Features (`#fixed`, `@fn(args)`, `#DATA`, 2D Tilemaps/Sprites, `#mml`, `#net`/`#ser`)
@@ -313,6 +320,17 @@ UCAT v6 adds six high-leverage features built for fast TI-83 CE/ESP32 execution 
 - **2D Tilemap & Flipped Sprite Blitters:** `#tilemap(map_ary, tileset, cam_x, cam_y, tile_sz, flags)` scrolls large 2D levels and `#sprite2d(sheet, spr_id, sx, sy, size_px, flags)` blits sprites with horizontal/vertical flip flags (`1=HFlip`, `2=VFlip`).
 - **Polyphonic MML Chiptune Sequencer:** `#mml("t146 @0 l8 o4 c e g ; @2 l4 o2 c g")` synthesizes multi-voice chiptunes in-source without external audio files (`#mml("")` stops).
 - **Hardware Comm & UDP Packet Buffers:** `#net(op, ary, len_or_port, ch)` (`op`: `0=bind`, `1=send`, `2=recv`, `3=close`) and `#ser(op, ary, len_or_baud, ch)` transfer binary/float slices directly between UCAT arrays and UDP/UART sockets.
+
+### 3.9 UCAT v7 Features (Complete Structured Language + Systems Upgrade)
+
+UCAT v7 completes the language across control flow, math, strings, data structures, storage, networking, error handling, and non-blocking timers while keeping `W`/`A`/`M`/`R` expression syntax clean (see [`examples/v7_showcase.ucat`](examples/v7_showcase.ucat)):
+
+- **Rich Control Flow & Value Returns:** `If(...) Elf(...) Els(...)` (and `Elif`/`Else`), `For(v, start, end[, step])(...)` (with `N`/`X`/`Y`/`Z` or `#loc` counter), `RUL(cond)(...)` (Repeat-Until Loop), `Brk` / `Cnt`, `Swt(expr)( Cas(val)(...) Def(...) )`, and `Ret(expr)` (allowing `J(fn(args))` directly inside expressions).
+- **Bitwise & Extended Math:** `AND`, `OR`, `NOR`, `XOR`, `SHL`, `SHR`, `BNT`, `NOT`, plus `Pw(b,e)`, `As`, `Ac`, `At`, `At2(y,x)`, `Ln`, `Lg`, `Ex`, `RND`, `CEL`, `SGN`, `MIN(a,b)`, `MAX(a,b)`, `CLP(x,lo,hi)`, and `LRP(a,b,t)`.
+- **Strings, Formatting & Console Input:** `#STR(s) [= "val"]`, `{expr}` string interpolation inside `#screen E(...)`, `#w(...)`, and `FMT(dst, "...")`, plus `STRCAT`, `STRLEN`, `SUBSTR`, `STRFIND`, `STRCMP`, `CHR`, `ORD`, `TOSTR`, `TONUM`, and `INPUT(str[, prompt])`.
+- **Structs, Enums, Local Scratch & Array Ops:** `#STRUCT(Type) { f0, f1 }` used via `#ARY(objs) X=V(8) as Type` (`objs[i].f0`), `#ENUM(E) { A, B = 10 }` (`A` or `E.A`), `#loc(a, b)` inside subroutines, and fast array utilities `FILL(a, v)`, `COPY(dst, src, n)`, `LENGTH(a)`, `FIND(a, v)`, `SORT(a)`.
+- **Preprocessor Directives:** `#define FLAG [val]`, `#undef FLAG`, `#if`, `#ifdef`, `#ifndef`, `#elif`, `#else`, `#endif` for clean calculator/ESP32/PC multi-target code.
+- **File / AppVar Storage, Binary Packing, Network, Errors & Timers:** `#fopen`/`#fread`/`#fwrite`/`#fclose`/`#fexists`/`#fdelete` (supporting real host files and `"appvar:name"` virtual TI AppVars), `#pack8`/`#pack16`/`#pack32` & `#unpack*`, `#tcp`/`#http`/`#json`, `TRY( ... ) CATCH(Z)( ... )` + `#throw(code)`, `#every(ms, fn)`/`#stoptimer(fn)`, `#dt`, `#clock(0..6)`, `#argc`, and `#argv(i)`.
 
 ---
 

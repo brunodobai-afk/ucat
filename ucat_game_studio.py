@@ -305,7 +305,7 @@ class UcatGameStudioApp:
         tcol.pack(side=tk.LEFT)
         tk.Label(tcol, text="UCAT GAME STUDIO", fg="#38bdf8", bg="#070a0f", font=("Consolas", 14, "bold")).pack(anchor="w")
         tk.Label(
-            tcol, text="Native x64 Silicon Engine (Zero VM) · v6 Tilemap & MML · True-RGB Color · Synth SFX/Music",
+            tcol, text="Native x64 Silicon Engine (Zero VM) · v7 Language + UWC · Tilemap & MML · True-RGB Color",
             fg="#7d8590", bg="#070a0f", font=("Segoe UI", 9),
         ).pack(anchor="w")
 
@@ -355,6 +355,7 @@ class UcatGameStudioApp:
             tpl_menu.add_command(label=tname, command=lambda n=tname: self.load_template(n))
         tpl_menu.add_separator()
         for label, fname in (
+            ("UCAT v7 Showcase (Structs/Timers/FMT/TRY)", "v7_showcase.ucat"),
             ("Pixel Cat 2D Platformer (v6 Tilemap + MML)", "platformer_v6.ucat"),
             ("Spooky's Mansion (Horror HD)", "spooky_mansion.ucat"),
             ("DOOM E1M1 HD", "doom_ti83ce.ucat"),
@@ -673,7 +674,7 @@ class UcatGameStudioApp:
             self.editor.tag_remove(tag, "1.0", tk.END)
         rules = [
             ("syn_loop", r"\(\(|\)\)"),
-            ("syn_dir", r"#(?:ARY|DATA|De|screenti83|screenpc|screen|IUCAT0|IUCAT1|w|cls|rgb|color|rect|box|line|circle|disc|tilemap|sprite2d|mml|net|ser|sfx|beep|tone|mus|fixed|qmul|qdiv|imul|idiv|rand|time|mousex|mousey|lastkey|halt|stop|wait|pack|fog|scare)\b"),
+            ("syn_dir", studio.UcatStudioApp.SYNTAX_DIR),
             ("syn_sys", r"#[A-Za-z_][A-Za-z0-9_]*"),
             ("syn_label", r"@(?:end|[A-Za-z][A-Za-z0-9_]*)\b"),
             ("syn_reg", r"\b[NXYZ]\b"),
@@ -853,11 +854,13 @@ class UcatGameStudioApp:
         self.prog = prog
         if ucat_silicon.is_native_silicon_supported():
             self.vm = ucat_silicon.NativeSiliconRunner(prog, hd_mode=use_hd, no_sleep=True)
+            self.vm.host.input_prompt_fn = studio.make_tk_input_prompt(self.root)
             self.status_var.set(
                 f"NATIVE x64 (0 VM, {self.vm.native_code_bytes} B) | Code: {len(prog.code)} B | Pool: {prog.array_pool_used} floats"
             )
         else:
             self.vm = ucat.UcatVM(prog, hd_mode=use_hd)
+            self.vm.input_prompt_fn = studio.make_tk_input_prompt(self.root)
         self.log_cursor = 0
         self.sys_cursor = 0
         self.console_txt.configure(state=self.tk.NORMAL)
@@ -953,6 +956,10 @@ def main() -> int:
         for tname, tsrc in GAME_TEMPLATES.items():
             rep = studio.verify_ucat_program(tsrc)
             assert rep.ok and rep.prog is not None, f"Template {tname} failed: {rep.error}"
+        v7_p = os.path.join(EXAMPLES_DIR, "v7_showcase.ucat")
+        if os.path.exists(v7_p):
+            v7_rep = studio.verify_ucat_program(open(v7_p, encoding="utf-8").read())
+            assert v7_rep.ok and v7_rep.stats.get("warnings", 0) == 0, v7_rep.findings
         root = tk.Tk()
         root.withdraw()
         app = UcatGameStudioApp(root)

@@ -76,10 +76,42 @@ extern "C" {
 #define UCAT_MAX_FUNC_ARGS 8U
 #endif
 
-#define UCAT_MAX_LOCAL_SLOTS ((uint32_t)UCAT_CALL_STACK_SIZE * (uint32_t)UCAT_MAX_FUNC_ARGS)
+#ifndef UCAT_MAX_FRAME_LOCALS
+#define UCAT_MAX_FRAME_LOCALS 12U
+#endif
+
+#define UCAT_MAX_LOCAL_SLOTS ((uint32_t)UCAT_CALL_STACK_SIZE * (uint32_t)UCAT_MAX_FRAME_LOCALS)
 
 #ifndef UCAT_MAX_INIT_DATA
 #define UCAT_MAX_INIT_DATA UCAT_MAX_ARRAY_POOL
+#endif
+
+#ifndef UCAT_MAX_STR_VARS
+#define UCAT_MAX_STR_VARS 16U
+#endif
+
+#ifndef UCAT_STR_VAR_LEN
+#define UCAT_STR_VAR_LEN 128U
+#endif
+
+#ifndef UCAT_MAX_FILES
+#define UCAT_MAX_FILES 4U
+#endif
+
+#ifndef UCAT_TRY_STACK_SIZE
+#define UCAT_TRY_STACK_SIZE 8U
+#endif
+
+#ifndef UCAT_MAX_STRUCTS
+#define UCAT_MAX_STRUCTS 16U
+#endif
+
+#ifndef UCAT_MAX_STRUCT_FIELDS
+#define UCAT_MAX_STRUCT_FIELDS 16U
+#endif
+
+#ifndef UCAT_MAX_DEFINES
+#define UCAT_MAX_DEFINES 32U
 #endif
 
 #ifndef UCAT_DISP_W
@@ -233,7 +265,22 @@ typedef enum ucat_opcode {
     OP_TILEMAP       = 0x57, /* [uint8_t map_id, uint8_t tiles_id]: 2D scrolling tilemap */
     OP_SPRITE2D      = 0x58, /* [uint8_t sheet_id]: 2D flipped/scaled sprite blitter */
     OP_MML           = 0x59, /* [uint16_t str_off]: MML music tracker string */
-    OP_COMM_BUF      = 0x5A  /* [uint8_t bus, uint8_t ary_id]: #net / #ser buffer IO */
+    OP_COMM_BUF      = 0x5A, /* [uint8_t bus, uint8_t ary_id]: #net / #ser buffer IO */
+
+    /* UCAT v7 Complete Language Extensions */
+    OP_DUP           = 0x5B, /* [a] -> [a, a] Duplicate top of stack */
+    OP_RET_VAL       = 0x5C, /* [val] -> [] Store return value and return from subroutine */
+    OP_PUSH_RET      = 0x5D, /* [] -> [vm->ret_val] Push return value after J(fn()) */
+    OP_NOT           = 0x5E, /* [a] -> [(a == 0) ? 1 : 0] Logical NOT */
+    OP_BITWISE       = 0x5F, /* [uint8_t sub]: 0=AND 1=OR 2=NOR 3=XOR 4=SHL 5=SHR 6=BNT */
+    OP_MATH_EXT      = 0x60, /* [uint8_t sub]: Pw As Ac At At2 Ln Lg Ex RND CEL SGN MIN MAX CLP LRP */
+    OP_STR_LIT       = 0x61, /* [uint8_t mode, uint8_t sid, uint16_t str_off]: string literal ops */
+    OP_STR_OP        = 0x62, /* [uint8_t sub, uint8_t a_sid, uint8_t b_sid]: string operations */
+    OP_FMT           = 0x63, /* [uint8_t sub, uint8_t arg, uint16_t str_off]: formatted text/screen */
+    OP_ARY_UTIL      = 0x64, /* [uint8_t sub, uint8_t ary0, uint8_t ary1]: FILL COPY LENGTH FIND SORT */
+    OP_TRY_BEGIN     = 0x65, /* [uint16_t catch_pc]: Push TRY/CATCH trap frame */
+    OP_TRY_END       = 0x66, /* Pop TRY/CATCH trap frame cleanly */
+    OP_SYS_IO        = 0x67  /* [uint8_t sub, uint8_t arg0, uint8_t arg1]: Files/Pack/TCP/HTTP/JSON/Timer/Clock/CLI/Throw */
 } ucat_opcode_t;
 
 /* --------------------------------------------------------------------------
@@ -329,7 +376,8 @@ typedef enum ucat_err {
     UCAT_ERR_ARRAY_OOB,
     UCAT_ERR_CLEARED_FUNC,
     UCAT_ERR_STEP_LIMIT,
-    UCAT_ERR_INVALID_PROGRAM
+    UCAT_ERR_INVALID_PROGRAM,
+    UCAT_ERR_IO
 } ucat_err_t;
 
 /* --------------------------------------------------------------------------
@@ -354,6 +402,7 @@ typedef enum ucat_tok_type {
     TOK_MINUS,        /* '-' unary */
     TOK_HASH,
     TOK_AT,
+    TOK_DOT,
 
     /* Math & Logic Keywords */
     TOK_KW_V,
@@ -376,6 +425,57 @@ typedef enum ucat_tok_type {
     TOK_KW_AN,        /* An (Logical AND) */
     TOK_KW_OR,        /* Or (Logical OR) */
     TOK_KW_IF,        /* If (Conditional branch) */
+    TOK_KW_ELS,       /* Els (Else branch) */
+    TOK_KW_ELF,       /* Elf (Else-If branch) */
+    TOK_KW_RUL,       /* RUL (Repeat Until Loop) */
+    TOK_KW_FOR,       /* For (Counted loop) */
+    TOK_KW_BRK,       /* Brk (Loop/switch break) */
+    TOK_KW_CNT,       /* Cnt (Loop continue) */
+    TOK_KW_SWT,       /* Swt (Switch) */
+    TOK_KW_CAS,       /* Cas (Case) */
+    TOK_KW_DEF,       /* Def (Default) */
+    TOK_KW_RET,       /* Ret (Return value) */
+    TOK_KW_NOT,       /* NOT (Logical NOT) */
+    TOK_KW_BIT_AND,   /* AND (Bitwise AND) */
+    TOK_KW_BIT_OR,    /* OR  (Bitwise OR) */
+    TOK_KW_BIT_NOR,   /* NOR (Bitwise NOR) */
+    TOK_KW_BIT_XOR,   /* XOR (Bitwise XOR) */
+    TOK_KW_SHL,       /* SHL (Shift left) */
+    TOK_KW_SHR,       /* SHR (Shift right) */
+    TOK_KW_BNT,       /* BNT (Bitwise NOT) */
+    TOK_KW_PW,        /* Pw  (pow) */
+    TOK_KW_AS,        /* As  (asin) */
+    TOK_KW_AC,        /* Ac  (acos) */
+    TOK_KW_AT,        /* At  (atan) */
+    TOK_KW_AT2,       /* At2 (atan2) */
+    TOK_KW_LN,        /* Ln  (log) */
+    TOK_KW_LG,        /* Lg  (log10) */
+    TOK_KW_EX,        /* Ex  (exp) */
+    TOK_KW_RND,       /* RND (round) */
+    TOK_KW_CEL,       /* CEL (ceil) */
+    TOK_KW_SGN,       /* SGN (sign) */
+    TOK_KW_MIN,       /* MIN (min) */
+    TOK_KW_MAX,       /* MAX (max) */
+    TOK_KW_CLP,       /* CLP (clamp) */
+    TOK_KW_LRP,       /* LRP (lerp) */
+    TOK_KW_TRY,       /* TRY */
+    TOK_KW_CATCH,     /* CATCH */
+    TOK_KW_STRCAT,    /* STRCAT */
+    TOK_KW_STRLEN,    /* STRLEN */
+    TOK_KW_SUBSTR,    /* SUBSTR */
+    TOK_KW_STRFIND,   /* STRFIND */
+    TOK_KW_STRCMP,    /* STRCMP */
+    TOK_KW_CHR,       /* CHR */
+    TOK_KW_ORD,       /* ORD */
+    TOK_KW_TOSTR,     /* TOSTR */
+    TOK_KW_TONUM,     /* TONUM */
+    TOK_KW_FMT,       /* FMT */
+    TOK_KW_INPUT,     /* INPUT */
+    TOK_KW_FILL,      /* FILL */
+    TOK_KW_COPY,      /* COPY */
+    TOK_KW_LENGTH,    /* LENGTH */
+    TOK_KW_FIND,      /* FIND */
+    TOK_KW_SORT,      /* SORT */
 
     /* Memory, Graphics, Timing, Flow, Syscall */
     TOK_KW_CRA,
@@ -438,6 +538,32 @@ typedef enum ucat_tok_type {
     TOK_DIR_MML,         /* #mml */
     TOK_DIR_NET,         /* #net */
     TOK_DIR_SER,         /* #ser */
+    TOK_DIR_STR,         /* #STR */
+    TOK_DIR_STRUCT,      /* #STRUCT */
+    TOK_DIR_LOC,         /* #loc */
+    TOK_DIR_ENUM,        /* #ENUM */
+    TOK_DIR_FOPEN,       /* #fopen */
+    TOK_DIR_FREAD,       /* #fread */
+    TOK_DIR_FWRITE,      /* #fwrite */
+    TOK_DIR_FCLOSE,      /* #fclose */
+    TOK_DIR_FEXISTS,     /* #fexists */
+    TOK_DIR_FDELETE,     /* #fdelete */
+    TOK_DIR_PACK8,       /* #pack8 */
+    TOK_DIR_PACK16,      /* #pack16 */
+    TOK_DIR_PACK32,      /* #pack32 */
+    TOK_DIR_UNPACK8,     /* #unpack8 */
+    TOK_DIR_UNPACK16,    /* #unpack16 */
+    TOK_DIR_UNPACK32,    /* #unpack32 */
+    TOK_DIR_TCP,         /* #tcp */
+    TOK_DIR_HTTP,        /* #http */
+    TOK_DIR_JSON,        /* #json */
+    TOK_DIR_EVERY,       /* #every */
+    TOK_DIR_STOPTIMER,   /* #stoptimer */
+    TOK_DIR_DT,          /* #dt */
+    TOK_DIR_CLOCK,       /* #clock */
+    TOK_DIR_ARGC,        /* #argc */
+    TOK_DIR_ARGV,        /* #argv */
+    TOK_DIR_THROW,       /* #throw */
     TOK_AT_END,          /* @end */
     TOK_AT_LABEL         /* @name */
 } ucat_tok_type_t;
@@ -512,10 +638,18 @@ typedef struct ucat_hal {
 
 typedef struct ucat_timer {
     uint32_t fire_ms;
+    uint32_t period_ms;
     uint16_t target_pc;
     uint8_t  active;
     uint8_t  is_call;
+    uint8_t  repeat;
 } ucat_timer_t;
+
+typedef struct ucat_try_frame {
+    uint16_t catch_pc;
+    uint16_t sp;
+    uint16_t csp;
+} ucat_try_frame_t;
 
 typedef struct ucat_vm {
     ucat_program_t   *prog;
@@ -568,6 +702,23 @@ typedef struct ucat_vm {
     uint8_t           active_timers;
     uint32_t          cleared_bits[(UCAT_MAX_LABELS + 31U) / 32U];
 
+    /* UCAT v7 VM state: return register, dynamic strings, format/try/timer/CLI/files */
+    ucat_num_t        ret_val;
+    uint32_t          prev_flush_ms;
+    ucat_num_t        frame_dt_ms;
+    char              str_vars[UCAT_MAX_STR_VARS][UCAT_STR_VAR_LEN];
+    char              fmt_buf[UCAT_STR_VAR_LEN];
+    char              input_queue[4][UCAT_STR_VAR_LEN];
+    uint8_t           input_q_count;
+    ucat_try_frame_t  try_stack[UCAT_TRY_STACK_SIZE];
+    uint8_t           try_depth;
+    int               cli_argc;
+    const char * const *cli_argv;
+    void             *file_handles[UCAT_MAX_FILES];
+    char              vfile_names[UCAT_MAX_FILES][32];
+    uint8_t           vfile_data[UCAT_MAX_FILES][256];
+    uint16_t          vfile_len[UCAT_MAX_FILES];
+
     volatile uint8_t  irq_req[2];
     uint8_t           irq_active;
     uint8_t           halted;
@@ -599,6 +750,16 @@ ucat_err_t ucat_vm_run(ucat_vm_t *vm, uint32_t max_steps);
  * Trigger hardware interrupt vector 0 (#IUCAT0) or 1 (#IUCAT1). Safe from ISR.
  */
 void ucat_vm_trigger_irq(ucat_vm_t *vm, uint8_t irq_num);
+
+/**
+ * Configure host CLI arguments (#argc / #argv) for server/CLI UCAT apps.
+ */
+void ucat_vm_set_args(ucat_vm_t *vm, int argc, const char * const *argv);
+
+/**
+ * Queue a simulated or GUI text line for UCAT INPUT() calls.
+ */
+void ucat_vm_push_input(ucat_vm_t *vm, const char *line);
 
 /**
  * Return human-readable description for an error code.

@@ -18,7 +18,7 @@ jobs:
       - name: Install Python test dependencies
         run: python -m pip install pillow numpy
 
-      - name: Compile & test C99 UCAT VM (Monochrome & Color PPU + TI Fast Mode)
+      - name: Compile & test C99 UCAT VM (Monochrome & Color PPU + TI Fast Mode + No-Compiler)
         run: |
           gcc -std=c99 -Wall -Wextra -Werror ucat.c test_ucat.c -lm -o test_ucat_mono
           ./test_ucat_mono
@@ -26,6 +26,7 @@ jobs:
           ./test_ucat_color
           gcc -std=c99 -Wall -Wextra -Werror -DUCAT_ENABLE_COLOR=1 -DUCAT_TI_FAST=1 -Iti83ce_doom/src ucat.c test_ucat.c -lm -o test_ucat_ti_fast
           ./test_ucat_ti_fast
+          gcc -std=c99 -O2 -Wall -Wextra -Werror -DUCAT_NO_COMPILER=1 -c ucat.c -o /tmp/ucat_nocomp.o
 
       - name: Run Python Compiler, Snake & Doom E1M1 VM Self-Tests
         run: python ucat_tester.py --self-test
@@ -36,7 +37,25 @@ jobs:
           python ucat_studio.py --verify examples/doom_ti83ce.ucat --strict
           python ucat_studio.py --verify examples/spooky_mansion.ucat --strict
           python ucat_studio.py --verify examples/platformer_v6.ucat --strict
+          python ucat_studio.py --verify examples/v7_showcase.ucat --strict
           python -c "import ucat_tester as ut; p = ut.compile_ucat(open('examples/platformer_v6.ucat', encoding='utf-8').read()); vm = ut.UcatVM(p); vm.sleep_ms_fn = lambda ms: None; vm.run(25000); assert vm.last_err == 'OK' and vm.fixed_mode and vm.mml_active and vm.frames >= 1 and (vm.display_rgb_fb > 0).any(); vm.close(); print('platformer_v6 VM check OK:', vm.frames, 'frames')"
+          cat <<'EOF' | python -
+          import ucat_tester as ut
+          src = open('examples/v7_showcase.ucat', encoding='utf-8').read()
+          p = ut.compile_ucat(src)
+          t_ms = [0]
+          vm = ut.UcatVM(p)
+          vm.sleep_ms_fn = lambda ms: t_ms.__setitem__(0, t_ms[0] + ms)
+          vm.now_ms_fn = lambda: t_ms[0]
+          for _ in range(40):
+              vm.run(2000, yield_on_frame=True)
+          out = "\n".join(vm.logs)
+          assert vm.last_err == "OK", vm.last_err
+          assert "BOOT: UCAT v7 SILICON" in out, out
+          assert vm.regs[3] >= 2.0 and vm.regs[2] >= 1.0, vm.regs
+          vm.close()
+          print("v7_showcase VM check OK: Z=", vm.regs[3], "Y=", vm.regs[2])
+          EOF
 
       - name: Verify C Snapshot Header Exporter & Game Studio Headless Logic
         run: |
@@ -63,3 +82,46 @@ jobs:
           gcc -std=c99 -O3 -Wall -Wextra -Werror /tmp/snake_aot.c -lm -o /tmp/snake_aot_bin
           python -c "import ucat_silicon as s, tempfile, subprocess; p = '_ t _\nN = V(12) W V(30)\nX = Sq(V(81))\n#screen E(N)\n#screen E(X)\n#halt\n'; c = s.compile_to_silicon(p, 'c-aot').source_text; open('/tmp/math_aot.c','w').write(c); subprocess.check_call(['gcc','-std=c99','-O3','-Wall','-Wextra','-Werror','/tmp/math_aot.c','-lm','-o','/tmp/math_aot']); out = subprocess.check_output(['/tmp/math_aot'], text=True).strip().splitlines(); assert out == ['42', '9'], out; print('GCC C-AOT Native Binary Output:', out)"
           python -c "import ucat_silicon as s, subprocess; v6 = '#DATA(t) X=V(3) Y=V(1) { 10, 20, 30 }\n@mul2(a, b)\nN = #imul(a, b)\n@end\nJ(mul2(I(V(3.9)), t[1]))\n#screen E(N)\n#halt\n'; c = s.compile_to_silicon(v6, 'c-aot').source_text; open('/tmp/v6_aot.c','w').write(c); subprocess.check_call(['gcc','-std=c99','-O3','-Wall','-Wextra','-Werror','/tmp/v6_aot.c','-lm','-o','/tmp/v6_aot']); out = subprocess.check_output(['/tmp/v6_aot'], text=True).strip().splitlines(); assert out == ['60'], out; print('GCC C-AOT v6 Output:', out)"
+          cat <<'EOF' | python -
+          import subprocess, ucat_silicon as s
+          v7 = r'''#ENUM(ST) { S_A = 10, S_B = 25 }
+          #STRUCT(Vec) { x, y }
+          #ARY(vecs) X=V(4) as Vec
+          #ARY(arr) X=V(4) Y=V(1)
+          #ARY(pkt) X=V(2) Y=V(1)
+          #STR(cfg) = "{\"v\":42}"
+          #STR(msg)
+          @calc(a, b)
+              #loc(t)
+              t = a M b
+              Ret(t W RND(LRP(V(0), V(10), V(0.5))))
+          @end
+          @tk
+              Z = Z W V(1)
+          @end
+          vecs[0].x = J(calc(V(3), V(4)))
+          FILL(arr, V(9))
+          arr[0] = V(30)  arr[1] = V(10)  arr[2] = V(20)
+          SORT(arr)
+          For(X, V(0), V(4))( (X E V(2)) If( Brk ) vecs[0].y = vecs[0].y W V(1) )
+          Y = V(0)
+          RUL(Y E V(3))( Y = Y W V(1) )
+          TRY( #throw(7) ) CATCH(Z)( N = Z W vecs[0].x W arr[1] )
+          #json(cfg, "v", msg)
+          #pack16(pkt, V(0), V(2026))
+          FMT(msg, "OK:{N}:{msg}:{#unpack16(pkt, V(0))}:{S_B}")
+          #screen E("{msg}")
+          Z = V(0)
+          UWC(5) E J(tk)
+          UCW(25)
+          #screen E(Z)
+          #halt
+          '''
+          c = s.compile_to_silicon(v7, 'c-aot').source_text
+          open('/tmp/v7_aot.c', 'w', encoding='utf-8').write(c)
+          subprocess.check_call(['gcc', '-std=c99', '-O3', '-Wall', '-Wextra', '-Werror', '/tmp/v7_aot.c', '-lm', '-o', '/tmp/v7_aot'])
+          out = subprocess.check_output(['/tmp/v7_aot'], text=True).strip().splitlines()
+          assert out[0] == "OK:34:42:2026:25" and float(out[1]) >= 1.0, out
+          print("GCC C-AOT v7 Output:", out)
+          EOF
+          EOF

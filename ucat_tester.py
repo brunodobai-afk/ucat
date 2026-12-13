@@ -18,7 +18,9 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import datetime
 import io
+import json
 import math
 import os
 import socket
@@ -26,6 +28,7 @@ import struct
 import sys
 import threading
 import time
+import urllib.request
 import wave
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
@@ -52,7 +55,12 @@ UCAT_CALL_STACK_SIZE = 32
 UCAT_MAX_TIMERS = 8
 UCAT_MAX_NESTING = 16
 UCAT_MAX_FUNC_ARGS = 8
-UCAT_MAX_LOCAL_SLOTS = UCAT_CALL_STACK_SIZE * UCAT_MAX_FUNC_ARGS
+UCAT_MAX_FRAME_LOCALS = 12
+UCAT_MAX_LOCAL_SLOTS = UCAT_CALL_STACK_SIZE * UCAT_MAX_FRAME_LOCALS
+UCAT_MAX_STR_VARS = 16
+UCAT_STR_VAR_LEN = 128
+UCAT_MAX_FILES = 4
+UCAT_TRY_STACK_SIZE = 8
 UCAT_DISP_W = 128
 UCAT_DISP_H = 64
 UCAT_DISP_CW = 160
@@ -151,6 +159,35 @@ OP_TILEMAP = 0x57
 OP_SPRITE2D = 0x58
 OP_MML = 0x59
 OP_COMM_BUF = 0x5A
+OP_DUP = 0x5B
+OP_RET_VAL = 0x5C
+OP_PUSH_RET = 0x5D
+OP_NOT = 0x5E
+OP_BITWISE = 0x5F
+OP_MATH_EXT = 0x60
+OP_STR_LIT = 0x61
+OP_STR_OP = 0x62
+OP_FMT = 0x63
+OP_ARY_UTIL = 0x64
+OP_TRY_BEGIN = 0x65
+OP_TRY_END = 0x66
+OP_SYS_IO = 0x67
+
+UCAT_ERR_CODES = {
+    "OK": 0, "UCAT_OK": 0, "UCAT_ERR_INVALID_ARG": 1, "UCAT_ERR_SYNTAX": 2,
+    "UCAT_ERR_UNCLOSED_PAREN": 3, "UCAT_ERR_UNMATCHED_PAREN": 4,
+    "UCAT_ERR_UNCLOSED_LOOP": 5, "UCAT_ERR_UNMATCHED_LOOP": 6,
+    "UCAT_ERR_UNCLOSED_COMMENT": 7, "UCAT_ERR_UNCLOSED_STRING": 8,
+    "UCAT_ERR_UNCLOSED_BLOCK": 9, "UCAT_ERR_UNDEFINED_LABEL": 10,
+    "UCAT_ERR_DUPLICATE_LABEL": 11, "UCAT_ERR_UNEXPECTED_END": 12,
+    "UCAT_ERR_UNDEFINED_ARRAY": 13, "UCAT_ERR_DUPLICATE_ARRAY": 14,
+    "UCAT_ERR_BAD_ARRAY_DIM": 15, "UCAT_ERR_CAPACITY": 16,
+    "UCAT_ERR_STACK_OVERFLOW": 17, "UCAT_ERR_STACK_UNDERFLOW": 18,
+    "UCAT_ERR_CALL_OVERFLOW": 19, "UCAT_ERR_DIV_ZERO": 20,
+    "UCAT_ERR_DOMAIN": 21, "UCAT_ERR_ARRAY_OOB": 22,
+    "UCAT_ERR_CLEARED_FUNC": 23, "UCAT_ERR_STEP_LIMIT": 24,
+    "UCAT_ERR_INVALID_PROGRAM": 25, "UCAT_ERR_IO": 26,
+}
 
 OP_NAMES = {
     OP_NOP: "OP_NOP", OP_HALT: "OP_HALT", OP_CLEARED: "OP_CLEARED",
@@ -184,6 +221,11 @@ OP_NAMES = {
     OP_ENTER_ARGS: "OP_ENTER_ARGS", OP_LOAD_LOCAL: "OP_LOAD_LOCAL", OP_STORE_LOCAL: "OP_STORE_LOCAL",
     OP_TILEMAP: "OP_TILEMAP", OP_SPRITE2D: "OP_SPRITE2D",
     OP_MML: "OP_MML", OP_COMM_BUF: "OP_COMM_BUF",
+    OP_DUP: "OP_DUP", OP_RET_VAL: "OP_RET_VAL", OP_PUSH_RET: "OP_PUSH_RET", OP_NOT: "OP_NOT",
+    OP_BITWISE: "OP_BITWISE", OP_MATH_EXT: "OP_MATH_EXT",
+    OP_STR_LIT: "OP_STR_LIT", OP_STR_OP: "OP_STR_OP", OP_FMT: "OP_FMT",
+    OP_ARY_UTIL: "OP_ARY_UTIL", OP_TRY_BEGIN: "OP_TRY_BEGIN", OP_TRY_END: "OP_TRY_END",
+    OP_SYS_IO: "OP_SYS_IO",
 }
 
 REG_N, REG_X, REG_Y, REG_Z = 0, 1, 2, 3
@@ -294,6 +336,32 @@ HASH_DIRECTIVES = {
     "mml": "DIR_MML",
     "net": "DIR_NET",
     "ser": "DIR_SER",
+    "STR": "DIR_STR",
+    "STRUCT": "DIR_STRUCT",
+    "loc": "DIR_LOC",
+    "ENUM": "DIR_ENUM",
+    "fopen": "DIR_FOPEN",
+    "fread": "DIR_FREAD",
+    "fwrite": "DIR_FWRITE",
+    "fclose": "DIR_FCLOSE",
+    "fexists": "DIR_FEXISTS",
+    "fdelete": "DIR_FDELETE",
+    "pack8": "DIR_PACK8",
+    "pack16": "DIR_PACK16",
+    "pack32": "DIR_PACK32",
+    "unpack8": "DIR_UNPACK8",
+    "unpack16": "DIR_UNPACK16",
+    "unpack32": "DIR_UNPACK32",
+    "tcp": "DIR_TCP",
+    "http": "DIR_HTTP",
+    "json": "DIR_JSON",
+    "every": "DIR_EVERY",
+    "stoptimer": "DIR_STOPTIMER",
+    "dt": "DIR_DT",
+    "clock": "DIR_CLOCK",
+    "argc": "DIR_ARGC",
+    "argv": "DIR_ARGV",
+    "throw": "DIR_THROW",
 }
 
 STMT_TOKS = {
@@ -302,9 +370,14 @@ STMT_TOKS = {
     "DIR_RECT", "DIR_BOX", "DIR_LINE", "DIR_CIRCLE", "DIR_DISC",
     "DIR_SFX", "OP_BEEP_KW", "DIR_TONE", "DIR_MUS", "DIR_PACK", "DIR_FOG", "DIR_SCARE", "DIR_HALT", "DIR_WAIT",
     "DIR_FIXED", "DIR_DATA", "DIR_TILEMAP", "DIR_SPRITE2D", "DIR_MML", "DIR_NET", "DIR_SER",
+    "DIR_STR", "DIR_STRUCT", "DIR_LOC", "DIR_ENUM", "DIR_EVERY", "DIR_STOPTIMER", "DIR_THROW",
     "KW_CRA", "KW_CR", "KW_DSP", "KW_UH", "KW_UV", "KW_CF", "KW_CL",
     "KW_BG", "KW_RC", "KW_SP", "KW_BL", "KW_U", "KW_UCW", "KW_UWC",
-    "KW_J", "KW_O", "KW_IF", "AT_LABEL",
+    "KW_J", "KW_O", "KW_IF", "KW_ELS", "KW_ELF", "KW_RUL", "KW_FOR",
+    "KW_BRK", "KW_CNT", "KW_SWT", "KW_CAS", "KW_DEF", "KW_RET",
+    "KW_TRY", "KW_CATCH", "KW_FILL", "KW_COPY", "KW_SORT",
+    "KW_STRCAT", "KW_SUBSTR", "KW_CHR", "KW_TOSTR", "KW_FMT",
+    "AT_LABEL",
 }
 
 
@@ -355,6 +428,23 @@ KEYWORDS = {
     "Rc": ("KW_RC", 0), "Sp": ("KW_SP", 0), "Bl": ("KW_BL", 0),
     "UCW": ("KW_UCW", 0), "UWC": ("KW_UWC", 0), "IUC": ("KW_IUC", 0),
     "J": ("KW_J", 0), "O": ("KW_O", 0),
+    "Els": ("KW_ELS", 0), "Else": ("KW_ELS", 0),
+    "Elf": ("KW_ELF", 0), "Elif": ("KW_ELF", 0),
+    "RUL": ("KW_RUL", 0), "For": ("KW_FOR", 0), "Brk": ("KW_BRK", 0), "Cnt": ("KW_CNT", 0),
+    "Swt": ("KW_SWT", 0), "Cas": ("KW_CAS", 0), "Def": ("KW_DEF", 0), "Ret": ("KW_RET", 0),
+    "NOT": ("KW_NOT", 0), "AND": ("KW_BIT_AND", 0), "OR": ("KW_BIT_OR", 0),
+    "NOR": ("KW_BIT_NOR", 0), "XOR": ("KW_BIT_XOR", 0), "SHL": ("KW_SHL", 0), "SHR": ("KW_SHR", 0),
+    "BNT": ("KW_BNT", 0),
+    "Pw": ("KW_PW", 0), "As": ("KW_AS", 0), "Ac": ("KW_AC", 0), "At": ("KW_AT", 0),
+    "At2": ("KW_AT2", 0), "Ln": ("KW_LN", 0), "Lg": ("KW_LG", 0), "Ex": ("KW_EX", 0),
+    "RND": ("KW_RND", 0), "CEL": ("KW_CEL", 0), "SGN": ("KW_SGN", 0),
+    "MIN": ("KW_MIN", 0), "MAX": ("KW_MAX", 0), "CLP": ("KW_CLP", 0), "LRP": ("KW_LRP", 0),
+    "TRY": ("KW_TRY", 0), "CATCH": ("KW_CATCH", 0),
+    "STRCAT": ("KW_STRCAT", 0), "STRLEN": ("KW_STRLEN", 0), "SUBSTR": ("KW_SUBSTR", 0),
+    "STRFIND": ("KW_STRFIND", 0), "STRCMP": ("KW_STRCMP", 0), "CHR": ("KW_CHR", 0), "ORD": ("KW_ORD", 0),
+    "TOSTR": ("KW_TOSTR", 0), "TONUM": ("KW_TONUM", 0), "FMT": ("KW_FMT", 0), "INPUT": ("KW_INPUT", 0),
+    "FILL": ("KW_FILL", 0), "COPY": ("KW_COPY", 0), "LENGTH": ("KW_LENGTH", 0),
+    "FIND": ("KW_FIND", 0), "SORT": ("KW_SORT", 0),
 }
 
 
@@ -371,7 +461,7 @@ class Token:
 
 
 class Lexer:
-    def __init__(self, src: str, aliases: Optional[Dict[str, str]] = None):
+    def __init__(self, src: str, aliases: Optional[Dict[str, str]] = None, defines: Optional[set] = None):
         self.src = src
         self.n = len(src)
         self.pos = 0
@@ -379,12 +469,87 @@ class Lexer:
         self.col = 1
         self.aliases = aliases if aliases is not None else {}
         self.exp: List[List] = []  # [str, len, pos]
+        self.defines = set(defines) if defines is not None else {"UCAT", "PYTHON", "PC", "COLOR", "SILICON"}
+        self.pp_stack: List[List[bool]] = []  # [active, taken]
 
     def clone(self) -> "Lexer":
-        lx = Lexer(self.src, self.aliases)
+        lx = Lexer(self.src, self.aliases, self.defines)
         lx.pos, lx.line, lx.col = self.pos, self.line, self.col
         lx.exp = [list(f) for f in self.exp]
+        lx.pp_stack = [list(b) for b in self.pp_stack]
         return lx
+
+    def _eval_pp_cond(self, line: int, col: int, invert_default: bool = False) -> bool:
+        while self.pos < self.n and self.src[self.pos] in (" ", "\t"):
+            self.advance()
+        inv = invert_default
+        if self.src[self.pos:self.pos + 3] == "NOT" and (self.pos + 3 == self.n or not is_ident_cont(self.src[self.pos + 3])):
+            self.advance(); self.advance(); self.advance()
+            inv = not inv
+            while self.pos < self.n and self.src[self.pos] in (" ", "\t"):
+                self.advance()
+        if self.pos >= self.n or not is_alpha(self.src[self.pos]):
+            raise UcatError("UCAT_ERR_SYNTAX", line, col, "Expected symbol name in conditional directive")
+        s0 = self.pos
+        while self.pos < self.n and is_ident_cont(self.src[self.pos]):
+            self.advance()
+        has = self.src[s0:self.pos] in self.defines
+        return (not has) if inv else has
+
+    def _skip_inactive_pp(self, start_line: int, start_col: int) -> None:
+        nest = 0
+        while self.pos < self.n:
+            c = self.peek()
+            if is_alpha(c):
+                while self.pos < self.n and is_ident_cont(self.peek()):
+                    self.advance()
+                continue
+            if c == "_":
+                self.advance()
+                while self.pos < self.n and self.peek() != "_":
+                    self.advance()
+                if self.pos < self.n:
+                    self.advance()
+                continue
+            if c == '"':
+                self.advance()
+                while self.pos < self.n:
+                    sc = self.advance()
+                    if sc == "\\" and self.pos < self.n:
+                        self.advance()
+                        continue
+                    if sc == '"':
+                        break
+                continue
+            if c == "#":
+                dl, dc = self.line, self.col
+                self.advance()
+                if self.pos < self.n and is_alpha(self.peek()):
+                    s0 = self.pos
+                    while self.pos < self.n and is_ident_cont(self.peek()):
+                        self.advance()
+                    dn = self.src[s0:self.pos]
+                    if dn in ("if", "ifdef", "ifndef"):
+                        nest += 1
+                    elif dn == "endif":
+                        if nest == 0:
+                            self.pp_stack.pop()
+                            return
+                        nest -= 1
+                    elif nest == 0 and dn == "else":
+                        top = self.pp_stack[-1]
+                        if not top[1]:
+                            top[0], top[1] = True, True
+                            return
+                    elif nest == 0 and dn == "elif":
+                        top = self.pp_stack[-1]
+                        ok = self._eval_pp_cond(dl, dc)
+                        if not top[1] and ok:
+                            top[0], top[1] = True, True
+                            return
+                continue
+            self.advance()
+        raise UcatError("UCAT_ERR_SYNTAX", start_line, start_col, "Unclosed '#if' directive missing '#endif'")
 
     def _cur_buf(self) -> Tuple[str, int, int]:
         if self.exp:
@@ -443,9 +608,14 @@ class Lexer:
             s, off, n = self._cur_buf()
             line, col = self.line, self.col
             if off >= n:
+                if self.pp_stack and not self.exp:
+                    raise UcatError("UCAT_ERR_SYNTAX", line, col, "Unclosed '#if' missing '#endif'")
                 return Token("EOF", off, 0, line, col)
 
             c = self.peek()
+            if c == "." and not (off + 1 < n and is_digit(s[off + 1])):
+                self.advance()
+                return Token("DOT", off, 1, line, col, ".")
             single = {
                 "(": "LPAREN", ")": "RPAREN", "[": "LBRACK", "]": "RBRACK",
                 "{": "LBRACE", "}": "RBRACE",
@@ -468,6 +638,46 @@ class Lexer:
                         self.advance()
                     _, pend, _ = self._cur_buf()
                     ident = s2[ident_start:pend]
+                    if not self.exp:
+                        if ident == "define":
+                            while self.pos < self.n and self.src[self.pos] in (" ", "\t"):
+                                self.advance()
+                            if self.pos >= self.n or not is_alpha(self.src[self.pos]):
+                                raise UcatError("UCAT_ERR_SYNTAX", line, col, "Expected symbol after #define")
+                            d0 = self.pos
+                            while self.pos < self.n and is_ident_cont(self.src[self.pos]):
+                                self.advance()
+                            self.defines.add(self.src[d0:self.pos])
+                            continue
+                        if ident == "undef":
+                            while self.pos < self.n and self.src[self.pos] in (" ", "\t"):
+                                self.advance()
+                            if self.pos >= self.n or not is_alpha(self.src[self.pos]):
+                                raise UcatError("UCAT_ERR_SYNTAX", line, col, "Expected symbol after #undef")
+                            d0 = self.pos
+                            while self.pos < self.n and is_ident_cont(self.src[self.pos]):
+                                self.advance()
+                            self.defines.discard(self.src[d0:self.pos])
+                            continue
+                        if ident in ("if", "ifdef", "ifndef"):
+                            ok = self._eval_pp_cond(line, col, invert_default=(ident == "ifndef"))
+                            self.pp_stack.append([ok, ok])
+                            if not ok:
+                                self._skip_inactive_pp(line, col)
+                            continue
+                        if ident in ("elif", "else"):
+                            if not self.pp_stack:
+                                raise UcatError("UCAT_ERR_SYNTAX", line, col, f"Unexpected '#{ident}' without '#if'")
+                            if ident == "elif":
+                                self._eval_pp_cond(line, col)
+                            self.pp_stack[-1][0] = False
+                            self._skip_inactive_pp(line, col)
+                            continue
+                        if ident == "endif":
+                            if not self.pp_stack:
+                                raise UcatError("UCAT_ERR_SYNTAX", line, col, "Unexpected '#endif' without '#if'")
+                            self.pp_stack.pop()
+                            continue
                     if ident in HASH_DIRECTIVES:
                         return Token(HASH_DIRECTIVES[ident], off, pend - off, line, col, f"#{ident}")
                     if self.exp:
@@ -592,11 +802,12 @@ class UcatProgram:
 
 
 class Compiler:
-    def __init__(self, src: str):
+    def __init__(self, src: str, defines: Optional[set] = None):
         self.src = src
+        self.defines = set(defines) if defines is not None else None
         self.prog = UcatProgram()
         self.aliases: Dict[str, str] = {}
-        self.lex = Lexer(src, self.aliases)
+        self.lex = Lexer(src, self.aliases, self.defines)
         self.cur: Token = Token("EOF", 0, 0, 1, 1)
         self.next_tok: Optional[Token] = None
         self.pass_num = 1
@@ -608,6 +819,13 @@ class Compiler:
         self.active_skip_patch_pc = 0
         self.loop_depth = 0
         self.patches: List[Tuple[int, int]] = []
+        self.top_locals: List[str] = []
+        self.str_names: List[str] = []
+        self.structs: Dict[str, List[str]] = {}
+        self.ary_struct: Dict[int, Optional[str]] = {}
+        self.enums: Dict[str, Dict[str, float]] = {}
+        self.unqual_enums: Dict[str, float] = {}
+        self.loop_ctx: List[Dict] = []
 
     def rewind(self, pos: int, line: int, col: int) -> None:
         self.lex.pos = pos
@@ -709,11 +927,248 @@ class Compiler:
             for idx, pname in enumerate(params):
                 if pname == name:
                     return idx
+            return -1
+        for idx, pname in enumerate(self.top_locals):
+            if pname == name:
+                return idx
         return -1
+
+    def find_str_var(self, name: str) -> int:
+        for i, sn in enumerate(self.str_names):
+            if sn == name:
+                return i
+        return -1
+
+    def _emit_fmt_op(self, sub: int, arg: int, soff: int) -> None:
+        self.emit_u8(OP_FMT)
+        self.emit_u8(sub)
+        self.emit_u8(arg)
+        self.emit_u16(soff)
+
+    @staticmethod
+    def _has_fmt_braces(s: str) -> bool:
+        i = 0
+        n = len(s)
+        while i < n:
+            if s[i] == "\\" and i + 1 < n:
+                if s[i + 1] == "{":
+                    return True
+                i += 2
+                continue
+            if s[i] == "{":
+                k = i + 1
+                while k < n and s[k] in " \t\r\n":
+                    k += 1
+                if (k < n and s[k] == '"') or (k + 1 < n and s[k] == "\\" and s[k + 1] == '"'):
+                    i += 1
+                    continue
+                return True
+            i += 1
+        return False
+
+    @staticmethod
+    def _unescape_str(s: str) -> str:
+        out: List[str] = []
+        i = 0
+        while i < len(s):
+            if s[i] == "\\" and i + 1 < len(s):
+                e = s[i + 1]
+                out.append({
+                    "n": "\n", "r": "\r", "t": "\t", "\\": "\\", '"': '"', "{": "\x01"
+                }.get(e, e))
+                i += 2
+            else:
+                out.append(s[i])
+                i += 1
+        return "".join(out)
+
+    def _emit_fmt_string(self, raw: str, unescape: bool, line: int, col: int) -> None:
+        txt = self._unescape_str(raw) if unescape else raw
+        self._emit_fmt_op(0, 0, 0)
+        lit: List[str] = []
+        i = 0
+        n = len(txt)
+        while i < n:
+            ch = txt[i]
+            if ch == "\x01":
+                lit.append("{")
+                i += 1
+                continue
+            if ch == "{" and i + 1 < n and txt[i + 1] == "{":
+                lit.append("{")
+                i += 2
+                continue
+            if ch == "{":
+                k = i + 1
+                while k < n and txt[k] in " \t\r\n":
+                    k += 1
+                if k < n and txt[k] == '"':
+                    lit.append("{")
+                    i += 1
+                    continue
+                if lit:
+                    self._emit_fmt_op(1, 0, self.add_string("".join(lit), False))
+                    lit.clear()
+                i += 1
+                es = i
+                bd = 1
+                while i < n and bd > 0:
+                    if txt[i] == "{":
+                        bd += 1
+                    elif txt[i] == "}":
+                        bd -= 1
+                        if bd == 0:
+                            break
+                    i += 1
+                if bd != 0:
+                    raise UcatError("UCAT_ERR_SYNTAX", line, col, "Unclosed '{' in formatted string")
+                inner = txt[es:i].strip()
+                i += 1
+                if not inner:
+                    raise UcatError("UCAT_ERR_SYNTAX", line, col, "Empty '{}' placeholder")
+                sid = self.find_str_var(inner)
+                if sid >= 0:
+                    self._emit_fmt_op(3, sid, 0)
+                else:
+                    saved = (self.lex.clone(), self.cur, self.next_tok)
+                    self.lex = Lexer(inner, self.aliases, saved[0].defines)
+                    self.next_tok = None
+                    self.advance()
+                    self.parse_expr(False, 1)
+                    if self.cur.type != "EOF":
+                        self.lex, self.cur, self.next_tok = saved
+                        raise UcatError("UCAT_ERR_SYNTAX", line, col, f"Bad expression in format {{{inner}}}")
+                    self.lex, self.cur, self.next_tok = saved
+                    self._emit_fmt_op(2, 0, 0)
+                continue
+            if ch == "}" and i + 1 < n and txt[i + 1] == "}":
+                lit.append("}")
+                i += 2
+                continue
+            lit.append(ch)
+            i += 1
+        if lit:
+            self._emit_fmt_op(1, 0, self.add_string("".join(lit), False))
+
+    def _parse_str_ident(self) -> int:
+        if self.cur.type != "IDENT":
+            raise UcatError("UCAT_ERR_SYNTAX", self.cur.line, self.cur.col, "Expected #STR variable")
+        sid = self.find_str_var(self.cur.text)
+        if sid < 0:
+            raise UcatError("UCAT_ERR_SYNTAX", self.cur.line, self.cur.col, f"Undeclared #STR {self.cur.text!r}")
+        self.advance()
+        return sid
+
+    def _parse_str_or_fmt_arg(self) -> int:
+        if self.cur.type == "IDENT":
+            sid = self.find_str_var(self.cur.text)
+            if sid >= 0:
+                self.advance()
+                return sid
+        if self.cur.type == "STRING":
+            self._emit_fmt_string(self.cur.text, True, self.cur.line, self.cur.col)
+            self.advance()
+            return 0xFF
+        raise UcatError("UCAT_ERR_SYNTAX", self.cur.line, self.cur.col, "Expected string literal or #STR variable")
+
+    def _parse_ary_ident(self) -> int:
+        if self.cur.type != "IDENT":
+            raise UcatError("UCAT_ERR_SYNTAX", self.cur.line, self.cur.col, "Expected array identifier")
+        aid = self.find_array(self.cur.text)
+        if aid < 0:
+            raise UcatError("UCAT_ERR_UNDEFINED_ARRAY", self.cur.line, self.cur.col, f"Undeclared array {self.cur.text!r}")
+        self.advance()
+        return aid
+
+    def _parse_lvalue(self, depth: int) -> Tuple[str, int, int, int]:
+        if self.cur.type == "REG":
+            reg = self.cur.sub
+            self.advance()
+            return ("reg", reg, 0, -1)
+        if self.cur.type != "IDENT":
+            raise UcatError("UCAT_ERR_SYNTAX", self.cur.line, self.cur.col, "Expected variable identifier")
+        nl, nc, name = self.cur.line, self.cur.col, self.cur.text
+        self.advance()
+        if self.cur.type not in ("LBRACK", "DOT"):
+            lid = self.find_active_local(name)
+            if lid >= 0:
+                return ("loc", lid, 0, -1)
+            raise UcatError("UCAT_ERR_SYNTAX", nl, nc, f"Unknown variable {name!r}")
+        aid = self.find_array(name)
+        if aid < 0:
+            raise UcatError("UCAT_ERR_UNDEFINED_ARRAY", nl, nc, f"Undeclared array {name!r}")
+        kind = "ary1d"
+        const_iy = -1
+        if self.cur.type == "LBRACK":
+            lb = self.cur
+            self.advance()
+            self.parse_expr(False, depth + 1)
+            if self.cur.type == "COMMA":
+                kind = "ary2d"
+                self.advance()
+                self.parse_expr(False, depth + 1)
+            if self.cur.type == "EOF":
+                raise UcatError("UCAT_ERR_UNCLOSED_PAREN", lb.line, lb.col, "Unclosed '['")
+            self.expect("RBRACK", "UCAT_ERR_SYNTAX", "Expected ']'")
+        else:
+            self.emit_u8(OP_PUSH_0)
+        if self.cur.type == "DOT":
+            sname = self.ary_struct.get(aid)
+            if not sname or sname not in self.structs:
+                raise UcatError("UCAT_ERR_SYNTAX", self.cur.line, self.cur.col, "'.field' requires #ARY ... as StructName")
+            self.advance()
+            if self.cur.type != "IDENT" or self.cur.text not in self.structs[sname]:
+                raise UcatError("UCAT_ERR_SYNTAX", self.cur.line, self.cur.col, "Unknown struct field")
+            const_iy = self.structs[sname].index(self.cur.text)
+            kind = "ary2d"
+            self.advance()
+        return (kind, aid, 0, const_iy)
+
+    def _emit_load_lval(self, lv: Tuple[str, int, int, int]) -> None:
+        kind, lid, _, ciy = lv
+        if kind == "reg":
+            self.emit_u8(OP_LOAD_N + lid)
+        elif kind == "loc":
+            self.emit_u8(OP_LOAD_LOCAL); self.emit_u8(lid)
+        else:
+            if ciy >= 0:
+                self.emit_push_num(float(ciy))
+            self.emit_u8(OP_ARY_LOAD2D if kind == "ary2d" else OP_ARY_LOAD); self.emit_u8(lid)
+
+    def _emit_store_lval(self, lv: Tuple[str, int, int, int]) -> None:
+        kind, lid, _, _ = lv
+        if kind == "reg":
+            self.emit_u8(OP_STORE_N + lid)
+        elif kind == "loc":
+            self.emit_u8(OP_STORE_LOCAL); self.emit_u8(lid)
+        else:
+            self.emit_u8(OP_ARY_STORE2D if kind == "ary2d" else OP_ARY_STORE); self.emit_u8(lid)
+
+    def _loop_push(self, can_cont: bool, cont_pc: int) -> None:
+        if len(self.loop_ctx) >= UCAT_MAX_NESTING:
+            raise UcatError("UCAT_ERR_CAPACITY", self.cur.line, self.cur.col, "Loop nesting exceeded")
+        self.loop_ctx.append({"can_cont": can_cont, "cont_pc": cont_pc, "brk": [], "cont": []})
+
+    def _loop_patch_cont(self, target_pc: int) -> None:
+        if not self.loop_ctx or not self.emit:
+            return
+        ctx = self.loop_ctx[-1]
+        for pc_off in ctx["cont"]:
+            struct.pack_into("<H", self.prog.code, pc_off, target_pc)
+        ctx["cont"].clear()
+
+    def _loop_pop_patch_brk(self, end_pc: int) -> None:
+        if not self.loop_ctx:
+            return
+        ctx = self.loop_ctx.pop()
+        if self.emit:
+            for pc_off in ctx["brk"]:
+                struct.pack_into("<H", self.prog.code, pc_off, end_pc)
 
     def is_loop_scope_open(self) -> bool:
         nxt = self.peek_next()
-        scan = Lexer(self.src)
+        scan = self.lex.clone()
+        scan.exp = []
         scan.pos = nxt.offset + nxt.length
         scan.line = nxt.line
         scan.col = nxt.col + nxt.length
@@ -735,6 +1190,7 @@ class Compiler:
                         after2 = scan.next_token()
                         if after2.type in (
                             "KW_W", "KW_A", "KW_M", "KW_R", "KW_MO",
+                            "KW_SHL", "KW_SHR", "KW_BIT_AND", "KW_BIT_OR", "KW_BIT_NOR", "KW_BIT_XOR",
                             "KW_E", "KW_NE", "KW_ST", "KW_BT", "KW_AN", "KW_OR"
                         ):
                             return False
@@ -863,11 +1319,37 @@ class Compiler:
         elif t == "IDENT":
             nl, nc, name = self.cur.line, self.cur.col, self.cur.text
             self.advance()
+            if self.cur.type == "DOT":
+                self.advance()
+                if self.cur.type != "IDENT":
+                    raise UcatError("UCAT_ERR_SYNTAX", self.cur.line, self.cur.col, "Expected member name after '.'")
+                mname = self.cur.text
+                if name in self.enums:
+                    if mname not in self.enums[name]:
+                        raise UcatError("UCAT_ERR_SYNTAX", self.cur.line, self.cur.col, f"Unknown enum member {name}.{mname}")
+                    self.advance()
+                    self.emit_push_num(self.enums[name][mname])
+                    return
+                aid = self.find_array(name)
+                if aid >= 0 and self.ary_struct.get(aid) in self.structs:
+                    fields = self.structs[self.ary_struct[aid]]
+                    if mname not in fields:
+                        raise UcatError("UCAT_ERR_SYNTAX", self.cur.line, self.cur.col, f"Unknown struct field {mname}")
+                    self.advance()
+                    self.emit_u8(OP_PUSH_0)
+                    self.emit_push_num(float(fields.index(mname)))
+                    self.emit_u8(OP_ARY_LOAD2D)
+                    self.emit_u8(aid)
+                    return
+                raise UcatError("UCAT_ERR_SYNTAX", nl, nc, f"Unknown struct or enum {name!r}")
             if self.cur.type != "LBRACK":
                 loc_id = self.find_active_local(name)
                 if loc_id >= 0:
                     self.emit_u8(OP_LOAD_LOCAL)
                     self.emit_u8(loc_id)
+                    return
+                if name in self.unqual_enums:
+                    self.emit_push_num(self.unqual_enums[name])
                     return
                 raise UcatError("UCAT_ERR_SYNTAX", nl, nc, f"Unknown identifier {name!r}")
             aid = self.find_array(name)
@@ -884,8 +1366,33 @@ class Compiler:
             if self.cur.type == "EOF":
                 raise UcatError("UCAT_ERR_UNCLOSED_PAREN", lb.line, lb.col, "Unclosed '['")
             self.expect("RBRACK", "UCAT_ERR_SYNTAX", "Expected ']'")
+            if self.cur.type == "DOT":
+                sname = self.ary_struct.get(aid)
+                if is_2d or not sname or sname not in self.structs:
+                    raise UcatError("UCAT_ERR_SYNTAX", self.cur.line, self.cur.col, "'.field' requires #ARY ... as Struct")
+                self.advance()
+                if self.cur.type != "IDENT" or self.cur.text not in self.structs[sname]:
+                    raise UcatError("UCAT_ERR_SYNTAX", self.cur.line, self.cur.col, "Unknown struct field")
+                self.emit_push_num(float(self.structs[sname].index(self.cur.text)))
+                is_2d = True
+                self.advance()
             self.emit_u8(OP_ARY_LOAD2D if is_2d else OP_ARY_LOAD)
             self.emit_u8(aid)
+        elif t == "KW_J":
+            self.parse_jump_target(False, expr_call=True)
+        elif t in (
+            "KW_NOT", "KW_BNT", "KW_PW", "KW_AS", "KW_AC", "KW_AT", "KW_AT2",
+            "KW_LN", "KW_LG", "KW_EX", "KW_RND", "KW_CEL", "KW_SGN",
+            "KW_MIN", "KW_MAX", "KW_CLP", "KW_LRP",
+            "KW_STRCAT", "KW_STRLEN", "KW_SUBSTR", "KW_STRFIND", "KW_STRCMP",
+            "KW_CHR", "KW_ORD", "KW_TOSTR", "KW_TONUM", "KW_FMT", "KW_INPUT",
+            "KW_FILL", "KW_COPY", "KW_LENGTH", "KW_FIND", "KW_SORT",
+            "DIR_FOPEN", "DIR_FREAD", "DIR_FWRITE", "DIR_FCLOSE", "DIR_FEXISTS", "DIR_FDELETE",
+            "DIR_PACK8", "DIR_PACK16", "DIR_PACK32", "DIR_UNPACK8", "DIR_UNPACK16", "DIR_UNPACK32",
+            "DIR_TCP", "DIR_HTTP", "DIR_JSON", "DIR_EVERY", "DIR_STOPTIMER", "DIR_DT",
+            "DIR_CLOCK", "DIR_ARGC", "DIR_ARGV", "DIR_THROW",
+        ):
+            self._parse_v7_call_expr(depth)
         elif t == "KW_IUC":
             key = self.parse_iuc_key()
             self.emit_u8(OP_KEY)
@@ -970,6 +1477,216 @@ class Compiler:
             self.parse_mul_tail(depth)
             self.emit_u8(op)
 
+    def _parse_v7_call_expr(self, depth: int) -> None:
+        t = self.cur.type
+        if t in ("DIR_DT", "DIR_ARGC"):
+            sub = 12 if t == "DIR_DT" else 14
+            self.advance()
+            if self.cur.type == "LPAREN":
+                self.advance()
+                self.expect("RPAREN", "UCAT_ERR_SYNTAX", "Expected ')'")
+            self.emit_u8(OP_SYS_IO); self.emit_u8(sub); self.emit_u8(0); self.emit_u8(0)
+            return
+
+        if t in ("KW_NOT", "KW_BNT", "KW_AS", "KW_AC", "KW_AT", "KW_LN", "KW_LG", "KW_EX", "KW_RND", "KW_CEL", "KW_SGN"):
+            self.advance()
+            if self.cur.type == "LPAREN":
+                lp = self.cur
+                self.advance()
+                self.parse_expr(False, depth + 1)
+                if self.cur.type == "EOF":
+                    raise UcatError("UCAT_ERR_UNCLOSED_PAREN", lp.line, lp.col, "Unclosed '('")
+                self.expect("RPAREN", "UCAT_ERR_SYNTAX", "Expected ')'")
+            else:
+                self.parse_primary(depth + 1)
+            if t == "KW_NOT":
+                self.emit_u8(OP_NOT); return
+            if t == "KW_BNT":
+                self.emit_u8(OP_BITWISE); self.emit_u8(6); return
+            msub = {"KW_AS": 1, "KW_AC": 2, "KW_AT": 3, "KW_LN": 5, "KW_LG": 6, "KW_EX": 7, "KW_RND": 8, "KW_CEL": 9, "KW_SGN": 10}[t]
+            self.emit_u8(OP_MATH_EXT); self.emit_u8(msub); return
+
+        self.advance()
+        lp = self.cur
+        self.expect("LPAREN", "UCAT_ERR_SYNTAX", f"Expected '(' after {t}")
+
+        if t in ("KW_PW", "KW_AT2", "KW_MIN", "KW_MAX", "KW_CLP", "KW_LRP"):
+            nreq = 3 if t in ("KW_CLP", "KW_LRP") else 2
+            for ai in range(nreq):
+                if ai > 0:
+                    self.expect("COMMA", "UCAT_ERR_SYNTAX", "Expected ','")
+                self.parse_expr(False, depth + 1)
+            if self.cur.type == "EOF":
+                raise UcatError("UCAT_ERR_UNCLOSED_PAREN", lp.line, lp.col, "Unclosed '('")
+            self.expect("RPAREN", "UCAT_ERR_SYNTAX", "Expected ')'")
+            msub = {"KW_PW": 0, "KW_AT2": 4, "KW_MIN": 11, "KW_MAX": 12, "KW_CLP": 13, "KW_LRP": 14}[t]
+            self.emit_u8(OP_MATH_EXT); self.emit_u8(msub); return
+
+        if t in ("KW_STRCAT", "KW_STRLEN", "KW_SUBSTR", "KW_STRFIND", "KW_STRCMP", "KW_CHR", "KW_ORD", "KW_TOSTR", "KW_TONUM", "KW_FMT", "KW_INPUT"):
+            a_sid = self._parse_str_ident()
+            b_sid = 0
+            sub = 2
+            if t == "KW_STRCAT":
+                self.expect("COMMA", "UCAT_ERR_SYNTAX", "Expected ','")
+                if self.cur.type == "STRING" and not self._has_fmt_braces(self.cur.text):
+                    soff = self.add_string(self.cur.text, True)
+                    self.advance()
+                    self.expect("RPAREN", "UCAT_ERR_SYNTAX", "Expected ')'")
+                    self.emit_u8(OP_STR_LIT); self.emit_u8(1); self.emit_u8(a_sid); self.emit_u16(soff)
+                    return
+                b_sid = self._parse_str_or_fmt_arg()
+                sub = 1
+            elif t == "KW_SUBSTR":
+                sub = 3
+                self.expect("COMMA", "UCAT_ERR_SYNTAX", "Expected ','"); b_sid = self._parse_str_ident()
+                self.expect("COMMA", "UCAT_ERR_SYNTAX", "Expected ','"); self.parse_expr(False, depth + 1)
+                self.expect("COMMA", "UCAT_ERR_SYNTAX", "Expected ','"); self.parse_expr(False, depth + 1)
+            elif t in ("KW_STRFIND", "KW_STRCMP"):
+                sub = 4 if t == "KW_STRFIND" else 5
+                self.expect("COMMA", "UCAT_ERR_SYNTAX", "Expected ','"); b_sid = self._parse_str_or_fmt_arg()
+            elif t in ("KW_CHR", "KW_ORD", "KW_TOSTR"):
+                sub = {"KW_CHR": 6, "KW_ORD": 7, "KW_TOSTR": 8}[t]
+                self.expect("COMMA", "UCAT_ERR_SYNTAX", "Expected ','"); self.parse_expr(False, depth + 1)
+            elif t == "KW_TONUM":
+                sub = 9
+            elif t == "KW_FMT":
+                self.expect("COMMA", "UCAT_ERR_SYNTAX", "Expected ','")
+                if self.cur.type != "STRING":
+                    raise UcatError("UCAT_ERR_SYNTAX", self.cur.line, self.cur.col, "Expected format string")
+                self._emit_fmt_string(self.cur.text, True, self.cur.line, self.cur.col)
+                self.advance()
+                self.expect("RPAREN", "UCAT_ERR_SYNTAX", "Expected ')'")
+                self._emit_fmt_op(6, a_sid, 0)
+                return
+            elif t == "KW_INPUT":
+                sub = 12
+                if self.cur.type == "COMMA":
+                    self.advance()
+                    b_sid = self._parse_str_or_fmt_arg()
+                    sub = 13
+            if self.cur.type == "EOF":
+                raise UcatError("UCAT_ERR_UNCLOSED_PAREN", lp.line, lp.col, "Unclosed '('")
+            self.expect("RPAREN", "UCAT_ERR_SYNTAX", "Expected ')'")
+            self.emit_u8(OP_STR_OP); self.emit_u8(sub); self.emit_u8(a_sid); self.emit_u8(b_sid); return
+
+        if t in ("KW_FILL", "KW_COPY", "KW_LENGTH", "KW_FIND", "KW_SORT"):
+            if t == "KW_LENGTH" and self.cur.type == "IDENT" and self.find_str_var(self.cur.text) >= 0:
+                sid = self._parse_str_ident()
+                self.expect("RPAREN", "UCAT_ERR_SYNTAX", "Expected ')'")
+                self.emit_u8(OP_STR_OP); self.emit_u8(2); self.emit_u8(sid); self.emit_u8(0); return
+            aid0 = self._parse_ary_ident()
+            aid1 = 0
+            sub = {"KW_FILL": 0, "KW_COPY": 1, "KW_LENGTH": 2, "KW_FIND": 3, "KW_SORT": 4}[t]
+            if t in ("KW_FILL", "KW_FIND"):
+                self.expect("COMMA", "UCAT_ERR_SYNTAX", "Expected ','"); self.parse_expr(False, depth + 1)
+            elif t == "KW_COPY":
+                self.expect("COMMA", "UCAT_ERR_SYNTAX", "Expected ','"); aid1 = self._parse_ary_ident()
+                self.expect("COMMA", "UCAT_ERR_SYNTAX", "Expected ','"); self.parse_expr(False, depth + 1)
+            if self.cur.type == "EOF":
+                raise UcatError("UCAT_ERR_UNCLOSED_PAREN", lp.line, lp.col, "Unclosed '('")
+            self.expect("RPAREN", "UCAT_ERR_SYNTAX", "Expected ')'")
+            self.emit_u8(OP_ARY_UTIL); self.emit_u8(sub); self.emit_u8(aid0); self.emit_u8(aid1); return
+
+        ssub, arg0, arg1 = 0, 0, 0
+        if t == "DIR_FOPEN":
+            ssub = 0
+            self.parse_expr(False, depth + 1)
+            self.expect("COMMA", "UCAT_ERR_SYNTAX", "Expected ','"); arg0 = self._parse_str_or_fmt_arg()
+            self.expect("COMMA", "UCAT_ERR_SYNTAX", "Expected ','")
+            if self.cur.type == "STRING" and self.cur.text:
+                mtxt = self.cur.text
+                bin_f = 4 if len(mtxt) > 1 and "b" in mtxt else 0
+                plus_f = 1 if "+" in mtxt else 0
+                base_m = 1 if mtxt[0] == "w" else (2 if mtxt[0] == "a" else (3 if plus_f else 0))
+                arg1 = base_m + bin_f
+                self.advance()
+            else:
+                raise UcatError("UCAT_ERR_SYNTAX", self.cur.line, self.cur.col, "Expected file mode string")
+        elif t in ("DIR_FREAD", "DIR_FWRITE"):
+            ssub = 1 if t == "DIR_FREAD" else 2
+            self.parse_expr(False, depth + 1); self.expect("COMMA", "UCAT_ERR_SYNTAX", "Expected ','")
+            if self.cur.type == "IDENT" and self.find_str_var(self.cur.text) >= 0:
+                arg0, arg1 = self._parse_str_ident(), 1
+            else:
+                arg0, arg1 = self._parse_ary_ident(), 0
+            self.expect("COMMA", "UCAT_ERR_SYNTAX", "Expected ','"); self.parse_expr(False, depth + 1)
+        elif t in ("DIR_FCLOSE", "DIR_CLOCK", "DIR_THROW"):
+            ssub = {"DIR_FCLOSE": 3, "DIR_CLOCK": 13, "DIR_THROW": 16}[t]
+            self.parse_expr(False, depth + 1)
+        elif t in ("DIR_FEXISTS", "DIR_FDELETE"):
+            ssub = 4 if t == "DIR_FEXISTS" else 5
+            arg0 = self._parse_str_or_fmt_arg()
+        elif t in ("DIR_PACK8", "DIR_PACK16", "DIR_PACK32"):
+            ssub, arg1 = 6, {"DIR_PACK8": 1, "DIR_PACK16": 2, "DIR_PACK32": 4}[t]
+            arg0 = self._parse_ary_ident()
+            self.expect("COMMA", "UCAT_ERR_SYNTAX", "Expected ','"); self.parse_expr(False, depth + 1)
+            self.expect("COMMA", "UCAT_ERR_SYNTAX", "Expected ','"); self.parse_expr(False, depth + 1)
+        elif t in ("DIR_UNPACK8", "DIR_UNPACK16", "DIR_UNPACK32"):
+            ssub, arg1 = 7, {"DIR_UNPACK8": 1, "DIR_UNPACK16": 2, "DIR_UNPACK32": 4}[t]
+            arg0 = self._parse_ary_ident()
+            self.expect("COMMA", "UCAT_ERR_SYNTAX", "Expected ','"); self.parse_expr(False, depth + 1)
+        elif t == "DIR_TCP":
+            ssub = 8
+            self.parse_expr(False, depth + 1); self.expect("COMMA", "UCAT_ERR_SYNTAX", "Expected ','")
+            if self.cur.type == "IDENT" and self.find_str_var(self.cur.text) >= 0:
+                arg0, arg1 = self._parse_str_ident(), 1
+            else:
+                arg0, arg1 = self._parse_ary_ident(), 0
+            self.expect("COMMA", "UCAT_ERR_SYNTAX", "Expected ','"); self.parse_expr(False, depth + 1)
+            self.expect("COMMA", "UCAT_ERR_SYNTAX", "Expected ','"); self.parse_expr(False, depth + 1)
+        elif t == "DIR_HTTP":
+            ssub = 9
+            self.parse_expr(False, depth + 1)
+            self.expect("COMMA", "UCAT_ERR_SYNTAX", "Expected ','"); arg0 = self._parse_str_or_fmt_arg()
+            self.expect("COMMA", "UCAT_ERR_SYNTAX", "Expected ','"); arg1 = self._parse_str_ident()
+        elif t == "DIR_JSON":
+            ssub = 10
+            arg0 = self._parse_str_ident()
+            self.expect("COMMA", "UCAT_ERR_SYNTAX", "Expected ','"); ksid = self._parse_str_or_fmt_arg()
+            self.expect("COMMA", "UCAT_ERR_SYNTAX", "Expected ','"); arg1 = self._parse_str_ident()
+            if ksid != 0xFF:
+                self._emit_fmt_op(0, 0, 0); self._emit_fmt_op(3, ksid, 0)
+        elif t in ("DIR_EVERY", "DIR_STOPTIMER"):
+            ssub = 11
+            arg1 = 0 if t == "DIR_EVERY" else 1
+            if t == "DIR_EVERY":
+                self.parse_expr(False, depth + 1); self.expect("COMMA", "UCAT_ERR_SYNTAX", "Expected ','")
+            if self.cur.type == "KW_J":
+                self.advance()
+                lname, lnl, lnc = self.parse_paren_ident()
+                lid = self.find_label(lname) if self.emit else 0
+                if self.emit and lid < 0:
+                    raise UcatError("UCAT_ERR_UNDEFINED_LABEL", lnl, lnc, f"Undefined @{lname}")
+                arg0 = lid
+            elif self.cur.type == "IDENT":
+                lid = self.find_label(self.cur.text) if self.emit else 0
+                if self.emit and lid < 0:
+                    raise UcatError("UCAT_ERR_UNDEFINED_LABEL", self.cur.line, self.cur.col, f"Undefined @{self.cur.text}")
+                arg0 = lid
+                self.advance()
+            else:
+                raise UcatError("UCAT_ERR_SYNTAX", self.cur.line, self.cur.col, "Expected timer @label name")
+        elif t == "DIR_ARGV":
+            ssub = 15
+            self.parse_expr(False, depth + 1)
+            self.expect("COMMA", "UCAT_ERR_SYNTAX", "Expected ','"); arg0 = self._parse_str_ident()
+        if self.cur.type == "EOF":
+            raise UcatError("UCAT_ERR_UNCLOSED_PAREN", lp.line, lp.col, "Unclosed '('")
+        self.expect("RPAREN", "UCAT_ERR_SYNTAX", "Expected ')'")
+        self.emit_u8(OP_SYS_IO); self.emit_u8(ssub); self.emit_u8(arg0); self.emit_u8(arg1)
+
+    def parse_shift_tail(self, depth: int) -> None:
+        while self.cur.type in ("KW_SHL", "KW_SHR"):
+            sub = 4 if self.cur.type == "KW_SHL" else 5
+            self.advance(); self.parse_primary(depth); self.parse_mul_tail(depth); self.parse_add_tail(depth)
+            self.emit_u8(OP_BITWISE); self.emit_u8(sub)
+
+    def parse_bit_tail(self, depth: int) -> None:
+        while self.cur.type in ("KW_BIT_AND", "KW_BIT_OR", "KW_BIT_NOR", "KW_BIT_XOR"):
+            sub = {"KW_BIT_AND": 0, "KW_BIT_OR": 1, "KW_BIT_NOR": 2, "KW_BIT_XOR": 3}[self.cur.type]
+            self.advance(); self.parse_primary(depth); self.parse_mul_tail(depth); self.parse_add_tail(depth); self.parse_shift_tail(depth)
+            self.emit_u8(OP_BITWISE); self.emit_u8(sub)
+
     def parse_cmp_tail(self, stmt_top: bool, depth: int) -> None:
         had_cmp = False
         while self.cur.type in ("KW_E", "KW_NE", "KW_ST", "KW_BT"):
@@ -984,6 +1701,8 @@ class Compiler:
             self.parse_primary(depth)
             self.parse_mul_tail(depth)
             self.parse_add_tail(depth)
+            self.parse_shift_tail(depth)
+            self.parse_bit_tail(depth)
             self.emit_u8(op)
             had_cmp = True
 
@@ -993,6 +1712,8 @@ class Compiler:
             self.parse_primary(depth)
             self.parse_mul_tail(depth)
             self.parse_add_tail(depth)
+            self.parse_shift_tail(depth)
+            self.parse_bit_tail(depth)
             self.parse_cmp_tail(stmt_top, depth)
             self.emit_u8(OP_AND)
 
@@ -1002,6 +1723,8 @@ class Compiler:
             self.parse_primary(depth)
             self.parse_mul_tail(depth)
             self.parse_add_tail(depth)
+            self.parse_shift_tail(depth)
+            self.parse_bit_tail(depth)
             self.parse_cmp_tail(stmt_top, depth)
             self.parse_and_tail(stmt_top, depth)
             self.emit_u8(OP_OR)
@@ -1010,11 +1733,13 @@ class Compiler:
         self.parse_primary(depth)
         self.parse_mul_tail(depth)
         self.parse_add_tail(depth)
+        self.parse_shift_tail(depth)
+        self.parse_bit_tail(depth)
         self.parse_cmp_tail(stmt_top, depth)
         self.parse_and_tail(stmt_top, depth)
         self.parse_or_tail(stmt_top, depth)
 
-    def parse_jump_target(self, is_uwc: bool) -> None:
+    def parse_jump_target(self, is_uwc: bool, expr_call: bool = False) -> None:
         self.expect("KW_J", "UCAT_ERR_SYNTAX", "Expected 'J'")
         if self.cur.type != "LPAREN":
             raise UcatError("UCAT_ERR_SYNTAX", self.cur.line, self.cur.col, "Expected '(' after 'J'")
@@ -1065,6 +1790,8 @@ class Compiler:
             raise UcatError("UCAT_ERR_SYNTAX", self.lex.line, self.lex.col, "Expected '(' or ')' in J()")
 
         if not self.emit:
+            if expr_call:
+                self.emit_u8(OP_PUSH_RET)
             return
         lid = self.find_label(name)
         if lid < 0:
@@ -1072,8 +1799,8 @@ class Compiler:
         lbl = self.prog.labels[lid]
         if argc != lbl.argc:
             raise UcatError("UCAT_ERR_SYNTAX", nl, nc, f"Expected {lbl.argc} args for @{name}, got {argc}")
-        if argc > 0 and (not lbl.is_func or is_uwc):
-            raise UcatError("UCAT_ERR_SYNTAX", nl, nc, f"Parameterized call J({name}(...)) requires @name(...) ... @end")
+        if (argc > 0 or expr_call) and (not lbl.is_func or is_uwc):
+            raise UcatError("UCAT_ERR_SYNTAX", nl, nc, f"Parameterized/expr call J({name}()) requires @name ... @end")
         if is_uwc:
             op = OP_UWC_CALL if lbl.is_func else OP_UWC_JMP
         else:
@@ -1085,6 +1812,8 @@ class Compiler:
         else:
             self.emit_u16(0)
             self.patches.append((patch_pc, lid))
+        if expr_call:
+            self.emit_u8(OP_PUSH_RET)
 
     def _parse_screen_body(self, lp: Token, is_w: bool) -> None:
         while self.lex.pos < self.lex.n and self.lex.peek() in (" ", "\t"):
@@ -1111,6 +1840,13 @@ class Compiler:
             if self.lex.pos >= self.lex.n or self.lex.peek() != ")":
                 raise UcatError("UCAT_ERR_UNCLOSED_PAREN", lp.line, lp.col, "Expected ')' after string")
             self.lex.advance()
+            if self._has_fmt_braces(raw):
+                after_lex = self.lex.clone()
+                self._emit_fmt_string(raw, True, ql, qc)
+                self.lex = after_lex
+                self._emit_fmt_op(5 if is_w else 4, 0, 0)
+                self.advance()
+                return
             soff = self.add_string(raw, True)
             self.emit_u8(OP_WPRINT_STR if is_w else OP_PRINT_STR)
             if is_w:
@@ -1141,16 +1877,24 @@ class Compiler:
                 self.emit_u8(reg)
             self.advance()
             return
-        if raw.endswith("]") and "[" in raw:
-            aname = raw[:raw.index("[")]
-            if self.find_array(aname) >= 0:
+        str_sid = self.find_str_var(raw)
+        if str_sid >= 0:
+            self.emit_u8(OP_STR_OP)
+            self.emit_u8(11 if is_w else 10)
+            self.emit_u8(str_sid)
+            self.emit_u8(0)
+            self.advance()
+            return
+        if ("[" in raw and raw.endswith("]")) or "." in raw:
+            pfx = raw[:raw.index("[")] if "[" in raw else raw[:raw.index(".")]
+            if self.find_array(pfx) >= 0 or pfx in self.enums:
                 saved = self.lex.clone()
                 self.rewind(rs, lp.line, lp.col)
                 self.lex.n = rs + len(raw)
                 self.advance()
                 self.parse_primary(0)
                 if self.cur.type != "EOF":
-                    raise UcatError("UCAT_ERR_SYNTAX", self.cur.line, self.cur.col, "Bad array expression in print")
+                    raise UcatError("UCAT_ERR_SYNTAX", self.cur.line, self.cur.col, "Bad array/struct expression in print")
                 self.lex = saved
                 self.next_tok = None
                 self.emit_u8(OP_WPRINT_VAL if is_w else OP_PRINT_VAL)
@@ -1160,7 +1904,7 @@ class Compiler:
                 return
         if raw in self.aliases:
             saved = self.lex.clone()
-            self.lex = Lexer(self.aliases[raw], self.aliases)
+            self.lex = Lexer(self.aliases[raw], self.aliases, saved.defines)
             self.next_tok = None
             self.advance()
             self.parse_expr(False, 0)
@@ -1252,12 +1996,23 @@ class Compiler:
         self.parse_expr(False, depth + 1)
         self.expect("COMMA", "UCAT_ERR_SYNTAX", "Expected ',' after y in #w()")
         if self.cur.type == "STRING":
+            if self._has_fmt_braces(self.cur.text):
+                self._emit_fmt_string(self.cur.text, True, self.cur.line, self.cur.col)
+                self.advance()
+                self.expect("RPAREN", "UCAT_ERR_SYNTAX", "Expected ')' after #w(x, y, \"text\")")
+                self._emit_fmt_op(5, 1, 0)
+                return
             soff = self.add_string(self.cur.text, True)
             self.advance()
             self.expect("RPAREN", "UCAT_ERR_SYNTAX", "Expected ')' after #w(x, y, \"text\")")
             self.emit_u8(OP_WPRINT_STR)
             self.emit_u8(1)
             self.emit_u16(soff)
+        elif self.cur.type == "IDENT" and self.find_str_var(self.cur.text) >= 0:
+            wsid = self.find_str_var(self.cur.text)
+            self.advance()
+            self.expect("RPAREN", "UCAT_ERR_SYNTAX", "Expected ')' after #w(x, y, str)")
+            self.emit_u8(OP_STR_OP); self.emit_u8(11); self.emit_u8(wsid); self.emit_u8(1)
         else:
             self.parse_expr(False, depth + 1)
             self.expect("RPAREN", "UCAT_ERR_SYNTAX", "Expected ')' after #w(x, y, expr)")
@@ -1351,28 +2106,86 @@ class Compiler:
     def parse_ary_decl(self) -> None:
         self.advance()  # #ARY
         name, nl, nc = self.parse_paren_ident()
-        if self.cur.type != "REG" or self.cur.sub != REG_X:
-            raise UcatError("UCAT_ERR_SYNTAX", self.cur.line, self.cur.col, "Expected 'X=' after #ARY(name)")
-        self.advance()
-        self.expect("EQ_ASSIGN", "UCAT_ERR_SYNTAX", "Expected '='")
-        dx = self.parse_ary_dim()
-        if self.cur.type == "COMMA":
+        dx, dy = 1, 1
+        sname: Optional[str] = None
+        if self.cur.type == "IDENT" and self.cur.text == "as":
             self.advance()
-        if self.cur.type != "REG" or self.cur.sub != REG_Y:
-            raise UcatError("UCAT_ERR_SYNTAX", self.cur.line, self.cur.col, "Expected 'Y='")
-        self.advance()
-        self.expect("EQ_ASSIGN", "UCAT_ERR_SYNTAX", "Expected '='")
-        dy = self.parse_ary_dim()
+            if self.cur.type != "IDENT" or self.cur.text not in self.structs:
+                raise UcatError("UCAT_ERR_SYNTAX", self.cur.line, self.cur.col, "Expected valid #STRUCT name after 'as'")
+            sname = self.cur.text
+            dy = len(self.structs[sname])
+            self.advance()
+        else:
+            if self.cur.type != "REG" or self.cur.sub != REG_X:
+                raise UcatError("UCAT_ERR_SYNTAX", self.cur.line, self.cur.col, "Expected 'X=' or 'as Struct' after #ARY(name)")
+            self.advance(); self.expect("EQ_ASSIGN", "UCAT_ERR_SYNTAX", "Expected '='")
+            dx = self.parse_ary_dim()
+            if self.cur.type == "COMMA":
+                self.advance()
+            if self.cur.type == "IDENT" and self.cur.text == "as":
+                self.advance()
+                if self.cur.type != "IDENT" or self.cur.text not in self.structs:
+                    raise UcatError("UCAT_ERR_SYNTAX", self.cur.line, self.cur.col, "Expected valid #STRUCT name after 'as'")
+                sname = self.cur.text
+                dy = len(self.structs[sname])
+                self.advance()
+            else:
+                if self.cur.type != "REG" or self.cur.sub != REG_Y:
+                    raise UcatError("UCAT_ERR_SYNTAX", self.cur.line, self.cur.col, "Expected 'Y=' or 'as Struct'")
+                self.advance(); self.expect("EQ_ASSIGN", "UCAT_ERR_SYNTAX", "Expected '='")
+                dy = self.parse_ary_dim()
         if self.pass_num == 1:
             if self.find_array(name) >= 0:
                 raise UcatError("UCAT_ERR_DUPLICATE_ARRAY", nl, nc, f"Duplicate #ARY({name})")
             if len(self.prog.arrays) >= UCAT_MAX_ARRAYS or dx * dy > UCAT_MAX_ARRAY_POOL - self.prog.array_pool_used:
                 raise UcatError("UCAT_ERR_CAPACITY", nl, nc, "Array capacity exceeded")
+            aid = len(self.prog.arrays)
             self.prog.arrays.append(ArrayInfo(name, self.prog.array_pool_used, dx, dy, dx * dy))
+            self.ary_struct[aid] = sname
             self.prog.array_pool_used += dx * dy
 
+    def _parse_paren_block(self, depth: int, msg: str = "Unclosed '('") -> None:
+        lp = self.cur
+        self.expect("LPAREN", "UCAT_ERR_SYNTAX", "Expected '('")
+        while self.cur.type != "RPAREN":
+            if self.cur.type == "EOF":
+                raise UcatError("UCAT_ERR_UNCLOSED_PAREN", lp.line, lp.col, msg)
+            self.parse_statement(depth + 1)
+        self.advance()
+
+    def _parse_if_tail(self, jz_patch: int, depth: int) -> None:
+        end_patches: List[int] = []
+        while self.cur.type in ("KW_ELF", "KW_ELS"):
+            self.emit_u8(OP_JMP)
+            end_patches.append(len(self.prog.code))
+            self.emit_u16(0)
+            if self.emit and jz_patch != UCAT_INVALID_PC:
+                struct.pack_into("<H", self.prog.code, jz_patch, len(self.prog.code))
+            if self.cur.type == "KW_ELF":
+                self.advance()
+                lp = self.cur
+                self.expect("LPAREN", "UCAT_ERR_SYNTAX", "Expected '(' after Elf")
+                self.parse_expr(False, depth + 1)
+                if self.cur.type == "EOF":
+                    raise UcatError("UCAT_ERR_UNCLOSED_PAREN", lp.line, lp.col, "Unclosed '(' in Elf")
+                self.expect("RPAREN", "UCAT_ERR_SYNTAX", "Expected ')' after Elf condition")
+                self.emit_u8(OP_JZ)
+                jz_patch = len(self.prog.code)
+                self.emit_u16(0)
+                self._parse_paren_block(depth, "Unclosed '(' in Elf block")
+            else:
+                self.advance()
+                jz_patch = UCAT_INVALID_PC
+                self._parse_paren_block(depth, "Unclosed '(' in Els block")
+                break
+        if self.emit:
+            if jz_patch != UCAT_INVALID_PC:
+                struct.pack_into("<H", self.prog.code, jz_patch, len(self.prog.code))
+            for ep in end_patches:
+                struct.pack_into("<H", self.prog.code, ep, len(self.prog.code))
+
     def parse_cond_suffix(self, depth: int) -> None:
-        self.advance()  # E
+        self.advance()  # E or If
         if self.cur.type == "KW_J":
             self.emit_u8(OP_JZ)
             jz_patch = len(self.prog.code)
@@ -1382,20 +2195,13 @@ class Compiler:
                 struct.pack_into("<H", self.prog.code, jz_patch, len(self.prog.code))
             return
         if self.cur.type == "LPAREN":
-            lp = self.cur
-            self.advance()
             self.emit_u8(OP_JZ)
             jz_patch = len(self.prog.code)
             self.emit_u16(0)
-            while self.cur.type != "RPAREN":
-                if self.cur.type == "EOF":
-                    raise UcatError("UCAT_ERR_UNCLOSED_PAREN", lp.line, lp.col, "Unclosed '(' in E() block")
-                self.parse_statement(depth + 1)
-            self.advance()
-            if self.emit:
-                struct.pack_into("<H", self.prog.code, jz_patch, len(self.prog.code))
+            self._parse_paren_block(depth, "Unclosed '(' in E()/If() block")
+            self._parse_if_tail(jz_patch, depth)
             return
-        raise UcatError("UCAT_ERR_SYNTAX", self.cur.line, self.cur.col, "Expected '(' or 'J()' after 'E'")
+        raise UcatError("UCAT_ERR_SYNTAX", self.cur.line, self.cur.col, "Expected '(' or 'J()' after 'E'/'If'")
 
     def parse_de_decl(self) -> None:
         self.advance()  # #De
@@ -1712,6 +2518,361 @@ class Compiler:
             self._parse_comm_cmd(0, depth)
         elif t == "DIR_SER":
             self._parse_comm_cmd(1, depth)
+        elif t == "DIR_STR":
+            self.advance()
+            lp = self.cur
+            self.expect("LPAREN", "UCAT_ERR_SYNTAX", "Expected '(' after #STR")
+            if self.cur.type != "IDENT":
+                raise UcatError("UCAT_ERR_SYNTAX", self.cur.line, self.cur.col, "Expected string variable name")
+            nl, nc, sname = self.cur.line, self.cur.col, self.cur.text
+            self.advance()
+            if self.cur.type == "COMMA":
+                self.advance()
+                if self.cur.type == "KW_V":
+                    self.parse_v_literal()
+                elif self.cur.type == "NUM":
+                    self.advance()
+                else:
+                    raise UcatError("UCAT_ERR_SYNTAX", self.cur.line, self.cur.col, "Expected length in #STR")
+            if self.cur.type == "EOF":
+                raise UcatError("UCAT_ERR_UNCLOSED_PAREN", lp.line, lp.col, "Unclosed '(' in #STR")
+            self.expect("RPAREN", "UCAT_ERR_SYNTAX", "Expected ')' in #STR")
+            if self.pass_num == 1:
+                if sname in self.str_names:
+                    raise UcatError("UCAT_ERR_SYNTAX", nl, nc, f"Duplicate #STR({sname})")
+                if len(self.str_names) >= UCAT_MAX_STR_VARS:
+                    raise UcatError("UCAT_ERR_CAPACITY", nl, nc, "Exceeded UCAT_MAX_STR_VARS")
+                sid = len(self.str_names)
+                self.str_names.append(sname)
+            else:
+                sid = self.find_str_var(sname)
+            if self.cur.type == "EQ_ASSIGN":
+                self.advance()
+                if self.cur.type != "STRING":
+                    raise UcatError("UCAT_ERR_SYNTAX", self.cur.line, self.cur.col, "Expected string initializer")
+                if self._has_fmt_braces(self.cur.text):
+                    self._emit_fmt_string(self.cur.text, True, self.cur.line, self.cur.col)
+                    self.advance(); self._emit_fmt_op(6, sid, 0); self.emit_u8(OP_POP)
+                else:
+                    soff = self.add_string(self.cur.text, True)
+                    self.advance()
+                    self.emit_u8(OP_STR_LIT); self.emit_u8(0); self.emit_u8(sid); self.emit_u16(soff)
+        elif t == "DIR_STRUCT":
+            self.advance()
+            sname, nl, nc = self.parse_paren_ident()
+            lb = self.cur
+            self.expect("LBRACE", "UCAT_ERR_SYNTAX", "Expected '{' after #STRUCT")
+            fields: List[str] = []
+            while self.cur.type != "RBRACE":
+                if self.cur.type == "EOF":
+                    raise UcatError("UCAT_ERR_SYNTAX", lb.line, lb.col, "Unclosed '{' in #STRUCT")
+                if self.cur.type != "IDENT":
+                    raise UcatError("UCAT_ERR_SYNTAX", self.cur.line, self.cur.col, "Expected field name")
+                fields.append(self.cur.text); self.advance()
+                if self.cur.type == "COMMA":
+                    self.advance()
+            if not fields:
+                raise UcatError("UCAT_ERR_SYNTAX", lb.line, lb.col, "Empty #STRUCT")
+            self.advance()
+            if self.pass_num == 1:
+                if sname in self.structs:
+                    raise UcatError("UCAT_ERR_SYNTAX", nl, nc, f"Duplicate #STRUCT({sname})")
+                self.structs[sname] = fields
+        elif t == "DIR_ENUM":
+            self.advance()
+            ename = ""
+            if self.cur.type == "LPAREN":
+                ename, _, _ = self.parse_paren_ident()
+            lb = self.cur
+            self.expect("LBRACE", "UCAT_ERR_SYNTAX", "Expected '{' in #ENUM")
+            members: Dict[str, float] = {}
+            next_v = 0.0
+            while self.cur.type != "RBRACE":
+                if self.cur.type == "EOF":
+                    raise UcatError("UCAT_ERR_SYNTAX", lb.line, lb.col, "Unclosed '{' in #ENUM")
+                if self.cur.type != "IDENT":
+                    raise UcatError("UCAT_ERR_SYNTAX", self.cur.line, self.cur.col, "Expected enum member")
+                mname = self.cur.text; self.advance()
+                if self.cur.type == "EQ_ASSIGN":
+                    self.advance()
+                    neg = False
+                    if self.cur.type == "MINUS":
+                        neg = True; self.advance()
+                    if self.cur.type == "KW_V":
+                        next_v = self.parse_v_literal()
+                    elif self.cur.type == "NUM":
+                        next_v = self.cur.num_val; self.advance()
+                    else:
+                        raise UcatError("UCAT_ERR_SYNTAX", self.cur.line, self.cur.col, "Expected number in #ENUM")
+                    if neg:
+                        next_v = -next_v
+                members[mname] = next_v
+                next_v += 1.0
+                if self.cur.type == "COMMA":
+                    self.advance()
+            self.advance()
+            if self.pass_num == 1:
+                for k, v in members.items():
+                    self.unqual_enums.setdefault(k, v)
+                if ename:
+                    self.enums[ename] = members
+        elif t == "DIR_LOC":
+            self.advance()
+            lp = self.cur
+            self.expect("LPAREN", "UCAT_ERR_SYNTAX", "Expected '(' after #loc")
+            while self.cur.type != "RPAREN":
+                if self.cur.type == "EOF":
+                    raise UcatError("UCAT_ERR_UNCLOSED_PAREN", lp.line, lp.col, "Unclosed '(' in #loc")
+                if self.cur.type != "IDENT":
+                    raise UcatError("UCAT_ERR_SYNTAX", self.cur.line, self.cur.col, "Expected variable in #loc")
+                lname = self.cur.text
+                slot = self.find_active_local(lname)
+                if self.pass_num == 1 and slot < 0:
+                    if 0 <= self.active_func_id < len(self.prog.labels):
+                        plist = self.prog.labels[self.active_func_id].params
+                        if len(plist) >= UCAT_MAX_FRAME_LOCALS:
+                            raise UcatError("UCAT_ERR_CAPACITY", self.cur.line, self.cur.col, "Exceeded frame local slots")
+                        slot = len(plist); plist.append(lname)
+                    else:
+                        if len(self.top_locals) >= UCAT_MAX_FRAME_LOCALS:
+                            raise UcatError("UCAT_ERR_CAPACITY", self.cur.line, self.cur.col, "Exceeded top-level #loc vars")
+                        slot = len(self.top_locals); self.top_locals.append(lname)
+                self.advance()
+                if self.cur.type == "EQ_ASSIGN":
+                    self.advance(); self.parse_expr(False, depth + 1)
+                    self.emit_u8(OP_STORE_LOCAL); self.emit_u8(slot if slot >= 0 else 0)
+                if self.cur.type == "COMMA":
+                    self.advance()
+                else:
+                    break
+            self.expect("RPAREN", "UCAT_ERR_SYNTAX", "Expected ')' in #loc")
+        elif t == "KW_IF":
+            self.advance()
+            lp = self.cur
+            self.expect("LPAREN", "UCAT_ERR_SYNTAX", "Expected '(' after If")
+            self.parse_expr(False, depth + 1)
+            if self.cur.type == "EOF":
+                raise UcatError("UCAT_ERR_UNCLOSED_PAREN", lp.line, lp.col, "Unclosed '(' in If")
+            self.expect("RPAREN", "UCAT_ERR_SYNTAX", "Expected ')'")
+            self.emit_u8(OP_JZ)
+            jz_patch = len(self.prog.code); self.emit_u16(0)
+            self._parse_paren_block(depth, "Unclosed '(' in If block")
+            self._parse_if_tail(jz_patch, depth)
+        elif t == "KW_RUL":
+            self.advance()
+            lp = self.cur
+            self.expect("LPAREN", "UCAT_ERR_SYNTAX", "Expected '(' after RUL")
+            cstart, cl, cc = self.cur.offset, self.cur.line, self.cur.col
+            pd = 1
+            while pd > 0:
+                if self.cur.type == "EOF":
+                    raise UcatError("UCAT_ERR_UNCLOSED_PAREN", lp.line, lp.col, "Unclosed '(' in RUL")
+                if self.cur.type == "LPAREN":
+                    pd += 1
+                elif self.cur.type == "RPAREN":
+                    pd -= 1
+                    if pd == 0:
+                        break
+                self.advance()
+            cend = self.cur.offset
+            self.advance()
+            body_pc = len(self.prog.code)
+            self._loop_push(True, UCAT_INVALID_PC)
+            self._parse_paren_block(depth, "Unclosed '(' in RUL body")
+            self._loop_patch_cont(len(self.prog.code))
+            saved = (self.lex.clone(), self.cur, self.next_tok)
+            self.rewind(cstart, cl, cc); self.lex.n = cend
+            self.advance(); self.parse_expr(False, depth + 1)
+            if self.cur.type != "EOF":
+                self.lex, self.cur, self.next_tok = saved
+                raise UcatError("UCAT_ERR_SYNTAX", self.cur.line, self.cur.col, "Bad RUL condition")
+            self.lex, self.cur, self.next_tok = saved
+            self.emit_u8(OP_JZ); self.emit_u16(body_pc)
+            self._loop_pop_patch_brk(len(self.prog.code))
+        elif t == "KW_FOR":
+            self.advance()
+            hl, hc = self.cur.line, self.cur.col
+            self.expect("LPAREN", "UCAT_ERR_SYNTAX", "Expected '(' after For")
+            lv = self._parse_lvalue(depth)
+            if lv[0] not in ("reg", "loc"):
+                raise UcatError("UCAT_ERR_SYNTAX", hl, hc, "Use N/X/Y/Z or #loc variable as For loop counter")
+            self.expect("COMMA", "UCAT_ERR_SYNTAX", "Expected ',' after For variable")
+            self.parse_expr(False, depth + 1)
+            self._emit_store_lval(lv)
+            self.expect("COMMA", "UCAT_ERR_SYNTAX", "Expected ',' after For start")
+            step_neg, has_step = False, False
+            end_s, end_l, end_c = self.cur.offset, self.cur.line, self.cur.col
+            step_s = step_l = step_c = step_e = 0
+            end_e = end_s
+            pd = 1
+            while pd > 0:
+                if self.cur.type == "EOF":
+                    raise UcatError("UCAT_ERR_UNCLOSED_PAREN", hl, hc, "Unclosed '(' in For")
+                if self.cur.type == "LPAREN":
+                    pd += 1
+                elif self.cur.type == "RPAREN":
+                    pd -= 1
+                    if pd == 0:
+                        if not has_step:
+                            end_e = self.cur.offset
+                        else:
+                            step_e = self.cur.offset
+                        break
+                elif self.cur.type == "COMMA" and pd == 1 and not has_step:
+                    end_e = self.cur.offset
+                    has_step = True
+                    self.advance()
+                    step_s, step_l, step_c = self.cur.offset, self.cur.line, self.cur.col
+                    if self.cur.type == "MINUS":
+                        step_neg = True
+                    continue
+                self.advance()
+            self.advance()
+            hdr_pc = len(self.prog.code)
+            self._emit_load_lval(lv)
+            saved = (self.lex.clone(), self.cur, self.next_tok)
+            self.rewind(end_s, end_l, end_c); self.lex.n = end_e
+            self.advance(); self.parse_expr(False, depth + 1)
+            if self.cur.type != "EOF":
+                self.lex, self.cur, self.next_tok = saved
+                raise UcatError("UCAT_ERR_SYNTAX", self.cur.line, self.cur.col, "Bad For end expression")
+            self.lex, self.cur, self.next_tok = saved
+            self.emit_u8(OP_GT if step_neg else OP_LT)
+            self.emit_u8(OP_JZ)
+            for_exit_patch = len(self.prog.code); self.emit_u16(0)
+            self._loop_push(True, UCAT_INVALID_PC)
+            self._parse_paren_block(depth, "Unclosed '(' in For body")
+            self._loop_patch_cont(len(self.prog.code))
+            self._emit_load_lval(lv)
+            if has_step:
+                saved = (self.lex.clone(), self.cur, self.next_tok)
+                self.rewind(step_s, step_l, step_c); self.lex.n = step_e
+                self.advance(); self.parse_expr(False, depth + 1)
+                if self.cur.type != "EOF":
+                    self.lex, self.cur, self.next_tok = saved
+                    raise UcatError("UCAT_ERR_SYNTAX", self.cur.line, self.cur.col, "Bad For step expression")
+                self.lex, self.cur, self.next_tok = saved
+            else:
+                self.emit_u8(OP_PUSH_1)
+            self.emit_u8(OP_ADD); self._emit_store_lval(lv)
+            self.emit_u8(OP_JMP); self.emit_u16(hdr_pc)
+            if self.emit:
+                struct.pack_into("<H", self.prog.code, for_exit_patch, len(self.prog.code))
+            self._loop_pop_patch_brk(len(self.prog.code))
+        elif t == "KW_BRK":
+            self.advance()
+            if not self.loop_ctx:
+                raise UcatError("UCAT_ERR_SYNTAX", self.cur.line, self.cur.col, "Brk used outside loop/Swt")
+            self.emit_u8(OP_JMP)
+            self.loop_ctx[-1]["brk"].append(len(self.prog.code))
+            self.emit_u16(0)
+        elif t == "KW_CNT":
+            self.advance()
+            tgt_ctx = next((c for c in reversed(self.loop_ctx) if c["can_cont"]), None)
+            if tgt_ctx is None:
+                raise UcatError("UCAT_ERR_SYNTAX", self.cur.line, self.cur.col, "Cnt used outside loop")
+            self.emit_u8(OP_JMP)
+            if tgt_ctx["cont_pc"] != UCAT_INVALID_PC:
+                self.emit_u16(tgt_ctx["cont_pc"])
+            else:
+                tgt_ctx["cont"].append(len(self.prog.code))
+                self.emit_u16(0)
+        elif t == "KW_SWT":
+            self.advance()
+            sl, sc = self.cur.line, self.cur.col
+            self.expect("LPAREN", "UCAT_ERR_SYNTAX", "Expected '(' after Swt")
+            self.parse_expr(False, depth + 1)
+            if self.cur.type == "EOF":
+                raise UcatError("UCAT_ERR_UNCLOSED_PAREN", sl, sc, "Unclosed '(' in Swt")
+            self.expect("RPAREN", "UCAT_ERR_SYNTAX", "Expected ')'")
+            bl, bc = self.cur.line, self.cur.col
+            self.expect("LPAREN", "UCAT_ERR_SYNTAX", "Expected '(' for Swt body")
+            self._loop_push(False, UCAT_INVALID_PC)
+            end_patches: List[int] = []
+            saw_def = False
+            while self.cur.type != "RPAREN":
+                if self.cur.type == "EOF":
+                    raise UcatError("UCAT_ERR_UNCLOSED_PAREN", bl, bc, "Unclosed '(' in Swt")
+                if self.cur.type == "KW_CAS":
+                    if saw_def:
+                        raise UcatError("UCAT_ERR_SYNTAX", self.cur.line, self.cur.col, "Cas cannot follow Def")
+                    self.advance()
+                    cl, cc = self.cur.line, self.cur.col
+                    self.expect("LPAREN", "UCAT_ERR_SYNTAX", "Expected '(' after Cas")
+                    vi = 0
+                    while True:
+                        self.emit_u8(OP_DUP)
+                        self.parse_expr(False, depth + 1)
+                        self.emit_u8(OP_EQ)
+                        if vi > 0:
+                            self.emit_u8(OP_OR)
+                        vi += 1
+                        if self.cur.type == "COMMA":
+                            self.advance()
+                        else:
+                            break
+                    if self.cur.type == "EOF":
+                        raise UcatError("UCAT_ERR_UNCLOSED_PAREN", cl, cc, "Unclosed '(' in Cas")
+                    self.expect("RPAREN", "UCAT_ERR_SYNTAX", "Expected ')' after Cas value")
+                    self.emit_u8(OP_JZ)
+                    next_cas = len(self.prog.code); self.emit_u16(0)
+                    self.emit_u8(OP_POP)
+                    self._parse_paren_block(depth, "Unclosed '(' in Cas block")
+                    self.emit_u8(OP_JMP); end_patches.append(len(self.prog.code)); self.emit_u16(0)
+                    if self.emit:
+                        struct.pack_into("<H", self.prog.code, next_cas, len(self.prog.code))
+                elif self.cur.type == "KW_DEF":
+                    if saw_def:
+                        raise UcatError("UCAT_ERR_SYNTAX", self.cur.line, self.cur.col, "Duplicate Def in Swt")
+                    saw_def = True
+                    self.advance()
+                    self.emit_u8(OP_POP)
+                    self._parse_paren_block(depth, "Unclosed '(' in Def block")
+                else:
+                    raise UcatError("UCAT_ERR_SYNTAX", self.cur.line, self.cur.col, "Expected Cas() or Def() inside Swt")
+            self.advance()
+            if not saw_def:
+                self.emit_u8(OP_POP)
+            if self.emit:
+                for ep in end_patches:
+                    struct.pack_into("<H", self.prog.code, ep, len(self.prog.code))
+            self._loop_pop_patch_brk(len(self.prog.code))
+        elif t == "KW_RET":
+            if self.active_func_id < 0 and self.active_isr < 0:
+                raise UcatError("UCAT_ERR_SYNTAX", self.cur.line, self.cur.col, "Ret() must be inside @func ... @end")
+            self.advance()
+            lp = self.cur
+            self.expect("LPAREN", "UCAT_ERR_SYNTAX", "Expected '(' after Ret")
+            self.parse_expr(False, depth + 1)
+            if self.cur.type == "EOF":
+                raise UcatError("UCAT_ERR_UNCLOSED_PAREN", lp.line, lp.col, "Unclosed '(' in Ret")
+            self.expect("RPAREN", "UCAT_ERR_SYNTAX", "Expected ')' in Ret")
+            self.emit_u8(OP_RET_VAL)
+        elif t == "KW_TRY":
+            self.advance()
+            self.emit_u8(OP_TRY_BEGIN)
+            catch_patch = len(self.prog.code); self.emit_u16(0)
+            self._parse_paren_block(depth, "Unclosed '(' in TRY")
+            self.emit_u8(OP_TRY_END)
+            self.emit_u8(OP_JMP); after_catch = len(self.prog.code); self.emit_u16(0)
+            if self.emit:
+                struct.pack_into("<H", self.prog.code, catch_patch, len(self.prog.code))
+            self.expect("KW_CATCH", "UCAT_ERR_SYNTAX", "Expected CATCH after TRY")
+            cl, cc = self.cur.line, self.cur.col
+            self.expect("LPAREN", "UCAT_ERR_SYNTAX", "Expected '(' after CATCH")
+            if self.cur.type == "RPAREN":
+                self.emit_u8(OP_POP); self.advance()
+            else:
+                lv = self._parse_lvalue(depth)
+                if lv[0] not in ("reg", "loc"):
+                    raise UcatError("UCAT_ERR_SYNTAX", cl, cc, "CATCH variable must be register or #loc")
+                if self.cur.type == "EOF":
+                    raise UcatError("UCAT_ERR_UNCLOSED_PAREN", cl, cc, "Unclosed '(' in CATCH")
+                self.expect("RPAREN", "UCAT_ERR_SYNTAX", "Expected ')'")
+                self._emit_store_lval(lv)
+            self._parse_paren_block(depth, "Unclosed '(' in CATCH block")
+            if self.emit:
+                struct.pack_into("<H", self.prog.code, after_catch, len(self.prog.code))
         elif t in ("DIR_IUCAT0", "DIR_IUCAT1"):
             irq = 0 if t == "DIR_IUCAT0" else 1
             if self.loop_depth > 0 or self.active_func_id >= 0 or self.active_isr >= 0:
@@ -1905,8 +3066,25 @@ class Compiler:
         elif t == "IDENT":
             nl, nc, name = self.cur.line, self.cur.col, self.cur.text
             nxt = self.peek_next()
+            str_sid = self.find_str_var(name)
+            if str_sid >= 0 and nxt.type == "EQ_ASSIGN":
+                self.advance(); self.advance()
+                if self.cur.type == "STRING":
+                    if self._has_fmt_braces(self.cur.text):
+                        self._emit_fmt_string(self.cur.text, True, self.cur.line, self.cur.col)
+                        self.advance(); self._emit_fmt_op(6, str_sid, 0); self.emit_u8(OP_POP)
+                    else:
+                        soff = self.add_string(self.cur.text, True)
+                        self.advance()
+                        self.emit_u8(OP_STR_LIT); self.emit_u8(0); self.emit_u8(str_sid); self.emit_u16(soff)
+                elif self.cur.type == "IDENT" and self.find_str_var(self.cur.text) >= 0:
+                    rsid = self.find_str_var(self.cur.text); self.advance()
+                    self.emit_u8(OP_STR_OP); self.emit_u8(0); self.emit_u8(str_sid); self.emit_u8(rsid)
+                else:
+                    raise UcatError("UCAT_ERR_SYNTAX", self.cur.line, self.cur.col, "Expected string after '='")
+                return
             loc_id = self.find_active_local(name)
-            if loc_id >= 0 and nxt.type != "LBRACK":
+            if loc_id >= 0 and nxt.type not in ("LBRACK", "DOT"):
                 if nxt.type == "EQ_ASSIGN":
                     self.advance()
                     self.advance()
@@ -1917,8 +3095,44 @@ class Compiler:
                     self.parse_expr(True, depth + 1)
                     if self.cur.type in ("KW_E", "KW_IF"):
                         self.parse_cond_suffix(depth)
+                    else:
+                        self.emit_u8(OP_POP)
+                return
+            if nxt.type == "DOT":
+                aid0 = self.find_array(name)
+                if aid0 >= 0 and self.ary_struct.get(aid0) in self.structs:
+                    fields = self.structs[self.ary_struct[aid0]]
+                    self.advance(); self.advance()
+                    if self.cur.type != "IDENT" or self.cur.text not in fields:
+                        raise UcatError("UCAT_ERR_SYNTAX", self.cur.line, self.cur.col, "Unknown struct field")
+                    fi = fields.index(self.cur.text); self.advance()
+                    self.emit_u8(OP_PUSH_0); self.emit_push_num(float(fi))
+                    if self.cur.type == "EQ_ASSIGN":
+                        self.advance(); self.parse_expr(False, depth + 1)
+                        self.emit_u8(OP_ARY_STORE2D); self.emit_u8(aid0); return
+                    self.emit_u8(OP_ARY_LOAD2D); self.emit_u8(aid0)
+                    self.parse_mul_tail(depth + 1); self.parse_add_tail(depth + 1)
+                    self.parse_shift_tail(depth + 1); self.parse_bit_tail(depth + 1)
+                    self.parse_cmp_tail(True, depth + 1); self.parse_and_tail(True, depth + 1); self.parse_or_tail(True, depth + 1)
+                    if self.cur.type in ("KW_E", "KW_IF"):
+                        self.parse_cond_suffix(depth)
+                    else:
+                        self.emit_u8(OP_POP)
+                    return
+                self.parse_expr(True, depth + 1)
+                if self.cur.type in ("KW_E", "KW_IF"):
+                    self.parse_cond_suffix(depth)
+                else:
+                    self.emit_u8(OP_POP)
                 return
             if nxt.type != "LBRACK":
+                if name in self.unqual_enums:
+                    self.parse_expr(True, depth + 1)
+                    if self.cur.type in ("KW_E", "KW_IF"):
+                        self.parse_cond_suffix(depth)
+                    else:
+                        self.emit_u8(OP_POP)
+                    return
                 raise UcatError("UCAT_ERR_SYNTAX", nl, nc, f"Unknown statement or identifier {name!r}")
             aid = self.find_array(name)
             if aid < 0:
@@ -1935,6 +3149,16 @@ class Compiler:
             if self.cur.type == "EOF":
                 raise UcatError("UCAT_ERR_UNCLOSED_PAREN", lb.line, lb.col, "Unclosed '['")
             self.expect("RBRACK", "UCAT_ERR_SYNTAX", "Expected ']'")
+            if self.cur.type == "DOT":
+                sname = self.ary_struct.get(aid)
+                if is_2d or not sname or sname not in self.structs:
+                    raise UcatError("UCAT_ERR_SYNTAX", self.cur.line, self.cur.col, "'.field' requires #ARY ... as Struct")
+                self.advance()
+                if self.cur.type != "IDENT" or self.cur.text not in self.structs[sname]:
+                    raise UcatError("UCAT_ERR_SYNTAX", self.cur.line, self.cur.col, "Unknown struct field")
+                self.emit_push_num(float(self.structs[sname].index(self.cur.text)))
+                is_2d = True
+                self.advance()
             if self.cur.type == "EQ_ASSIGN":
                 self.advance()
                 self.parse_expr(False, depth + 1)
@@ -1945,11 +3169,15 @@ class Compiler:
                 self.emit_u8(aid)
                 self.parse_mul_tail(depth + 1)
                 self.parse_add_tail(depth + 1)
+                self.parse_shift_tail(depth + 1)
+                self.parse_bit_tail(depth + 1)
                 self.parse_cmp_tail(True, depth + 1)
                 self.parse_and_tail(True, depth + 1)
                 self.parse_or_tail(True, depth + 1)
                 if self.cur.type in ("KW_E", "KW_IF"):
                     self.parse_cond_suffix(depth)
+                else:
+                    self.emit_u8(OP_POP)
         elif t == "LPAREN":
             nxt = self.peek_next()
             if nxt.type == "LPAREN" and nxt.offset == self.cur.offset + 1 and self.is_loop_scope_open():
@@ -1961,6 +3189,7 @@ class Compiler:
                 self.advance()
                 loop_start = len(self.prog.code)
                 self.loop_depth += 1
+                self._loop_push(True, loop_start)
                 while True:
                     if self.cur.type == "EOF":
                         raise UcatError("UCAT_ERR_UNCLOSED_LOOP", lp.line, lp.col, "Unclosed '((' loop scope")
@@ -1975,10 +3204,13 @@ class Compiler:
                 self.loop_depth -= 1
                 self.emit_u8(OP_JMP)
                 self.emit_u16(loop_start)
+                self._loop_pop_patch_brk(len(self.prog.code))
             else:
                 self.parse_expr(True, depth + 1)
                 if self.cur.type in ("KW_E", "KW_IF"):
                     self.parse_cond_suffix(depth)
+                else:
+                    self.emit_u8(OP_POP)
         elif t == "RPAREN":
             nxt = self.peek_next()
             if nxt.type == "RPAREN" and nxt.offset == self.cur.offset + 1:
@@ -1989,11 +3221,23 @@ class Compiler:
         elif t in (
             "KW_V", "KW_IUC", "DIR_RAND", "DIR_TIME", "DIR_MOUSEX", "DIR_MOUSEY",
             "DIR_LASTKEY", "KW_SI", "KW_CO", "KW_TA", "KW_SQ", "KW_FL", "KW_AB", "KW_I", "KW_R",
-            "DIR_QMUL", "DIR_QDIV", "DIR_IMUL", "DIR_IDIV", "MINUS", "NUM"
+            "DIR_QMUL", "DIR_QDIV", "DIR_IMUL", "DIR_IDIV", "MINUS", "NUM",
+            "KW_NOT", "KW_BNT", "KW_PW", "KW_AS", "KW_AC", "KW_AT", "KW_AT2",
+            "KW_LN", "KW_LG", "KW_EX", "KW_RND", "KW_CEL", "KW_SGN",
+            "KW_MIN", "KW_MAX", "KW_CLP", "KW_LRP",
+            "KW_STRCAT", "KW_STRLEN", "KW_SUBSTR", "KW_STRFIND", "KW_STRCMP",
+            "KW_CHR", "KW_ORD", "KW_TOSTR", "KW_TONUM", "KW_FMT", "KW_INPUT",
+            "KW_FILL", "KW_COPY", "KW_LENGTH", "KW_FIND", "KW_SORT",
+            "DIR_FOPEN", "DIR_FREAD", "DIR_FWRITE", "DIR_FCLOSE", "DIR_FEXISTS", "DIR_FDELETE",
+            "DIR_PACK8", "DIR_PACK16", "DIR_PACK32", "DIR_UNPACK8", "DIR_UNPACK16", "DIR_UNPACK32",
+            "DIR_TCP", "DIR_HTTP", "DIR_JSON", "DIR_EVERY", "DIR_STOPTIMER", "DIR_DT",
+            "DIR_CLOCK", "DIR_ARGC", "DIR_ARGV", "DIR_THROW",
         ):
             self.parse_expr(True, depth + 1)
             if self.cur.type in ("KW_E", "KW_IF"):
                 self.parse_cond_suffix(depth)
+            else:
+                self.emit_u8(OP_POP)
         else:
             raise UcatError("UCAT_ERR_SYNTAX", self.cur.line, self.cur.col, f"Unexpected token {t}")
 
@@ -2001,7 +3245,7 @@ class Compiler:
         # Pass 1: validate + collect labels/arrays
         self.pass_num, self.emit = 1, False
         self.aliases.clear()
-        self.lex = Lexer(self.src, self.aliases)
+        self.lex = Lexer(self.src, self.aliases, self.defines)
         self.next_tok = None
         self.advance()
         while self.cur.type != "EOF":
@@ -2016,9 +3260,10 @@ class Compiler:
         self.active_func_id = -1
         self.active_isr = -1
         self.loop_depth = 0
+        self.loop_ctx.clear()
         self.patches.clear()
         self.aliases.clear()
-        self.lex = Lexer(self.src, self.aliases)
+        self.lex = Lexer(self.src, self.aliases, self.defines)
         self.next_tok = None
         self.advance()
         while self.cur.type != "EOF":
@@ -2044,8 +3289,8 @@ class Compiler:
         return self.prog
 
 
-def compile_ucat(src: str) -> UcatProgram:
-    return Compiler(src).compile()
+def compile_ucat(src: str, defines: Optional[set] = None) -> UcatProgram:
+    return Compiler(src, defines=defines).compile()
 
 
 def disassemble_ucat(prog: UcatProgram) -> str:
@@ -2074,7 +3319,8 @@ def disassemble_ucat(prog: UcatProgram) -> str:
         elif op in (
             OP_ARY_LOAD, OP_ARY_STORE, OP_ARY_LOAD2D, OP_ARY_STORE2D, OP_CR_BLOCK, OP_KEY, OP_PRINT_VAR,
             OP_SCREEN_TARGET, OP_WPRINT_VAL, OP_CIRCLE, OP_SOUND, OP_INPUT_VAL,
-            OP_ENTER_ARGS, OP_LOAD_LOCAL, OP_STORE_LOCAL, OP_SPRITE2D
+            OP_ENTER_ARGS, OP_LOAD_LOCAL, OP_STORE_LOCAL, OP_SPRITE2D,
+            OP_BITWISE, OP_MATH_EXT
         ):
             b = code[npc] if npc < len(code) else 0
             if op == OP_PRINT_VAR:
@@ -2088,6 +3334,14 @@ def disassemble_ucat(prog: UcatProgram) -> str:
             else:
                 arg = f" {b}"
             npc += 1
+        elif op in (OP_STR_OP, OP_ARY_UTIL, OP_SYS_IO) and npc + 3 <= len(code):
+            arg = f" sub={code[npc]} a={code[npc + 1]} b={code[npc + 2]}"
+            npc += 3
+        elif op in (OP_STR_LIT, OP_FMT) and npc + 4 <= len(code):
+            b0, b1 = code[npc], code[npc + 1]
+            u16 = struct.unpack("<H", code[npc + 2:npc + 4])[0]
+            arg = f" sub={b0} id={b1} off=0x{u16:04X}"
+            npc += 4
         elif op in (OP_TILEMAP, OP_COMM_BUF) and npc + 2 <= len(code):
             b0, b1 = code[npc], code[npc + 1]
             if op == OP_TILEMAP:
@@ -2118,7 +3372,7 @@ def disassemble_ucat(prog: UcatProgram) -> str:
             zname = prog.arrays[zid].name if zid < len(prog.arrays) else f"#{zid}"
             arg = f" {mname}, {zname}"
             npc += 2
-        elif op in (OP_JMP, OP_JZ, OP_CALL, OP_UWC_JMP, OP_UWC_CALL, OP_PRINT_STR):
+        elif op in (OP_JMP, OP_JZ, OP_CALL, OP_UWC_JMP, OP_UWC_CALL, OP_PRINT_STR, OP_TRY_BEGIN):
             u16 = struct.unpack("<H", code[npc:npc + 2])[0]
             if op == OP_PRINT_STR:
                 end = prog.string_bytes.find(b"\x00", u16)
@@ -2292,7 +3546,7 @@ class UcatVM:
                 self.ary_pool[a.base:a.base + n_init] = a.init_data[:n_init]
         self.locals: List[float] = [0.0] * UCAT_MAX_LOCAL_SLOTS
         self._comm = _UcatCommHub()
-        self.timers: List[Dict] = [{"active": False, "fire_ms": 0, "target_pc": 0, "is_call": False} for _ in range(UCAT_MAX_TIMERS)]
+        self.timers: List[Dict] = [{"active": False, "fire_ms": 0, "period_ms": 0, "repeat": False, "target_pc": 0, "is_call": False} for _ in range(UCAT_MAX_TIMERS)]
         self.irq_req = [False, False]
         self.irq_active = 0
         self.halted = not prog.valid
@@ -2302,6 +3556,8 @@ class UcatVM:
         self.now_ms_fn = lambda: int(time.monotonic() * 1000)
         self.sleep_ms_fn = None
         self.start_ms = self.now_ms_fn()
+        self.prev_flush_ms = self.start_ms
+        self.frame_dt_ms = 16.0
         self.rng_state = 0x13579BDF
         self.logs: List[str] = []
         self.log_targets: List[int] = []
@@ -2310,6 +3566,18 @@ class UcatVM:
         self.syscalls: List[str] = []
         self.frames = 0
         self.wait_remaining_ms = 0
+        self.ret_val = 0.0
+        self.str_vars: List[str] = [""] * UCAT_MAX_STR_VARS
+        self.fmt_buf = ""
+        self.input_queue: List[str] = []
+        self.input_prompt_fn = None
+        self.try_stack: List[Tuple[int, int, int]] = []
+        self.cli_args: List[str] = list(sys.argv)
+        self._files: Dict[int, object] = {}
+        self._vfiles: Dict[str, bytes] = {}
+        self._vfile_names: Dict[int, tuple] = {}
+        self._tcp_listeners: Dict[int, socket.socket] = {}
+        self._tcp_conns: Dict[int, socket.socket] = {}
 
     def trigger_irq(self, irq: int) -> None:
         if irq in (0, 1):
@@ -2317,6 +3585,409 @@ class UcatVM:
 
     def close(self) -> None:
         self._comm.close()
+        for fp in list(self._files.values()):
+            try:
+                fp.close()
+            except Exception:
+                pass
+        self._files.clear()
+        for sk in list(self._tcp_listeners.values()) + list(self._tcp_conns.values()):
+            try:
+                sk.close()
+            except Exception:
+                pass
+        self._tcp_listeners.clear()
+        self._tcp_conns.clear()
+
+    def push_input(self, line: str) -> None:
+        self.input_queue.append(str(line))
+
+    def set_cli_args(self, args: List[str]) -> None:
+        self.cli_args = [str(a) for a in args]
+
+    def _trap_or_return(self, err_str: str) -> Optional[str]:
+        if self.try_stack:
+            catch_pc, saved_sp, saved_csp = self.try_stack.pop()
+            del self.stack[saved_sp:]
+            del self.call_stack[saved_csp:]
+            self.stack.append(float(UCAT_ERR_CODES.get(err_str, 26)))
+            self.pc = catch_pc
+            self.halted = False
+            return None
+        self.last_err = err_str
+        return err_str
+
+    def _exec_math_ext(self, sub: int) -> Optional[float]:
+        try:
+            if sub in (0, 4, 11, 12):
+                b, a = self.stack.pop(), self.stack.pop()
+                if sub == 0:
+                    return f32(math.pow(a, b))
+                if sub == 4:
+                    return f32(math.atan2(a, b))
+                return a if (a < b if sub == 11 else a > b) else b
+            if sub in (13, 14):
+                c, b, a = self.stack.pop(), self.stack.pop(), self.stack.pop()
+                if sub == 13:
+                    return b if a < b else (c if a > c else a)
+                return f32(a + (b - a) * c)
+            a = self.stack.pop()
+            if sub == 1:
+                if a < -1.0001 or a > 1.0001:
+                    return None
+                return f32(math.asin(max(-1.0, min(1.0, a))))
+            if sub == 2:
+                if a < -1.0001 or a > 1.0001:
+                    return None
+                return f32(math.acos(max(-1.0, min(1.0, a))))
+            if sub == 3:
+                return f32(math.atan(a))
+            if sub == 5:
+                if a <= 0.0:
+                    return None
+                return f32(math.log(a))
+            if sub == 6:
+                if a <= 0.0:
+                    return None
+                return f32(math.log10(a))
+            if sub == 7:
+                return f32(math.exp(a))
+            if sub == 8:
+                return float(math.floor(a + 0.5) if a >= 0.0 else math.ceil(a - 0.5))
+            if sub == 9:
+                return float(math.ceil(a))
+            if sub == 10:
+                return 1.0 if a > 0.0 else (-1.0 if a < 0.0 else 0.0)
+        except (ValueError, OverflowError):
+            return None
+        return 0.0
+
+    def _exec_sys_io(self, sub: int, arg0: int, arg1: int) -> Tuple[Optional[str], float]:
+        if sub == 0:  # FOPEN
+            h = int(self.stack.pop())
+            if not (0 <= h < UCAT_MAX_FILES):
+                return None, 0.0
+            path = self.str_vars[arg0] if arg0 < UCAT_MAX_STR_VARS else self.fmt_buf
+            modes = ("r", "w", "a", "r+", "rb", "wb", "ab", "r+b")
+            mstr = modes[arg1 & 7]
+            if h in self._files:
+                try:
+                    self._files.pop(h).close()
+                except Exception:
+                    pass
+            self._vfile_names.pop(h, None)
+            if path.startswith("appvar:"):
+                self._vfile_names[h] = (path, "a" in mstr)
+                if "w" in mstr:
+                    self._vfiles[path] = b""
+                elif path not in self._vfiles:
+                    if "r" in mstr and "+" not in mstr:
+                        return None, 0.0
+                    self._vfiles[path] = b""
+                return None, 1.0
+            try:
+                enc = None if "b" in mstr else "utf-8"
+                self._files[h] = open(path, mstr, encoding=enc)
+                return None, 1.0
+            except OSError:
+                return None, 0.0
+        if sub == 1:  # FREAD
+            cnt, h = int(self.stack.pop()), int(self.stack.pop())
+            if not (0 <= h < UCAT_MAX_FILES) or cnt <= 0:
+                return None, 0.0
+            if h in self._vfile_names:
+                vp, _ = self._vfile_names[h]
+                raw = self._vfiles.get(vp, b"")[:cnt]
+                if arg1 == 1 and arg0 < UCAT_MAX_STR_VARS:
+                    self.str_vars[arg0] = raw[:UCAT_STR_VAR_LEN - 1].decode("utf-8", errors="replace")
+                    return None, float(len(raw))
+                if arg1 == 0 and arg0 < len(self.prog.arrays):
+                    ary = self.prog.arrays[arg0]
+                    n = min(len(raw), ary.size)
+                    for i in range(n):
+                        self.ary_pool[ary.base + i] = float(raw[i])
+                    return None, float(n)
+            if h in self._files:
+                try:
+                    data = self._files[h].read(cnt)
+                    raw = data.encode("utf-8") if isinstance(data, str) else bytes(data)
+                    if arg1 == 1 and arg0 < UCAT_MAX_STR_VARS:
+                        self.str_vars[arg0] = raw[:UCAT_STR_VAR_LEN - 1].decode("utf-8", errors="replace")
+                        return None, float(len(self.str_vars[arg0]))
+                    if arg1 == 0 and arg0 < len(self.prog.arrays):
+                        ary = self.prog.arrays[arg0]
+                        n = min(len(raw), ary.size)
+                        for i in range(n):
+                            self.ary_pool[ary.base + i] = float(raw[i])
+                        return None, float(n)
+                except OSError:
+                    return None, 0.0
+            return None, 0.0
+        if sub == 2:  # FWRITE
+            cnt, h = int(self.stack.pop()), int(self.stack.pop())
+            if not (0 <= h < UCAT_MAX_FILES) or cnt <= 0:
+                return None, 0.0
+            if arg1 == 1 and arg0 < UCAT_MAX_STR_VARS:
+                payload_b = self.str_vars[arg0][:cnt].encode("utf-8")
+            elif arg1 == 0 and arg0 < len(self.prog.arrays):
+                ary = self.prog.arrays[arg0]
+                n = min(cnt, ary.size)
+                payload_b = bytes(int(self.ary_pool[ary.base + i]) & 0xFF for i in range(n))
+            else:
+                return None, 0.0
+            if h in self._vfile_names:
+                vp, is_app = self._vfile_names[h]
+                self._vfiles[vp] = (self._vfiles.get(vp, b"") + payload_b) if is_app else payload_b
+                return None, float(len(payload_b))
+            if h in self._files:
+                fp = self._files[h]
+                try:
+                    if hasattr(fp, "encoding") and fp.encoding:
+                        fp.write(payload_b.decode("utf-8", errors="replace"))
+                    else:
+                        fp.write(payload_b)
+                    fp.flush()
+                    return None, float(len(payload_b))
+                except OSError:
+                    return None, 0.0
+            return None, 0.0
+        if sub == 3:  # FCLOSE
+            h = int(self.stack.pop())
+            if h in self._files:
+                try:
+                    self._files.pop(h).close()
+                except Exception:
+                    pass
+            self._vfile_names.pop(h, None)
+            return None, 1.0
+        if sub in (4, 5):  # FEXISTS / FDELETE
+            path = self.str_vars[arg0] if arg0 < UCAT_MAX_STR_VARS else self.fmt_buf
+            if sub == 4:
+                if path in self._vfiles or os.path.exists(path):
+                    return None, 1.0
+                return None, 0.0
+            if path in self._vfiles:
+                self._vfiles.pop(path, None)
+                return None, 1.0
+            try:
+                if os.path.exists(path):
+                    os.remove(path)
+                    return None, 1.0
+            except OSError:
+                pass
+            return None, 0.0
+        if sub == 6:  # PACK8/16/32
+            val, off = int(self.stack.pop()), int(self.stack.pop())
+            if arg0 >= len(self.prog.arrays) or off < 0:
+                return None, 0.0
+            ary = self.prog.arrays[arg0]
+            uv = val & 0xFFFFFFFF
+            for wi in range(arg1):
+                if off + wi >= ary.size:
+                    return None, 0.0
+                self.ary_pool[ary.base + off + wi] = float((uv >> (8 * wi)) & 0xFF)
+            return None, 1.0
+        if sub == 7:  # UNPACK8/16/32
+            off = int(self.stack.pop())
+            if arg0 >= len(self.prog.arrays) or off < 0:
+                return None, 0.0
+            ary = self.prog.arrays[arg0]
+            if off + arg1 > ary.size:
+                return None, 0.0
+            uv = 0
+            for wi in range(arg1):
+                uv |= (int(self.ary_pool[ary.base + off + wi]) & 0xFF) << (8 * wi)
+            if arg1 == 2 and (uv & 0x8000):
+                uv -= 0x10000
+            elif arg1 == 4 and (uv & 0x80000000):
+                uv -= 0x100000000
+            return None, float(uv)
+        if sub == 8:  # TCP
+            ch, lp, mode = int(self.stack.pop()), int(self.stack.pop()), int(self.stack.pop())
+            if mode == 0:  # listen(port)
+                if lp in self._tcp_listeners:
+                    return None, 1.0
+                try:
+                    sk = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                    sk.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                    sk.bind(("127.0.0.1", lp))
+                    sk.listen(4)
+                    sk.setblocking(False)
+                    self._tcp_listeners[ch] = sk
+                    self.syscalls.append(f"#tcp(listen, ch={ch}, port={lp})")
+                    return None, 1.0
+                except OSError:
+                    return None, 0.0
+            if mode == 1:  # connect(port)
+                try:
+                    sk = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                    sk.settimeout(1.0)
+                    sk.connect(("127.0.0.1", lp))
+                    sk.setblocking(False)
+                    self._tcp_conns[ch] = sk
+                    return None, 1.0
+                except OSError:
+                    return None, 0.0
+            if mode == 2:  # accept(listen_ch -> new conn at ch=len_or_port or same)
+                lsk = self._tcp_listeners.get(ch)
+                if lsk is None and ch in self._tcp_listeners:
+                    pass
+                for srv in ([lsk] if lsk is not None else list(self._tcp_listeners.values())):
+                    if srv is None:
+                        continue
+                    try:
+                        conn, _ = srv.accept()
+                        conn.setblocking(False)
+                        dst_ch = lp if lp > 0 else ch + 1
+                        self._tcp_conns[dst_ch] = conn
+                        return None, float(dst_ch)
+                    except (BlockingIOError, OSError):
+                        pass
+                return None, 0.0
+            if mode == 3:  # send
+                sk = self._tcp_conns.get(ch)
+                if arg1 == 1 and arg0 < UCAT_MAX_STR_VARS:
+                    raw = self.str_vars[arg0][:lp if lp > 0 else UCAT_STR_VAR_LEN].encode("utf-8")
+                elif arg1 == 0 and arg0 < len(self.prog.arrays):
+                    ary = self.prog.arrays[arg0]
+                    n = min(max(0, lp), ary.size)
+                    raw = bytes(int(self.ary_pool[ary.base + i]) & 0xFF for i in range(n))
+                else:
+                    return None, 0.0
+                if sk is None:
+                    return None, 0.0
+                try:
+                    sent = sk.send(raw)
+                    return None, float(sent)
+                except OSError:
+                    return None, 0.0
+            if mode == 4:  # recv
+                sk = self._tcp_conns.get(ch)
+                if sk is None:
+                    return None, 0.0
+                data = b""
+                for attempt in range(3):
+                    try:
+                        data = sk.recv(max(1, min(lp if lp > 0 else UCAT_STR_VAR_LEN, 4096)))
+                        break
+                    except BlockingIOError:
+                        if attempt < 2:
+                            time.sleep(0.004)
+                    except OSError:
+                        break
+                if not data:
+                    return None, 0.0
+                if arg1 == 1 and arg0 < UCAT_MAX_STR_VARS:
+                    self.str_vars[arg0] = data[:UCAT_STR_VAR_LEN - 1].decode("utf-8", errors="replace")
+                    return None, float(len(self.str_vars[arg0]))
+                if arg1 == 0 and arg0 < len(self.prog.arrays):
+                    ary = self.prog.arrays[arg0]
+                    n = min(len(data), ary.size)
+                    for i in range(n):
+                        self.ary_pool[ary.base + i] = float(data[i])
+                    return None, float(n)
+                return None, 0.0
+            if mode == 5:  # close
+                for dct in (self._tcp_conns, self._tcp_listeners):
+                    if ch in dct:
+                        try:
+                            dct.pop(ch).close()
+                        except Exception:
+                            pass
+                return None, 1.0
+            return None, 0.0
+        if sub == 9:  # HTTP
+            meth = int(self.stack.pop())
+            url = self.str_vars[arg0] if arg0 < UCAT_MAX_STR_VARS else self.fmt_buf
+            if meth == 2 and arg1 < UCAT_MAX_STR_VARS:  # parse request path
+                parts = url.split(" ", 2)
+                self.str_vars[arg1] = parts[1][:UCAT_STR_VAR_LEN - 1] if len(parts) >= 2 else "/"
+                return None, 200.0
+            if meth == 3 and arg1 < UCAT_MAX_STR_VARS:  # build HTTP/1.1 200 reply wrapping url body
+                resp = f"HTTP/1.1 200 OK\r\nContent-Length: {len(url)}\r\nConnection: close\r\n\r\n{url}"
+                self.str_vars[arg1] = resp[:UCAT_STR_VAR_LEN - 1]
+                return None, 200.0
+            if url.startswith(("http://", "https://")) and arg1 < UCAT_MAX_STR_VARS:
+                try:
+                    data = self.str_vars[arg1].encode("utf-8") if meth == 1 else None
+                    req = urllib.request.Request(url, data=data, method=("POST" if meth == 1 else "GET"))
+                    with urllib.request.urlopen(req, timeout=2.0) as r:
+                        body = r.read(UCAT_STR_VAR_LEN - 1).decode("utf-8", errors="replace")
+                        self.str_vars[arg1] = body
+                        return None, float(r.status)
+                except Exception as exc:
+                    self.str_vars[arg1] = str(exc)[:UCAT_STR_VAR_LEN - 1]
+                    return None, 0.0
+            if arg1 < UCAT_MAX_STR_VARS:
+                self.str_vars[arg1] = "HTTP/1.1 200 OK\r\n\r\nOK"
+            return None, 200.0
+        if sub == 10:  # JSON
+            if arg0 >= UCAT_MAX_STR_VARS or arg1 >= UCAT_MAX_STR_VARS:
+                return None, 0.0
+            key = self.fmt_buf
+            js = self.str_vars[arg0]
+            try:
+                obj = json.loads(js)
+                if isinstance(obj, dict) and key in obj:
+                    val = obj[key]
+                    if isinstance(val, bool):
+                        self.str_vars[arg1] = "true" if val else "false"
+                        return None, 1.0 if val else 0.0
+                    if isinstance(val, (int, float)):
+                        self.str_vars[arg1] = str(val)[:UCAT_STR_VAR_LEN - 1]
+                        return None, f32(float(val))
+                    self.str_vars[arg1] = str(val)[:UCAT_STR_VAR_LEN - 1]
+                    return None, 1.0
+            except Exception:
+                pass
+            self.str_vars[arg1] = ""
+            return None, 0.0
+        if sub == 11:  # TIMER_CTRL (#every / #stoptimer)
+            if arg0 >= len(self.prog.labels):
+                return None, 0.0
+            lbl = self.prog.labels[arg0]
+            tgt = lbl.start_pc
+            if arg1 == 0:
+                ms = max(1, int(self.stack.pop()))
+                fire = self.now_ms_fn() + ms
+                for t in self.timers:
+                    if t["active"] and t["target_pc"] == tgt:
+                        t["fire_ms"] = fire; t["period_ms"] = ms; t["repeat"] = True
+                        return None, 1.0
+                for t in self.timers:
+                    if not t["active"]:
+                        t["active"] = True; t["fire_ms"] = fire; t["period_ms"] = ms
+                        t["repeat"] = True; t["target_pc"] = tgt; t["is_call"] = lbl.is_func
+                        return None, 1.0
+                return "UCAT_ERR_CAPACITY", 0.0
+            stopped = False
+            for t in self.timers:
+                if t["active"] and t["target_pc"] == tgt:
+                    t["active"] = False; t["repeat"] = False; stopped = True
+            return None, (1.0 if stopped else 0.0)
+        if sub == 12:  # DT
+            return None, f32(self.frame_dt_ms)
+        if sub == 13:  # CLOCK
+            part = int(self.stack.pop())
+            dt = datetime.datetime.now()
+            vals = (dt.year, dt.month, dt.day, dt.hour, dt.minute, dt.second, int(dt.timestamp()) & 0xFFFFFF)
+            return None, float(vals[part]) if 0 <= part < len(vals) else 0.0
+        if sub == 14:  # ARGC
+            return None, float(len(self.cli_args))
+        if sub == 15:  # ARGV
+            idx = int(self.stack.pop())
+            if arg0 >= UCAT_MAX_STR_VARS:
+                return None, 0.0
+            if 0 <= idx < len(self.cli_args):
+                self.str_vars[arg0] = self.cli_args[idx][:UCAT_STR_VAR_LEN - 1]
+                return None, float(len(self.str_vars[arg0]))
+            self.str_vars[arg0] = ""
+            return None, 0.0
+        if sub == 16:  # THROW
+            code_v = int(self.stack.pop())
+            inv = {v: k for k, v in UCAT_ERR_CODES.items() if k != "UCAT_OK"}
+            return inv.get(code_v, "UCAT_ERR_IO"), 0.0
+        return None, 0.0
 
     def _rgb_to_pal_idx(self, rgb_arr):
         np = self._np
@@ -3606,6 +5277,8 @@ class UcatVM:
         self.rgb_fb[dy0:dy1, dx0:dx1] = dst
 
     def _service_events(self) -> Optional[str]:
+        if self.stack:
+            return None
         for irq in (0, 1):
             if self.irq_req[irq] and not (self.irq_active & (1 << irq)):
                 self.irq_req[irq] = False
@@ -3620,7 +5293,10 @@ class UcatVM:
         now = self.now_ms_fn()
         for t in self.timers:
             if t["active"] and now >= t["fire_ms"]:
-                t["active"] = False
+                if t.get("repeat"):
+                    t["fire_ms"] = now + max(1, int(t.get("period_ms", 1)))
+                else:
+                    t["active"] = False
                 if t["is_call"]:
                     if len(self.call_stack) >= UCAT_CALL_STACK_SIZE:
                         return "UCAT_ERR_CALL_OVERFLOW"
@@ -3662,9 +5338,10 @@ class UcatVM:
                 self.last_err = "OK"
                 return "OK"
             elif op == OP_CLEARED:
-                self.halted = True
-                self.last_err = "UCAT_ERR_CLEARED_FUNC"
-                return self.last_err
+                res = self._trap_or_return("UCAT_ERR_CLEARED_FUNC")
+                if res is not None:
+                    self.halted = True
+                    return res
             elif op == OP_PUSH_0:
                 self.stack.append(0.0)
             elif op == OP_PUSH_1:
@@ -3689,8 +5366,10 @@ class UcatVM:
                 idx = int(self.stack.pop())
                 ary = self.prog.arrays[aid]
                 if idx < 0 or idx >= ary.size:
-                    self.last_err = "UCAT_ERR_ARRAY_OOB"
-                    return self.last_err
+                    res = self._trap_or_return("UCAT_ERR_ARRAY_OOB")
+                    if res is not None:
+                        return res
+                    continue
                 self.stack.append(self.ary_pool[ary.base + idx])
             elif op == OP_ARY_STORE:
                 aid = code[self.pc]
@@ -3699,8 +5378,10 @@ class UcatVM:
                 idx = int(self.stack.pop())
                 ary = self.prog.arrays[aid]
                 if idx < 0 or idx >= ary.size:
-                    self.last_err = "UCAT_ERR_ARRAY_OOB"
-                    return self.last_err
+                    res = self._trap_or_return("UCAT_ERR_ARRAY_OOB")
+                    if res is not None:
+                        return res
+                    continue
                 self.ary_pool[ary.base + idx] = val
             elif op == OP_ARY_LOAD2D:
                 aid = code[self.pc]
@@ -3709,8 +5390,10 @@ class UcatVM:
                 ix = int(self.stack.pop())
                 ary = self.prog.arrays[aid]
                 if ix < 0 or iy < 0 or ix >= ary.dim_x or iy >= ary.dim_y:
-                    self.last_err = "UCAT_ERR_ARRAY_OOB"
-                    return self.last_err
+                    res = self._trap_or_return("UCAT_ERR_ARRAY_OOB")
+                    if res is not None:
+                        return res
+                    continue
                 self.stack.append(self.ary_pool[ary.base + iy * ary.dim_x + ix])
             elif op == OP_ARY_STORE2D:
                 aid = code[self.pc]
@@ -3720,8 +5403,10 @@ class UcatVM:
                 ix = int(self.stack.pop())
                 ary = self.prog.arrays[aid]
                 if ix < 0 or iy < 0 or ix >= ary.dim_x or iy >= ary.dim_y:
-                    self.last_err = "UCAT_ERR_ARRAY_OOB"
-                    return self.last_err
+                    res = self._trap_or_return("UCAT_ERR_ARRAY_OOB")
+                    if res is not None:
+                        return res
+                    continue
                 self.ary_pool[ary.base + iy * ary.dim_x + ix] = val
             elif op == OP_CRA:
                 self.regs = [0.0, 0.0, 0.0, 0.0]
@@ -3768,8 +5453,10 @@ class UcatVM:
             elif op == OP_DIV:
                 b, a = self.stack.pop(), self.stack.pop()
                 if b == 0.0:
-                    self.last_err = "UCAT_ERR_DIV_ZERO"
-                    return self.last_err
+                    res = self._trap_or_return("UCAT_ERR_DIV_ZERO")
+                    if res is not None:
+                        return res
+                    continue
                 self.stack.append(f32(a / b))
             elif op == OP_NEG:
                 self.stack.append(f32(-self.stack.pop()))
@@ -3797,8 +5484,10 @@ class UcatVM:
             elif op == OP_MOD:
                 b, a = self.stack.pop(), self.stack.pop()
                 if b == 0.0:
-                    self.last_err = "UCAT_ERR_DIV_ZERO"
-                    return self.last_err
+                    res = self._trap_or_return("UCAT_ERR_DIV_ZERO")
+                    if res is not None:
+                        return res
+                    continue
                 self.stack.append(f32(math.fmod(a, b)))
             elif op == OP_NEQ:
                 b, a = self.stack.pop(), self.stack.pop()
@@ -3939,21 +5628,21 @@ class UcatVM:
                 argc = min(UCAT_MAX_FUNC_ARGS, code[self.pc])
                 self.pc += 1
                 csp_i = len(self.call_stack)
-                base = csp_i * UCAT_MAX_FUNC_ARGS if csp_i < UCAT_CALL_STACK_SIZE else 0
+                base = csp_i * UCAT_MAX_FRAME_LOCALS if csp_i < UCAT_CALL_STACK_SIZE else 0
                 for ai in range(argc - 1, -1, -1):
                     self.locals[base + ai] = self.stack.pop()
             elif op == OP_LOAD_LOCAL:
-                slot = code[self.pc] & (UCAT_MAX_FUNC_ARGS - 1)
+                slot = code[self.pc]
                 self.pc += 1
                 csp_i = len(self.call_stack)
-                base = csp_i * UCAT_MAX_FUNC_ARGS if csp_i < UCAT_CALL_STACK_SIZE else 0
-                self.stack.append(self.locals[base + slot])
+                base = csp_i * UCAT_MAX_FRAME_LOCALS if csp_i < UCAT_CALL_STACK_SIZE else 0
+                self.stack.append(self.locals[base + (slot if slot < UCAT_MAX_FRAME_LOCALS else 0)])
             elif op == OP_STORE_LOCAL:
-                slot = code[self.pc] & (UCAT_MAX_FUNC_ARGS - 1)
+                slot = code[self.pc]
                 self.pc += 1
                 csp_i = len(self.call_stack)
-                base = csp_i * UCAT_MAX_FUNC_ARGS if csp_i < UCAT_CALL_STACK_SIZE else 0
-                self.locals[base + slot] = f32(self.stack.pop())
+                base = csp_i * UCAT_MAX_FRAME_LOCALS if csp_i < UCAT_CALL_STACK_SIZE else 0
+                self.locals[base + (slot if slot < UCAT_MAX_FRAME_LOCALS else 0)] = f32(self.stack.pop())
             elif op == OP_TILEMAP:
                 map_id = code[self.pc]
                 tiles_id = code[self.pc + 1]
@@ -3988,7 +5677,222 @@ class UcatVM:
                 len_p = int(self.stack.pop())
                 mode = int(self.stack.pop())
                 self._handle_comm_buf(bus, aid, mode, len_p, ch)
+            elif op == OP_DUP:
+                self.stack.append(self.stack[-1])
+            elif op == OP_RET_VAL:
+                self.ret_val = f32(self.stack.pop())
+                if not self.call_stack:
+                    self.halted = True; self.last_err = "OK"; return "OK"
+                ret_pc, irq_flag = self.call_stack.pop()
+                if irq_flag:
+                    self.irq_active &= ~(1 << (irq_flag - 1))
+                self.pc = ret_pc
+            elif op == OP_PUSH_RET:
+                self.stack.append(self.ret_val)
+            elif op == OP_NOT:
+                self.stack.append(1.0 if self.stack.pop() == 0.0 else 0.0)
+            elif op == OP_BITWISE:
+                sub = code[self.pc]; self.pc += 1
+                if sub == 6:
+                    iv = ~int(self.stack.pop())
+                    self.stack.append(f32(iv))
+                else:
+                    b, a = int(self.stack.pop()), int(self.stack.pop())
+                    ua, ub = a & 0xFFFFFFFF, b & 0xFFFFFFFF
+                    if sub == 0:
+                        rv = ua & ub
+                    elif sub == 1:
+                        rv = ua | ub
+                    elif sub == 2:
+                        rv = (~(ua | ub)) & 0xFFFFFFFF
+                    elif sub == 3:
+                        rv = ua ^ ub
+                    elif sub == 4:
+                        rv = (ua << (ub & 31)) & 0xFFFFFFFF
+                    elif sub == 5:
+                        rv = (ua >> (ub & 31)) & 0xFFFFFFFF
+                    else:
+                        rv = 0
+                    if rv & 0x80000000:
+                        rv -= 0x100000000
+                    self.stack.append(f32(rv))
+            elif op == OP_MATH_EXT:
+                sub = code[self.pc]; self.pc += 1
+                val = self._exec_math_ext(sub)
+                if val is None:
+                    res = self._trap_or_return("UCAT_ERR_DOMAIN")
+                    if res is not None:
+                        return res
+                    continue
+                self.stack.append(val)
+            elif op == OP_STR_LIT:
+                mode, sid = code[self.pc], code[self.pc + 1]
+                soff = struct.unpack("<H", code[self.pc + 2:self.pc + 4])[0]
+                self.pc += 4
+                txt = self._read_str(soff)
+                if sid < UCAT_MAX_STR_VARS:
+                    if mode == 0:
+                        self.str_vars[sid] = txt[:UCAT_STR_VAR_LEN - 1]
+                    else:
+                        self.str_vars[sid] = (self.str_vars[sid] + txt)[:UCAT_STR_VAR_LEN - 1]
+                if mode != 0:
+                    self.stack.append(float(len(self.str_vars[sid])) if sid < UCAT_MAX_STR_VARS else 0.0)
+            elif op == OP_STR_OP:
+                sub, asid, bsid = code[self.pc], code[self.pc + 1], code[self.pc + 2]
+                self.pc += 3
+                if sub == 0 and asid < UCAT_MAX_STR_VARS and bsid < UCAT_MAX_STR_VARS:
+                    self.str_vars[asid] = self.str_vars[bsid]
+                elif sub == 1:
+                    src = self.str_vars[bsid] if bsid < UCAT_MAX_STR_VARS else self.fmt_buf
+                    if asid < UCAT_MAX_STR_VARS:
+                        self.str_vars[asid] = (self.str_vars[asid] + src)[:UCAT_STR_VAR_LEN - 1]
+                    self.stack.append(float(len(self.str_vars[asid])) if asid < UCAT_MAX_STR_VARS else 0.0)
+                elif sub == 2:
+                    self.stack.append(float(len(self.str_vars[asid])) if asid < UCAT_MAX_STR_VARS else 0.0)
+                elif sub == 3:
+                    cnt, st = int(self.stack.pop()), int(self.stack.pop())
+                    if asid < UCAT_MAX_STR_VARS and bsid < UCAT_MAX_STR_VARS:
+                        st = max(0, st)
+                        self.str_vars[asid] = self.str_vars[bsid][st:st + max(0, cnt)][:UCAT_STR_VAR_LEN - 1]
+                        self.stack.append(float(len(self.str_vars[asid])))
+                    else:
+                        self.stack.append(0.0)
+                elif sub == 4:
+                    hay = self.str_vars[asid] if asid < UCAT_MAX_STR_VARS else ""
+                    ndl = self.str_vars[bsid] if bsid < UCAT_MAX_STR_VARS else self.fmt_buf
+                    self.stack.append(float(hay.find(ndl)))
+                elif sub == 5:
+                    sa = self.str_vars[asid] if asid < UCAT_MAX_STR_VARS else ""
+                    sb = self.str_vars[bsid] if bsid < UCAT_MAX_STR_VARS else self.fmt_buf
+                    self.stack.append(-1.0 if sa < sb else (1.0 if sa > sb else 0.0))
+                elif sub == 6:
+                    c = int(self.stack.pop()) & 0xFF
+                    if asid < UCAT_MAX_STR_VARS:
+                        self.str_vars[asid] = chr(c)
+                    self.stack.append(1.0)
+                elif sub == 7:
+                    idx = int(self.stack.pop())
+                    s = self.str_vars[asid] if asid < UCAT_MAX_STR_VARS else ""
+                    self.stack.append(float(ord(s[idx])) if 0 <= idx < len(s) else -1.0)
+                elif sub == 8:
+                    v = self.stack.pop()
+                    if asid < UCAT_MAX_STR_VARS:
+                        self.str_vars[asid] = self._fmt_num(v)[:UCAT_STR_VAR_LEN - 1]
+                    self.stack.append(float(len(self.str_vars[asid])) if asid < UCAT_MAX_STR_VARS else 0.0)
+                elif sub == 9:
+                    s = self.str_vars[asid].strip() if asid < UCAT_MAX_STR_VARS else ""
+                    try:
+                        self.stack.append(f32(float(s)))
+                    except ValueError:
+                        self.stack.append(0.0)
+                elif sub == 10 and asid < UCAT_MAX_STR_VARS:
+                    self._log_screen(self.str_vars[asid])
+                elif sub == 11 and asid < UCAT_MAX_STR_VARS:
+                    if bsid:
+                        wy, wx = int(self.stack.pop()), int(self.stack.pop())
+                    else:
+                        wx, wy = self.text_x, self.text_y
+                    self._draw_text(wx, wy, self.str_vars[asid], not bool(bsid))
+                elif sub in (12, 13):
+                    prm = (self.str_vars[bsid] if bsid < UCAT_MAX_STR_VARS else self.fmt_buf) if sub == 13 else ""
+                    if sub == 13 and prm:
+                        self._log_screen(prm)
+                    if asid < UCAT_MAX_STR_VARS:
+                        if self.input_queue:
+                            line_in = self.input_queue.pop(0)
+                        elif self.input_prompt_fn is not None:
+                            line_in = str(self.input_prompt_fn(prm) or "")
+                        else:
+                            try:
+                                line_in = input(prm) if sys.stdin and not sys.stdin.closed else ""
+                            except Exception:
+                                line_in = ""
+                        self.str_vars[asid] = line_in[:UCAT_STR_VAR_LEN - 1]
+                        self.stack.append(float(len(self.str_vars[asid])))
+                    else:
+                        self.stack.append(0.0)
+            elif op == OP_FMT:
+                sub, arg = code[self.pc], code[self.pc + 1]
+                soff = struct.unpack("<H", code[self.pc + 2:self.pc + 4])[0]
+                self.pc += 4
+                if sub == 0:
+                    self.fmt_buf = ""
+                elif sub == 1:
+                    self.fmt_buf = (self.fmt_buf + self._read_str(soff))[:UCAT_STR_VAR_LEN - 1]
+                elif sub == 2:
+                    self.fmt_buf = (self.fmt_buf + self._fmt_num(self.stack.pop()))[:UCAT_STR_VAR_LEN - 1]
+                elif sub == 3 and arg < UCAT_MAX_STR_VARS:
+                    self.fmt_buf = (self.fmt_buf + self.str_vars[arg])[:UCAT_STR_VAR_LEN - 1]
+                elif sub == 4:
+                    self._log_screen(self.fmt_buf)
+                elif sub == 5:
+                    if arg:
+                        wy, wx = int(self.stack.pop()), int(self.stack.pop())
+                    else:
+                        wx, wy = self.text_x, self.text_y
+                    self._draw_text(wx, wy, self.fmt_buf, not bool(arg))
+                elif sub == 6:
+                    if arg < UCAT_MAX_STR_VARS:
+                        self.str_vars[arg] = self.fmt_buf[:UCAT_STR_VAR_LEN - 1]
+                    self.stack.append(float(len(self.fmt_buf)))
+            elif op == OP_ARY_UTIL:
+                sub, aid0, aid1 = code[self.pc], code[self.pc + 1], code[self.pc + 2]
+                self.pc += 3
+                if aid0 >= len(self.prog.arrays):
+                    self.stack.append(-1.0 if sub == 3 else 0.0)
+                else:
+                    a0 = self.prog.arrays[aid0]
+                    if sub == 0:
+                        val = f32(self.stack.pop())
+                        for i in range(a0.size):
+                            self.ary_pool[a0.base + i] = val
+                        self.stack.append(float(a0.size))
+                    elif sub == 1:
+                        cnt = max(0, int(self.stack.pop()))
+                        if aid1 < len(self.prog.arrays):
+                            a1 = self.prog.arrays[aid1]
+                            lim = min(cnt, a0.size, a1.size)
+                            self.ary_pool[a0.base:a0.base + lim] = list(self.ary_pool[a1.base:a1.base + lim])
+                            self.stack.append(float(lim))
+                        else:
+                            self.stack.append(0.0)
+                    elif sub == 2:
+                        self.stack.append(float(a0.size))
+                    elif sub == 3:
+                        val = f32(self.stack.pop())
+                        hit = -1
+                        for i in range(a0.size):
+                            if self.ary_pool[a0.base + i] == val:
+                                hit = i; break
+                        self.stack.append(float(hit))
+                    elif sub == 4:
+                        seg = sorted(self.ary_pool[a0.base:a0.base + a0.size])
+                        self.ary_pool[a0.base:a0.base + a0.size] = seg
+                        self.stack.append(float(a0.size))
+            elif op == OP_TRY_BEGIN:
+                catch_pc = struct.unpack("<H", code[self.pc:self.pc + 2])[0]
+                self.pc += 2
+                if len(self.try_stack) >= UCAT_TRY_STACK_SIZE:
+                    self.last_err = "UCAT_ERR_CALL_OVERFLOW"
+                    return self.last_err
+                self.try_stack.append((catch_pc, len(self.stack), len(self.call_stack)))
+            elif op == OP_TRY_END:
+                if self.try_stack:
+                    self.try_stack.pop()
+            elif op == OP_SYS_IO:
+                sub, arg0, arg1 = code[self.pc], code[self.pc + 1], code[self.pc + 2]
+                self.pc += 3
+                err_s, val = self._exec_sys_io(sub, arg0, arg1)
+                if err_s is not None:
+                    res = self._trap_or_return(err_s)
+                    if res is not None:
+                        return res
+                    continue
+                self.stack.append(val)
             elif op == OP_DISPLAY_UNTIL:
+                now_fl = self.now_ms_fn()
+                self.frame_dt_ms = float(max(0, now_fl - self.prev_flush_ms))
+                self.prev_flush_ms = now_fl
                 if self.color_mode and self.cfb is not None:
                     self._np.copyto(self.display_cfb, self.cfb)
                     if self.pc_rgb_mode and self.rgb_fb is not None and self.display_rgb_fb is not None:
@@ -4479,6 +6383,219 @@ def run_self_tests() -> int:
     assert v5_vm.pc_rgb_mode and v5_vm.display_rgb_fb is not None
     assert v5_vm.display_rgb_fb.shape == (360, 640, 3)
     assert int(v5_vm.display_rgb_fb.max()) > 10
+
+    # 7. UCAT v7 Comprehensive Language Verification (Control Flow, Bitwise, Math Ext, Strings, Structs, Enums, Files, Pack, TCP/HTTP/JSON, Try/Catch, Timers, Preprocessor)
+    v7_src = """
+    #define FEATURE_ON
+    #if FEATURE_ON
+        #ENUM(STATE) { IDLE, RUN = 10, DONE }
+    #else
+        #ENUM(STATE) { IDLE = 99 }
+    #endif
+    #STRUCT(Mob) { x, y, hp }
+    #ARY(mobs) X=V(4) as Mob
+    #ARY(arr)  X=V(5) Y=V(1)
+    #ARY(dst)  X=V(5) Y=V(1)
+    #ARY(pkt)  X=V(8) Y=V(1)
+    #STR(greeting) = "HI"
+    #STR(name)
+    #STR(jtxt) = "{\\"score\\":777, \\"tag\\":\\"PRO\\"}"
+    #STR(jout)
+    #STR(req) = "GET /api/hi HTTP/1.1"
+    #STR(resp)
+
+    @compute(a, b)
+        #loc(t)
+        t = a W b
+        Ret(t M V(2))
+    @end
+
+    @tick_fn
+        Z = Z W V(1)
+        #stoptimer(tick_fn)
+    @end
+
+    X = J(compute(V(3), V(4)))
+    mobs[1].x = V(12)
+    mobs[1].hp = STATE.RUN
+    Y = mobs[1].hp W mobs[1].x
+    FILL(arr, V(9))
+    arr[0] = V(5) arr[1] = V(2) arr[2] = V(8)
+    SORT(arr)
+    COPY(dst, arr, V(3))
+    N = FIND(dst, V(5)) W (LENGTH(arr) M V(10))
+
+    Z = (V(6) AND V(3)) W (V(5) XOR V(3)) W (V(1) SHL V(3))
+    Z = Z W NOT(V(0)) W CLP(Pw(V(2), V(4)), V(0), V(10)) W MIN(V(7), V(4)) W RND(V(2.6))
+
+    For(X, V(0), V(5))(
+        (X E V(2)) If( Cnt )
+        (X E V(4)) If( Brk )
+        Z = Z W V(1)
+    )
+    X = V(0)
+    RUL(X E V(3))(
+        X = X W V(1)
+    )
+    Swt(V(2))(
+        Cas(V(1))( X = V(100) )
+        Cas(V(2), V(3))( X = V(200) )
+        Def( X = V(300) )
+    )
+    If(STATE.DONE E V(12))(
+        Z = Z W V(1000)
+    ) Elf(STATE.DONE E V(11))(
+        Z = Z W V(500)
+    ) Els(
+        Z = Z W V(1)
+    )
+
+    TRY(
+        X = X W (V(10) R V(0))
+    ) CATCH(Y)(
+        Z = Z W Y
+    )
+
+    STRCAT(greeting, " DEV")
+    INPUT(name, "NAME?")
+    FMT(resp, "{greeting} {name} X={X}")
+    #screen E("LOG {name} {X}")
+
+    #pack16(pkt, V(0), V(1234))
+    Z = Z W #unpack16(pkt, V(0))
+    X = #json(jtxt, "score", jout)
+    #json(jtxt, "tag", name)
+    #fopen(0, "appvar:s7", "w")
+    #fwrite(0, name, V(3))
+    #fclose(0)
+    #fopen(0, "appvar:s7", "r")
+    #fread(0, jout, V(3))
+    #fclose(0)
+
+    #http(2, req, resp)
+    #every(5, tick_fn)
+    UCW(20)
+    #halt
+    """
+    v7_prog = compile_ucat(v7_src)
+    v7_vm = UcatVM(v7_prog)
+    try:
+        v7_vm.push_input("HERO")
+        v7_vm.set_cli_args(["ucat", "arg1"])
+        assert v7_vm.run(5000, yield_on_frame=False) == "OK"
+        assert v7_vm.str_vars[0] == "HI DEV", v7_vm.str_vars
+        assert v7_vm.str_vars[1] == "PRO", v7_vm.str_vars
+        assert v7_vm.str_vars[3] == "PRO", v7_vm.str_vars
+        assert v7_vm.str_vars[5] == "/api/hi", v7_vm.str_vars
+        assert abs(v7_vm.regs[REG_X] - 777.0) < 1e-4, v7_vm.regs
+        assert abs(v7_vm.regs[REG_Y] - 20.0) < 1e-4, v7_vm.regs
+        assert abs(v7_vm.regs[REG_N] - 51.0) < 1e-4, v7_vm.regs
+        # Note: Z accumulated bitwise(2+6+8=16) + NOT(1)+CLP(10)+MIN(4)+RND(3)(=34) + For(0,1,3=3 ->37) + Elf(500 ->537) + CATCH(20 ->557) + unpack16(1234 ->1791) + tick_fn(>=1 ->1792)
+        assert v7_vm.regs[REG_Z] >= 1792.0, v7_vm.regs
+        assert any("LOG HERO 200" in l for l in v7_vm.logs), v7_vm.logs
+        assert v7_vm.stack == [], v7_vm.stack
+    finally:
+        v7_vm.close()
+
+    # v7 Extended Systems & Preprocessor checks: #clock, #argc/#argv, #dt, #pack8/32, #throw, #tcp, real #fopen/#fexists/#fdelete, #if TI83/PC
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    s.bind(("127.0.0.1", 0))
+    free_port = s.getsockname()[1]
+    s.close()
+
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmpd:
+        fpath = os.path.join(tmpd, "v7_io.dat").replace("\\", "/")
+        ext_src = f"""
+        #define EX_ON
+        #if TI83
+            N = V(83)
+        #elif EX_ON
+            N = V(77)
+        #else
+            N = V(1)
+        #endif
+        #undef EX_ON
+        #ifdef EX_ON
+            N = V(999)
+        #endif
+        #ARY(b) X=V(12) Y=V(1)
+        #STR(a) = "PING"
+        #STR(r)
+        #STR(sv)
+        #STR(av)
+        X = #clock(0)
+        Y = #argc
+        #argv(1, av)
+        U
+        Z = #dt
+        #pack8(b, V(0), V(205))
+        #pack32(b, V(4), V(70000))
+        Z = #unpack8(b, V(0)) W #unpack32(b, V(4)) W Z
+        TRY(
+            #throw(7)
+        ) CATCH(Y)(
+            N = N W Y
+        )
+        Y = #argc W STRLEN(a)
+        #fopen(0, "{fpath}", "w")
+        #fwrite(0, a, V(4))
+        #fclose(0)
+        Z = Z W (#fexists("{fpath}") M V(1000))
+        #fopen(0, "{fpath}", "r")
+        #fread(0, r, V(4))
+        #fclose(0)
+        #fdelete("{fpath}")
+        Z = Z W (#fexists("{fpath}") M V(10000))
+        #tcp(0, sv, V({free_port}), V(0))
+        #tcp(1, a, V({free_port}), V(1))
+        #tcp(2, sv, V(2), V(0))
+        #tcp(3, a, V(4), V(1))
+        #tcp(4, sv, V(8), V(2))
+        #tcp(5, sv, V(0), V(2))
+        #tcp(5, sv, V(0), V(1))
+        #tcp(5, sv, V(0), V(0))
+        STRLEN(sv) E (Z = Z W V(1))
+        Y = #clock(0)
+        #halt
+        """
+        ext_pc = compile_ucat(ext_src)
+        evm = UcatVM(ext_pc)
+        try:
+            evm.set_cli_args(["prog", "hello_v7"])
+            assert evm.run(5000, yield_on_frame=False) == "OK"
+            assert evm.stack == [], evm.stack
+            assert abs(evm.regs[REG_N] - 84.0) < 1e-4, evm.regs
+            assert evm.regs[REG_Y] >= 2024.0, evm.regs
+            assert evm.str_vars[1] == "PING", evm.str_vars
+            assert evm.str_vars[2] == "PING", evm.str_vars
+            assert evm.str_vars[3] == "hello_v7", evm.str_vars
+            assert 71205.0 <= evm.regs[REG_Z] < 72000.0, evm.regs
+            assert abs(ext_vm_val := evm.regs[REG_Z] - int(evm.regs[REG_Z])) < 10.0
+        finally:
+            evm.close()
+
+        ext_ti = compile_ucat(ext_src, defines={"UCAT", "TI83"})
+        tvm = UcatVM(ext_ti)
+        try:
+            tvm.set_cli_args(["ti", "arg"])
+            assert tvm.run(5000, yield_on_frame=False) == "OK"
+            assert abs(tvm.regs[REG_N] - 90.0) < 1e-4, tvm.regs
+        finally:
+            tvm.close()
+
+    for bad_v7 in [
+        "#if PC\nX = V(1)\n",
+        "TRY( X = V(1) )\n",
+        "Brk\n",
+        '#screen E("bad {foo bar}")\n',
+        '#screen E("bad {unclosed")\n',
+    ]:
+        try:
+            compile_ucat(bad_v7)
+            raise AssertionError(f"Expected compile error for: {bad_v7!r}")
+        except UcatError:
+            pass
 
     print(f"ALL SELF-TESTS PASSED! (Snake: {len(snake_prog.code)}B, Doom: {len(doom_prog.code)}B, labels: {len(doom_prog.labels)})")
     return 0

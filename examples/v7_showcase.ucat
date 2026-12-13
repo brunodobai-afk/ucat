@@ -1,0 +1,120 @@
+_ UCAT v7 Showcase Demo — developed by deepdev _
+_ Non-blocking UWC + #every timers, structs, enums, FMT strings, TRY/CATCH, For/RUL/Swt _
+
+#define SHOWCASE_ACTIVE
+#if TI83
+    #ENUM(STAGE) { ST_BOOT, ST_RUN = 10, ST_MAX = 60 }
+#elif SHOWCASE_ACTIVE
+    #ENUM(STAGE) { ST_BOOT, ST_RUN = 10, ST_MAX = 120 }
+#else
+    #ENUM(STAGE) { ST_BOOT = 99 }
+#endif
+
+#STRUCT(Spark) { x, y, vx, alive }
+#ARY(sparks) X=V(6) as Spark
+#ARY(scores) X=V(5) Y=V(1)
+#ARY(top3)   X=V(3) Y=V(1)
+#ARY(pkt)    X=V(4) Y=V(1)
+
+#STR(title)  = "UCAT"
+#STR(banner)
+#STR(cfg)    = "{\"ver\":7,\"mode\":\"SILICON\"}"
+#STR(mode)
+#STR(saved)
+
+@calc_score(base, mult, bonus_in)
+    #loc(tmp, adj)
+    tmp = CLP(base, V(1), V(50)) M mult
+    adj = RND(Pw(V(2), V(2))) W bonus_in
+    Ret(tmp W adj)
+@end
+
+@hb
+    sparks[0].x = (sparks[0].x W V(14)) Mo V(130)
+    Z = Z W V(1)
+    UWC(400) E J(hb)
+@end
+
+@sec_tick
+    Y = Y W V(1)
+@end
+
+_ Initialization: Arrays, Structs, Enums, Math, Bitwise, Loops, Switch, TRY/CATCH _
+STRCAT(title, " v7")
+#json(cfg, "mode", mode)
+N = J(calc_score(V(12), V(3), V(4)))
+
+FILL(scores, V(5))
+scores[0] = V(30)  scores[1] = V(10)  scores[2] = V(20)
+SORT(scores)
+COPY(top3, scores, V(3))
+
+sparks[0].x = V(16)
+sparks[0].y = V(44)
+sparks[0].alive = ST_RUN
+
+_ For + RUL + Swt + If/Elf/Els _
+X = (V(6) AND V(3)) W (V(5) XOR V(3)) W (V(1) SHL V(2)) W NOT(V(0))
+For(Y, V(0), V(5))(
+    (Y E V(2)) If( Cnt )
+    (Y E V(4)) If( Brk )
+    X = X W V(1)
+)
+sparks[2].x = V(0)
+RUL(sparks[2].x E V(3))(
+    sparks[2].x = sparks[2].x W V(1)
+)
+Swt(FIND(top3, V(20)))(
+    Cas(V(0))( X = X W V(1) )
+    Cas(V(2))( X = X W V(50) )
+    Def( X = X W V(9) )
+)
+If(ST_BOOT E V(99))(
+    X = X W V(1)
+) Elf(ST_MAX E V(120))(
+    X = X W LRP(V(0), V(20), V(0.5))
+) Els(
+    X = X W V(0)
+)
+
+TRY(
+    #throw(7)
+) CATCH(Z)(
+    X = X W Z
+)
+
+#pack16(pkt, V(0), V(2026))
+#fopen(0, "appvar:v7demo", "w")
+#fwrite(0, mode, V(7))
+#fclose(0)
+#fopen(0, "appvar:v7demo", "r")
+#fread(0, saved, V(7))
+#fclose(0)
+
+FMT(banner, "{title} {saved} N={N}")
+#screen E("BOOT: {banner} X={X} PKT={#unpack16(pkt, V(0))} YEAR={#clock(0)}")
+
+Y = V(0)
+Z = V(0)
+UWC(400) E J(hb)
+#every(1000, sec_tick)
+
+_ Main non-blocking UI loop (Esc or Q stops cleanly) _
+((
+    #cls
+    #rgb(10, 18, 30)
+    #rect(0, 0, 160, 120)
+    #color(cyan)
+    #w(6, 6, "{title} [{saved}]")
+    #color(gold)
+    #w(6, 20, "HB={Z} SEC={Y}")
+    #color(lime)
+    #w(6, 34, "SCORE={N} DT={#dt}ms")
+    #color(orange)
+    #disc(sparks[0].x W V(10), V(72), V(8))
+    #color(white)
+    #w(6, 102, "ESC TO STOP")
+    U
+    IUC(Esc) If( #stoptimer(sec_tick) #halt )
+    UCW(30)
+))

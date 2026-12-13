@@ -472,6 +472,26 @@ class X64Asm:
         self.u8(0xF7)
         self._modrm_reg_reg(3, r)
 
+    def not_r32(self, r: int) -> None:
+        self._emit_rex(0, 0, 0, r)
+        self.u8(0xF7)
+        self._modrm_reg_reg(2, r)
+
+    def and_r32_r32(self, dst: int, src: int) -> None:
+        self._emit_rex(0, src, 0, dst)
+        self.u8(0x21)
+        self._modrm_reg_reg(src, dst)
+
+    def add_r64_r64(self, dst: int, src: int) -> None:
+        self._emit_rex(1, src, 0, dst)
+        self.u8(0x01)
+        self._modrm_reg_reg(src, dst)
+
+    def movzx_r32_mem16(self, dst: int, base: int, disp: int = 0) -> None:
+        self._emit_rex(0, dst, 0, base)
+        self.emit(b"\x0F\xB7")
+        self._modrm_mem(dst, base, disp)
+
     def cdq(self) -> None:
         self.u8(0x99)
 
@@ -515,6 +535,16 @@ class X64Asm:
         self.u8(0xC1)
         self._modrm_reg_reg(5, r)
         self.u8(imm & 0x1F)
+
+    def shl_r32_cl(self, r: int) -> None:
+        self._emit_rex(0, 0, 0, r)
+        self.u8(0xD3)
+        self._modrm_reg_reg(4, r)
+
+    def shr_r32_cl(self, r: int) -> None:
+        self._emit_rex(0, 0, 0, r)
+        self.u8(0xD3)
+        self._modrm_reg_reg(5, r)
 
     def sar_r32_i8(self, r: int, imm: int) -> None:
         self._emit_rex(0, 0, 0, r)
@@ -677,6 +707,12 @@ class X64Asm:
         self.u8(0xFF)
         self._modrm_reg_reg(2, r)
 
+    def jmp_reg(self, r: int) -> None:
+        if r >= 8:
+            self.u8(0x41)
+        self.u8(0xFF)
+        self._modrm_reg_reg(4, r)
+
     # ---- SSE2 Scalar Float & x87 Silicon Math ----
 
     def movss_xmm_xmm(self, dst: int, src: int) -> None:
@@ -730,6 +766,12 @@ class X64Asm:
 
     def sqrtss(self, dst: int, src: int) -> None:
         self._sse_ss_op(0x51, dst, src)
+
+    def minss(self, dst: int, src: int) -> None:
+        self._sse_ss_op(0x5D, dst, src)
+
+    def maxss(self, dst: int, src: int) -> None:
+        self._sse_ss_op(0x5F, dst, src)
 
     def ucomiss(self, a: int, b: int) -> None:
         self._emit_rex(0, a, 0, b)
@@ -896,7 +938,9 @@ OFF_JIT_DRAW_FN = 648     # u64 (void (*)(void *ctx, int op, const int32_t *args
 OFF_JIT_SYS_FN = 656      # u64 (void (*)(void *ctx, int sys_id, int str_off))
 OFF_PPU_ARGS = 664        # 16 bytes (4 x float32 or 4 x int32 scratch for PPU/draw thunks)
 OFF_CLEARED_BITS_HI = 680 # 16 bytes (CR labels 128..255)
-RT_STATE_SIZE = 704
+OFF_JIT_V7_FN = 696       # u64 (int (*)(void *ctx, int kind, int sub, int arg0, int arg1))
+OFF_JIT_V7_SP = 704       # u64 (synced R14 operand stack pointer across JIT v7 callback)
+RT_STATE_SIZE = 720
 
 # Shared array offsets in .data (PE64) or Python buffers (JIT)
 # Also Win32 structs packed inside .data after RT_STATE:
@@ -913,8 +957,22 @@ OFF_WIN_WNDCLASS = OFF_WIN_BMI + 40       # 80B
 RT_DATA_BASE_END = OFF_WIN_WNDCLASS + 80
 OFF_FIXED_MODE = RT_DATA_BASE_END + 0
 OFF_CSP_DEPTH = RT_DATA_BASE_END + 4
-OFF_LOCALS = RT_DATA_BASE_END + 16
-RT_DATA_TOTAL_FIXED = OFF_LOCALS + 1024
+OFF_FRAME_DT_MS = RT_DATA_BASE_END + 8
+OFF_RET_VAL = RT_DATA_BASE_END + 12
+OFF_PREV_FLUSH_MS = RT_DATA_BASE_END + 16
+OFF_TIMERS_ACTIVE = RT_DATA_BASE_END + 20
+OFF_TIMER_SPIN = RT_DATA_BASE_END + 24
+OFF_LAST_ERR_CODE = RT_DATA_BASE_END + 28
+OFF_MAIN_RSP = RT_DATA_BASE_END + 32
+OFF_TRY_DEPTH = RT_DATA_BASE_END + 40
+OFF_TIMER_PERIODS = RT_DATA_BASE_END + 48     # 8 * 4 = 32B (32-bit #every periods)
+OFF_TRY_STACK = RT_DATA_BASE_END + 80         # 8 * 32 = 256B ({catch_addr, r14, rsp, csp})
+OFF_FILE_HANDLES = RT_DATA_BASE_END + 336     # 4 * 8 = 32B
+OFF_LOCALTIME_BUF = RT_DATA_BASE_END + 368    # 16B (Win32 SYSTEMTIME)
+OFF_FMT_BUF = RT_DATA_BASE_END + 384          # 128B (PE64 format staging buffer)
+OFF_STR_VARS = RT_DATA_BASE_END + 512         # 16 * 128 = 2048B (PE64 string vars)
+OFF_LOCALS = RT_DATA_BASE_END + 2560          # 32 frames * 12 locals * 4B = 1536B
+RT_DATA_TOTAL_FIXED = OFF_LOCALS + 1536
 
 
 # ---------------------------------------------------------------------------
@@ -978,17 +1036,18 @@ def _next_bc_pc(code: bytes, pc: int) -> int:
         ucat.OP_CR_BLOCK, ucat.OP_PRINT_VAR, ucat.OP_KEY, ucat.OP_SCREEN_TARGET,
         ucat.OP_WPRINT_VAL, ucat.OP_CIRCLE, ucat.OP_SOUND, ucat.OP_INPUT_VAL,
         ucat.OP_ENTER_ARGS, ucat.OP_LOAD_LOCAL, ucat.OP_STORE_LOCAL, ucat.OP_SPRITE2D,
+        ucat.OP_BITWISE, ucat.OP_MATH_EXT,
     ):
         return pc + 2
     if op in (
         ucat.OP_PRINT_STR, ucat.OP_JMP, ucat.OP_JZ, ucat.OP_CALL,
         ucat.OP_UWC_JMP, ucat.OP_UWC_CALL, ucat.OP_RAYCAST,
-        ucat.OP_TILEMAP, ucat.OP_MML, ucat.OP_COMM_BUF,
+        ucat.OP_TILEMAP, ucat.OP_MML, ucat.OP_COMM_BUF, ucat.OP_TRY_BEGIN,
     ):
         return pc + 3
-    if op in (ucat.OP_SYSCALL, ucat.OP_WPRINT_STR):
+    if op in (ucat.OP_SYSCALL, ucat.OP_WPRINT_STR, ucat.OP_STR_OP, ucat.OP_ARY_UTIL, ucat.OP_SYS_IO):
         return pc + 4
-    if op == ucat.OP_PUSH_F32:
+    if op in (ucat.OP_PUSH_F32, ucat.OP_STR_LIT, ucat.OP_FMT):
         return pc + 5
     return pc + 1
 
@@ -1088,6 +1147,37 @@ def _emit_win32_pe_helpers(a: X64Asm, color_hint: bool, sfx_wav_labels: Dict[int
         a.call_reg(RAX)
         load_xmm_regs()
         leave_aligned()
+
+        # rt_jit_v7(ecx=kind, edx=sub, r8d=arg0, r9d=arg1): aligned v7 host bridge with trap support
+        a.align(16, 0x90)
+        a.label("rt_jit_v7")
+        a.mov_mem_r64(R15, OFF_JIT_V7_SP, R14)
+        a.mov_r64_mem(RAX, R15, OFF_JIT_V7_FN)
+        a.test_r64_r64(RAX, RAX)
+        a.jne("rt_jv7_go")
+        a.xor_r32_r32(RAX, RAX)
+        a.ret()
+        a.label("rt_jv7_go")
+        enter_aligned(0x40)
+        save_xmm_regs()
+        a.mov_mem_r32(RSP, 0x20, R9)
+        a.mov_r32_r32(R9, R8)
+        a.mov_r32_r32(R8, RDX)
+        a.mov_r32_r32(RDX, RCX)
+        a.mov_r64_mem(RCX, R15, OFF_JIT_CTX)
+        a.mov_r64_mem(RAX, R15, OFF_JIT_V7_FN)
+        a.call_reg(RAX)
+        a.mov_r64_mem(R14, R15, OFF_JIT_V7_SP)
+        load_xmm_regs()
+        a.cmp_r32_i32(RAX, 0)
+        a.jl("rt_jv7_trap")
+        leave_aligned()
+        a.label("rt_jv7_trap")
+        a.neg_r32(RAX)
+        a.mov_r32_r32(RCX, RAX)
+        a.mov_r64_r64(RSP, RBP)
+        a.pop_r64(RBP)
+        a.jmp("rt_trap_err")
 
     # ------------------------------------------------------------------
     # rt_check_jit_or_win32 conventions:
@@ -1952,8 +2042,6 @@ def _emit_win32_pe_helpers(a: X64Asm, color_hint: bool, sfx_wav_labels: Dict[int
         a.call_rip("IAT_SetWindowTextA")
         a.label("rt_ps_done")
         a.mov_mem32_i32(R15, OFF_SCREEN_TARGET, 3)
-        a.mov_mem32_i32(R15, OFF_FIXED_MODE, 0)
-        a.mov_mem32_i32(R15, OFF_CSP_DEPTH, 0)
         a.pop_r64(RSI)
         a.pop_r64(RBX)
         leave_aligned()
@@ -1991,6 +2079,7 @@ def _emit_win32_pe_helpers(a: X64Asm, color_hint: bool, sfx_wav_labels: Dict[int
         a.mov_r64_mem(RAX, R15, OFF_JIT_FLUSH_FN)
         a.call_reg(RAX)
         load_xmm_regs()
+        a.call("rt_update_dt")
         a.mov_r64_r64(RSP, RBP)
         a.pop_r64(RBP)
         a.mov_r32_mem(RAX, R15, OFF_QUIT_FLAG)
@@ -2013,11 +2102,12 @@ def _emit_win32_pe_helpers(a: X64Asm, color_hint: bool, sfx_wav_labels: Dict[int
         a.je("rt_fl_jit_ret")
         a.call_reg(RAX)
         a.label("rt_fl_jit_ret")
-        a.ret()
+        a.jmp("rt_check_timers")
     else:
         enter_aligned(0x80)
         a.call("rt_ensure_window")
         a.call("rt_pump_events")
+        a.call("rt_update_dt")
         a.lea_r64_mem(R8, R15, OFF_WIN_BMI)
         a.mov_mem32_i32(R8, 0, 40)
         a.mov_r32_mem(RAX, R15, OFF_DISP_W)
@@ -2058,21 +2148,54 @@ def _emit_win32_pe_helpers(a: X64Asm, color_hint: bool, sfx_wav_labels: Dict[int
         a.mov_r64_mem(RCX, R15, OFF_HWND)
         a.call_rip("IAT_ReleaseDC")
         a.label("rt_fl_done")
-        leave_aligned()
+        a.mov_r64_r64(RSP, RBP)
+        a.pop_r64(RBP)
+        a.jmp("rt_check_timers")
 
-    # 18) rt_delay_ms(ecx=ms)
+    # 18) rt_delay_ms(ecx=ms) — non-blocking timer-polling wait
     a.align(16, 0x90)
     a.label("rt_delay_ms")
     a.cmp_r32_i32(RCX, 0)
     a.jg("rt_dl_go")
-    a.ret()
+    a.jmp("rt_check_timers")
     a.label("rt_dl_go")
     if not is_pe_exe:
         enter_aligned(0x40)
+        a.mov_r32_mem(RAX, R15, OFF_TIMERS_ACTIVE)
+        a.test_r32_r32(RAX, RAX)
+        a.jg("rt_dl_jchunked")
+        save_xmm_regs()
         a.mov_r32_r32(RDX, RCX)
         a.mov_r64_mem(RCX, R15, OFF_JIT_CTX)
         a.mov_r64_mem(RAX, R15, OFF_JIT_DELAY_FN)
         a.call_reg(RAX)
+        load_xmm_regs()
+        leave_aligned()
+        a.label("rt_dl_jchunked")
+        a.mov_mem_r32(RSP, 0x20, RCX)
+        a.label("rt_dl_jloop")
+        a.mov_r32_mem(RAX, R15, OFF_QUIT_FLAG)
+        a.test_r32_r32(RAX, RAX)
+        a.jne("rt_dl_jdone")
+        a.mov_r32_mem(RCX, RSP, 0x20)
+        a.cmp_r32_i32(RCX, 0)
+        a.jle("rt_dl_jdone")
+        a.cmp_r32_i32(RCX, 10)
+        a.jle("rt_dl_jsl")
+        a.mov_r32_i32(RCX, 10)
+        a.label("rt_dl_jsl")
+        a.mov_r32_mem(RAX, RSP, 0x20)
+        a.sub_r32_r32(RAX, RCX)
+        a.mov_mem_r32(RSP, 0x20, RAX)
+        save_xmm_regs()
+        a.mov_r32_r32(RDX, RCX)
+        a.mov_r64_mem(RCX, R15, OFF_JIT_CTX)
+        a.mov_r64_mem(RAX, R15, OFF_JIT_DELAY_FN)
+        a.call_reg(RAX)
+        load_xmm_regs()
+        a.call("rt_check_timers")
+        a.jmp("rt_dl_jloop")
+        a.label("rt_dl_jdone")
         leave_aligned()
     else:
         enter_aligned(0x40)
@@ -2090,6 +2213,7 @@ def _emit_win32_pe_helpers(a: X64Asm, color_hint: bool, sfx_wav_labels: Dict[int
         a.sub_r32_r32(RBX, RCX)
         a.call_rip("IAT_Sleep")
         a.call("rt_pump_events")
+        a.call("rt_check_timers")
         a.jmp("rt_dl_loop")
         a.label("rt_dl_done")
         a.add_r64_i32(RSP, 8)
@@ -2295,6 +2419,1440 @@ def _emit_win32_pe_helpers(a: X64Asm, color_hint: bool, sfx_wav_labels: Dict[int
     a.mulss(XMM0, XMM1)
     a.ret()
 
+    # 24) rt_update_dt() — compute frame #dt (ms) cleanly preserving XMM12..15
+    a.align(16, 0x90)
+    a.label("rt_update_dt")
+    enter_aligned(0x40)
+    save_xmm_regs()
+    a.call("rt_get_time_ms")
+    load_xmm_regs()
+    a.mov_r32_mem(RCX, R15, OFF_FLUSH_COUNT)
+    a.cmp_r32_i32(RCX, 1)
+    a.jg("rt_dt_sub")
+    a.xor_r32_r32(RDX, RDX)
+    a.jmp("rt_dt_st")
+    a.label("rt_dt_sub")
+    a.mov_r32_r32(RDX, RAX)
+    a.mov_r32_mem(RCX, R15, OFF_PREV_FLUSH_MS)
+    a.sub_r32_r32(RDX, RCX)
+    a.cmp_r32_i32(RDX, 0)
+    a.jge("rt_dt_st")
+    a.xor_r32_r32(RDX, RDX)
+    a.label("rt_dt_st")
+    a.mov_mem_r32(R15, OFF_PREV_FLUSH_MS, RAX)
+    a.cvtsi2ss(XMM0, RDX)
+    a.movss_mem_xmm(R15, OFF_FRAME_DT_MS, XMM0)
+    leave_aligned()
+
+    # 25) rt_arm_timer(rcx=target_addr, edx=delay_ms, r8d=is_call, r9d=repeat) -> eax
+    a.align(16, 0x90)
+    a.label("rt_arm_timer")
+    enter_aligned(0x50)
+    a.mov_mem_r64(RSP, 0x20, RCX)
+    a.mov_mem_r32(RSP, 0x28, RDX)
+    a.mov_mem_r32(RSP, 0x2C, R8)
+    a.mov_mem_r32(RSP, 0x30, R9)
+    save_xmm_regs()
+    a.call("rt_get_time_ms")
+    load_xmm_regs()
+    a.mov_r32_mem(RDX, RSP, 0x28)
+    a.cmp_r32_i32(RDX, 0)
+    a.jge("rt_at_d0")
+    a.xor_r32_r32(RDX, RDX)
+    a.label("rt_at_d0")
+    a.mov_r32_mem(R9, RSP, 0x30)
+    a.test_r32_r32(R9, R9)
+    a.je("rt_at_d1")
+    a.cmp_r32_i32(RDX, 1)
+    a.jge("rt_at_d1")
+    a.mov_r32_i32(RDX, 1)
+    a.label("rt_at_d1")
+    a.mov_mem_r32(RSP, 0x28, RDX)
+    a.add_r32_r32(RAX, RDX)
+    a.mov_mem_r32(RSP, 0x34, RAX)        # fire_ms
+    a.mov_r64_mem(RCX, RSP, 0x20)        # target_addr
+    # Pass 1: update existing active slot with same target_addr
+    a.xor_r32_r32(R8, R8)
+    a.lea_r64_mem(R9, R15, OFF_TIMERS)
+    a.label("rt_at_p1")
+    a.cmp_r32_i32(R8, RT_MAX_TIMERS)
+    a.jge("rt_at_p2_init")
+    a.movzx_r32_mem8(RAX, R9, 13)
+    a.test_r32_r32(RAX, RAX)
+    a.je("rt_at_p1_nx")
+    a.mov_r64_mem(RDX, R9, 0)
+    a.cmp_r64_r64(RDX, RCX)
+    a.je("rt_at_write_exist")
+    a.label("rt_at_p1_nx")
+    a.add_r64_i32(R9, 16)
+    a.add_r32_i32(R8, 1)
+    a.jmp("rt_at_p1")
+    a.label("rt_at_p2_init")
+    # Pass 2: claim first inactive slot
+    a.xor_r32_r32(R8, R8)
+    a.lea_r64_mem(R9, R15, OFF_TIMERS)
+    a.label("rt_at_p2")
+    a.cmp_r32_i32(R8, RT_MAX_TIMERS)
+    a.jge("rt_at_full")
+    a.movzx_r32_mem8(RAX, R9, 13)
+    a.test_r32_r32(RAX, RAX)
+    a.je("rt_at_write_new")
+    a.add_r64_i32(R9, 16)
+    a.add_r32_i32(R8, 1)
+    a.jmp("rt_at_p2")
+    a.label("rt_at_write_new")
+    a.mov_r32_mem(RAX, R15, OFF_TIMERS_ACTIVE)
+    a.add_r32_i32(RAX, 1)
+    a.mov_mem_r32(R15, OFF_TIMERS_ACTIVE, RAX)
+    a.label("rt_at_write_exist")
+    a.mov_mem_r64(R9, 0, RCX)
+    a.mov_r32_mem(RAX, RSP, 0x34)
+    a.mov_mem_r32(R9, 8, RAX)
+    a.mov_r32_mem(RAX, RSP, 0x2C)
+    a.mov_mem8_r8(R9, 12, RAX)
+    a.mov_mem8_i8(R9, 13, 1)
+    a.mov_r32_mem(RAX, RSP, 0x30)
+    a.mov_mem8_r8(R9, 14, RAX)
+    a.mov_r32_mem(RDX, RSP, 0x28)
+    a.mov_idx4_r32(R15, R8, OFF_TIMER_PERIODS, RDX)
+    a.mov_r32_i32(RAX, 1)
+    leave_aligned()
+    a.label("rt_at_full")
+    a.xor_r32_r32(RAX, RAX)
+    leave_aligned()
+
+    # 26) rt_cancel_timer(rcx=target_addr) -> eax (1 if stopped, 0 otherwise)
+    a.align(16, 0x90)
+    a.label("rt_cancel_timer")
+    a.xor_r32_r32(RAX, RAX)
+    a.xor_r32_r32(R8, R8)
+    a.lea_r64_mem(R9, R15, OFF_TIMERS)
+    a.label("rt_ct_lp")
+    a.cmp_r32_i32(R8, RT_MAX_TIMERS)
+    a.jge("rt_ct_done")
+    a.movzx_r32_mem8(RDX, R9, 13)
+    a.test_r32_r32(RDX, RDX)
+    a.je("rt_ct_nx")
+    a.mov_r64_mem(RDX, R9, 0)
+    a.cmp_r64_r64(RDX, RCX)
+    a.jne("rt_ct_nx")
+    a.mov_mem8_i8(R9, 13, 0)
+    a.mov_mem8_i8(R9, 14, 0)
+    a.mov_r32_mem(R10, R15, OFF_TIMERS_ACTIVE)
+    a.sub_r32_i32(R10, 1)
+    a.cmp_r32_i32(R10, 0)
+    a.jge("rt_ct_act")
+    a.xor_r32_r32(R10, R10)
+    a.label("rt_ct_act")
+    a.mov_mem_r32(R15, OFF_TIMERS_ACTIVE, R10)
+    a.mov_r32_i32(RAX, 1)
+    a.label("rt_ct_nx")
+    a.add_r64_i32(R9, 16)
+    a.add_r32_i32(R8, 1)
+    a.jmp("rt_ct_lp")
+    a.label("rt_ct_done")
+    a.ret()
+
+    # 27) rt_check_timers() — non-blocking UWC & #every scheduler
+    a.align(16, 0x90)
+    a.label("rt_check_timers")
+    a.mov_r32_mem(RAX, R15, OFF_TIMERS_ACTIVE)
+    a.test_r32_r32(RAX, RAX)
+    a.jg("rt_tm_chk_d")
+    a.ret()
+    a.label("rt_tm_chk_d")
+    a.mov_r32_mem(RAX, R15, OFF_CSP_DEPTH)
+    a.cmp_r32_i32(RAX, 28)
+    a.jl("rt_tm_go")
+    a.ret()
+    a.label("rt_tm_go")
+    enter_aligned(0x60)
+    save_xmm_regs()
+    a.call("rt_get_time_ms")
+    load_xmm_regs()
+    a.mov_mem_r32(RSP, 0x24, RAX)        # now_ms
+    a.mov_mem32_i32(RSP, 0x20, 0)        # i = 0
+    a.label("rt_tm_lp")
+    a.mov_r32_mem(RAX, RSP, 0x20)
+    a.cmp_r32_i32(RAX, RT_MAX_TIMERS)
+    a.jge("rt_tm_done")
+    a.shl_r32_i8(RAX, 4)
+    a.lea_r64_mem(RCX, R15, OFF_TIMERS)
+    a.add_r64_r64(RCX, RAX)
+    a.movzx_r32_mem8(RAX, RCX, 13)       # active
+    a.test_r32_r32(RAX, RAX)
+    a.je("rt_tm_nx")
+    a.mov_r32_mem(RAX, RSP, 0x24)
+    a.mov_r32_mem(RDX, RCX, 8)           # fire_ms
+    a.sub_r32_r32(RAX, RDX)
+    a.cmp_r32_i32(RAX, 0)
+    a.jl("rt_tm_nx")
+    # Due! Capture target_addr & is_call before clearing/rescheduling
+    a.mov_r64_mem(RDX, RCX, 0)
+    a.mov_mem_r64(RSP, 0x28, RDX)
+    a.movzx_r32_mem8(R8, RCX, 12)        # is_call
+    a.mov_mem_r32(RSP, 0x30, R8)
+    a.movzx_r32_mem8(R9, RCX, 14)        # repeat
+    a.test_r32_r32(R9, R9)
+    a.jne("rt_tm_rep")
+    a.mov_mem8_i8(RCX, 13, 0)
+    a.mov_mem8_i8(RCX, 14, 0)
+    a.mov_r32_mem(RAX, R15, OFF_TIMERS_ACTIVE)
+    a.sub_r32_i32(RAX, 1)
+    a.cmp_r32_i32(RAX, 0)
+    a.jge("rt_tm_act")
+    a.xor_r32_r32(RAX, RAX)
+    a.label("rt_tm_act")
+    a.mov_mem_r32(R15, OFF_TIMERS_ACTIVE, RAX)
+    a.jmp("rt_tm_fire")
+    a.label("rt_tm_rep")
+    a.mov_r32_mem(RAX, RSP, 0x20)
+    a.mov_r32_idx4(RDX, R15, RAX, OFF_TIMER_PERIODS)
+    a.mov_r32_mem(RAX, RSP, 0x24)
+    a.add_r32_r32(RAX, RDX)
+    a.mov_mem_r32(RCX, 8, RAX)
+    a.label("rt_tm_fire")
+    a.mov_r32_mem(R8, RSP, 0x30)
+    a.test_r32_r32(R8, R8)
+    a.je("rt_tm_jmp")
+    a.mov_r32_mem(RAX, R15, OFF_CSP_DEPTH)
+    a.add_r32_i32(RAX, 1)
+    a.mov_mem_r32(R15, OFF_CSP_DEPTH, RAX)
+    a.mov_r64_mem(RAX, RSP, 0x28)
+    a.call_reg(RAX)
+    a.mov_r32_mem(RAX, R15, OFF_CSP_DEPTH)
+    a.sub_r32_i32(RAX, 1)
+    a.mov_mem_r32(R15, OFF_CSP_DEPTH, RAX)
+    a.mov_r32_mem(RAX, R15, OFF_QUIT_FLAG)
+    a.test_r32_r32(RAX, RAX)
+    a.jne("rt_tm_done")
+    a.jmp("rt_tm_nx")
+    a.label("rt_tm_jmp")
+    a.mov_r64_mem(RAX, RSP, 0x28)
+    a.mov_r64_mem(RDX, R15, OFF_MAIN_RSP)
+    a.test_r64_r64(RDX, RDX)
+    a.je("rt_tm_done")
+    a.mov_r64_r64(RSP, RDX)
+    a.jmp_reg(RAX)
+    a.label("rt_tm_nx")
+    a.mov_r32_mem(RAX, RSP, 0x20)
+    a.add_r32_i32(RAX, 1)
+    a.mov_mem_r32(RSP, 0x20, RAX)
+    a.jmp("rt_tm_lp")
+    a.label("rt_tm_done")
+    leave_aligned()
+
+    # 28) rt_trap_err(ecx=err_code) — unwind TRY/CATCH frame or cleanly halt
+    a.align(16, 0x90)
+    a.label("rt_trap_err")
+    a.mov_r32_mem(RAX, R15, OFF_TRY_DEPTH)
+    a.cmp_r32_i32(RAX, 0)
+    a.jg("rt_tr_catch")
+    a.mov_mem_r32(R15, OFF_LAST_ERR_CODE, RCX)
+    if is_pe_exe:
+        a.jmp("pe_exit_process")
+    else:
+        a.jmp("jit_exit_clean")
+    a.label("rt_tr_catch")
+    a.sub_r32_i32(RAX, 1)
+    a.mov_mem_r32(R15, OFF_TRY_DEPTH, RAX)
+    a.shl_r32_i8(RAX, 5)
+    a.lea_r64_mem(RDX, R15, OFF_TRY_STACK)
+    a.add_r64_r64(RDX, RAX)
+    a.mov_r64_mem(R14, RDX, 8)           # restore operand SP
+    a.cvtsi2ss(XMM0, RCX)
+    a.ucat_push_xmm(XMM0)
+    a.mov_r32_mem(RAX, RDX, 24)
+    a.mov_mem_r32(R15, OFF_CSP_DEPTH, RAX)
+    a.mov_r64_mem(RAX, RDX, 0)           # catch_addr
+    a.mov_r64_mem(RSP, RDX, 16)          # saved_rsp
+    a.jmp_reg(RAX)
+
+    # 29) Hardware x87/SSE2 Extended Math Helpers (Pw, As, Ac, At, At2, Ln, Lg, Ex)
+    # rt_pow_xmm(xmm0=a, xmm1=b) -> xmm0 = a^b
+    a.align(16, 0x90)
+    a.label("rt_pow_xmm")
+    a.xorps(XMM2, XMM2)
+    a.ucomiss(XMM1, XMM2)
+    a.jne("rt_pw_bnz")
+    a.mov_xmm_f32(XMM0, 1.0)
+    a.ret()
+    a.label("rt_pw_bnz")
+    a.ucomiss(XMM0, XMM2)
+    a.jne("rt_pw_anz")
+    a.ucomiss(XMM1, XMM2)
+    a.ja("rt_pw_ret0")
+    a.mov_xmm_f32(XMM0, 0.0)
+    a.ret()
+    a.label("rt_pw_ret0")
+    a.xorps(XMM0, XMM0)
+    a.ret()
+    a.label("rt_pw_anz")
+    a.xor_r32_r32(R8, R8)                # neg_res flag = 0
+    a.ucomiss(XMM0, XMM2)
+    a.jae("rt_pw_pos")
+    # Check b is integer and record parity
+    a.cvttss2si(RAX, XMM1)
+    a.cvtsi2ss(XMM3, RAX)
+    a.ucomiss(XMM1, XMM3)
+    a.je("rt_pw_neg_int")
+    a.mov_r32_i32(RCX, 21)
+    a.jmp("rt_trap_err")
+    a.label("rt_pw_neg_int")
+    a.mov_r32_r32(R8, RAX)
+    a.and_r32_i32(R8, 1)
+    a.mov_r32_i32(RAX, 0x7FFFFFFF)
+    a.movd_xmm_r32(XMM3, RAX)
+    a.andps(XMM0, XMM3)
+    a.label("rt_pw_pos")
+    a.sub_r64_i32(RSP, 16)
+    a.movss_mem_xmm(RSP, 0, XMM0)
+    a.movss_mem_xmm(RSP, 4, XMM1)
+    a.emit(b"\xD9\x44\x24\x04")          # fld dword [rsp+4] (b)
+    a.emit(b"\xD9\x04\x24")              # fld dword [rsp]   (|a|)
+    a.emit(b"\xD9\xF1")                  # fyl2x -> st0 = b * log2(|a|)
+    a.emit(b"\xD9\xC0\xD9\xFC\xD9\xC9\xD8\xE1\xD9\xF0\xD9\xE8\xDE\xC1\xD9\xFD\xDD\xD9\xD9\x1C\x24")
+    a.movss_xmm_mem(XMM0, RSP, 0)
+    a.add_r64_i32(RSP, 16)
+    a.test_r32_r32(R8, R8)
+    a.je("rt_pw_done")
+    a.mov_r32_i32(RAX, 0x80000000)
+    a.movd_xmm_r32(XMM3, RAX)
+    a.xorps(XMM0, XMM3)
+    a.label("rt_pw_done")
+    a.ret()
+
+    # rt_asin_acos_xmm(xmm0=x, ecx=is_acos) -> xmm0
+    a.align(16, 0x90)
+    a.label("rt_asin_acos_xmm")
+    a.mov_xmm_f32(XMM2, 1.0001)
+    a.movss_xmm_xmm(XMM1, XMM0)
+    a.mov_r32_i32(RAX, 0x7FFFFFFF)
+    a.movd_xmm_r32(XMM3, RAX)
+    a.andps(XMM1, XMM3)
+    a.ucomiss(XMM1, XMM2)
+    a.jbe("rt_as_ok")
+    a.mov_r32_i32(RCX, 21)
+    a.jmp("rt_trap_err")
+    a.label("rt_as_ok")
+    a.mov_xmm_f32(XMM2, 1.0)
+    a.minss(XMM0, XMM2)
+    a.mov_xmm_f32(XMM3, -1.0)
+    a.maxss(XMM0, XMM3)
+    a.movss_xmm_xmm(XMM1, XMM0)
+    a.mulss(XMM1, XMM1)
+    a.subss(XMM2, XMM1)
+    a.xorps(XMM3, XMM3)
+    a.maxss(XMM2, XMM3)
+    a.sqrtss(XMM2, XMM2)                 # XMM2 = sqrt(1 - x*x)
+    a.sub_r64_i32(RSP, 16)
+    a.test_r32_r32(RCX, RCX)
+    a.jne("rt_as_cos")
+    a.movss_mem_xmm(RSP, 0, XMM0)        # y = x
+    a.movss_mem_xmm(RSP, 4, XMM2)        # x = sqrt(1-x*x)
+    a.jmp("rt_as_atan")
+    a.label("rt_as_cos")
+    a.movss_mem_xmm(RSP, 0, XMM2)        # y = sqrt(1-x*x)
+    a.movss_mem_xmm(RSP, 4, XMM0)        # x = x
+    a.label("rt_as_atan")
+    a.emit(b"\xD9\x04\x24\xD9\x44\x24\x04\xD9\xF3\xD9\x1C\x24")
+    a.movss_xmm_mem(XMM0, RSP, 0)
+    a.add_r64_i32(RSP, 16)
+    a.ret()
+
+    # rt_atan2_xmm(xmm0=y, xmm1=x) -> xmm0
+    a.align(16, 0x90)
+    a.label("rt_atan2_xmm")
+    a.sub_r64_i32(RSP, 16)
+    a.movss_mem_xmm(RSP, 0, XMM0)
+    a.movss_mem_xmm(RSP, 4, XMM1)
+    a.emit(b"\xD9\x04\x24\xD9\x44\x24\x04\xD9\xF3\xD9\x1C\x24")
+    a.movss_xmm_mem(XMM0, RSP, 0)
+    a.add_r64_i32(RSP, 16)
+    a.ret()
+
+    # rt_ln_xmm(xmm0=x, ecx=is_log10) -> xmm0
+    a.align(16, 0x90)
+    a.label("rt_ln_xmm")
+    a.xorps(XMM1, XMM1)
+    a.ucomiss(XMM0, XMM1)
+    a.ja("rt_ln_ok")
+    a.mov_r32_i32(RCX, 21)
+    a.jmp("rt_trap_err")
+    a.label("rt_ln_ok")
+    a.sub_r64_i32(RSP, 16)
+    a.movss_mem_xmm(RSP, 0, XMM0)
+    a.test_r32_r32(RCX, RCX)
+    a.jne("rt_ln_10")
+    a.emit(b"\xD9\xED")                  # fldln2
+    a.jmp("rt_ln_go")
+    a.label("rt_ln_10")
+    a.emit(b"\xD9\xEC")                  # fldlg2
+    a.label("rt_ln_go")
+    a.emit(b"\xD9\x04\x24\xD9\xF1\xD9\x1C\x24")  # fld [rsp]; fyl2x; fstp [rsp]
+    a.movss_xmm_mem(XMM0, RSP, 0)
+    a.add_r64_i32(RSP, 16)
+    a.ret()
+
+    # rt_exp_xmm(xmm0=x) -> xmm0
+    a.align(16, 0x90)
+    a.label("rt_exp_xmm")
+    a.sub_r64_i32(RSP, 16)
+    a.movss_mem_xmm(RSP, 0, XMM0)
+    a.emit(b"\xD9\x04\x24\xD9\xEA\xDE\xC9")  # fld [rsp]; fldl2e; fmulp
+    a.emit(b"\xD9\xC0\xD9\xFC\xD9\xC9\xD8\xE1\xD9\xF0\xD9\xE8\xDE\xC1\xD9\xFD\xDD\xD9\xD9\x1C\x24")
+    a.movss_xmm_mem(XMM0, RSP, 0)
+    a.add_r64_i32(RSP, 16)
+    a.ret()
+
+    # 30) rt_pack_bits(ecx=base, edx=size, r8d=width, xmm0=off, xmm1=val) -> xmm0 (1.0/0.0)
+    a.align(16, 0x90)
+    a.label("rt_pack_bits")
+    a.cvttss2si(R9, XMM0)                # off
+    a.cvttss2si(R10, XMM1)               # val (32-bit int)
+    a.cmp_r32_i32(R9, 0)
+    a.jl("rt_pk_bad")
+    a.mov_r32_r32(RAX, R9)
+    a.add_r32_r32(RAX, R8)
+    a.cmp_r32_r32(RAX, RDX)
+    a.jg("rt_pk_bad")
+    a.mov_r64_mem(RDX, R15, OFF_ARY_PTR)
+    a.add_r32_r32(RCX, R9)               # base + off
+    a.xor_r32_r32(R9, R9)                # wi = 0
+    a.label("rt_pk_lp")
+    a.cmp_r32_r32(R9, R8)
+    a.jge("rt_pk_ok")
+    a.mov_r32_r32(RAX, R10)
+    a.and_r32_i32(RAX, 0xFF)
+    a.cvtsi2ss(XMM0, RAX)
+    a.movss_idx4_xmm(RDX, RCX, 0, XMM0)
+    a.shr_r32_i8(R10, 8)
+    a.add_r32_i32(RCX, 1)
+    a.add_r32_i32(R9, 1)
+    a.jmp("rt_pk_lp")
+    a.label("rt_pk_ok")
+    a.mov_xmm_f32(XMM0, 1.0)
+    a.ret()
+    a.label("rt_pk_bad")
+    a.xorps(XMM0, XMM0)
+    a.ret()
+
+    # 31) rt_unpack_bits(ecx=base, edx=size, r8d=width, xmm0=off) -> xmm0
+    a.align(16, 0x90)
+    a.label("rt_unpack_bits")
+    a.cvttss2si(R9, XMM0)                # off
+    a.cmp_r32_i32(R9, 0)
+    a.jl("rt_up_bad")
+    a.mov_r32_r32(RAX, R9)
+    a.add_r32_r32(RAX, R8)
+    a.cmp_r32_r32(RAX, RDX)
+    a.jg("rt_up_bad")
+    a.mov_r64_mem(RDX, R15, OFF_ARY_PTR)
+    a.add_r32_r32(RCX, R9)               # base + off
+    a.xor_r32_r32(R10, R10)              # acc = 0
+    a.xor_r32_r32(R9, R9)                # wi = 0
+    a.label("rt_up_lp")
+    a.cmp_r32_r32(R9, R8)
+    a.jge("rt_up_sx")
+    a.movss_xmm_idx4(XMM0, RDX, RCX, 0)
+    a.cvttss2si(RAX, XMM0)
+    a.and_r32_i32(RAX, 0xFF)
+    a.push_r64(RCX)
+    a.mov_r32_r32(RCX, R9)
+    a.shl_r32_i8(RCX, 3)
+    a.shl_r32_cl(RAX)
+    a.pop_r64(RCX)
+    a.or_r32_r32(R10, RAX)
+    a.add_r32_i32(RCX, 1)
+    a.add_r32_i32(R9, 1)
+    a.jmp("rt_up_lp")
+    a.label("rt_up_sx")
+    a.cmp_r32_i32(R8, 2)
+    a.jne("rt_up_done")
+    a.test_r32_i32(R10, 0x8000)
+    a.je("rt_up_done")
+    a.or_r32_r32(R10, R10)
+    a.mov_r32_i32(RAX, -0x10000)
+    a.or_r32_r32(R10, RAX)
+    a.label("rt_up_done")
+    a.cvtsi2ss(XMM0, R10)
+    a.ret()
+    a.label("rt_up_bad")
+    a.xorps(XMM0, XMM0)
+    a.ret()
+
+    # 32) rt_ary_util(ecx=sub, edx=base0, r8d=size0, r9d=extra_or_cnt) — stack top popped by caller or xmm0 arg
+    # sub: 0=FILL(xmm0=val), 1=COPY(r9d=cnt, PPU[0]=base1, PPU[4]=size1), 3=FIND(xmm0=val), 4=SORT()
+    a.align(16, 0x90)
+    a.label("rt_ary_util")
+    a.mov_r64_mem(R10, R15, OFF_ARY_PTR)
+    a.cmp_r32_i32(RCX, 0)
+    a.je("rt_au_fill")
+    a.cmp_r32_i32(RCX, 1)
+    a.je("rt_au_copy")
+    a.cmp_r32_i32(RCX, 3)
+    a.je("rt_au_find")
+    a.cmp_r32_i32(RCX, 4)
+    a.je("rt_au_sort")
+    a.xorps(XMM0, XMM0)
+    a.ret()
+    a.label("rt_au_fill")
+    a.xor_r32_r32(RAX, RAX)
+    a.label("rt_auf_lp")
+    a.cmp_r32_r32(RAX, R8)
+    a.jge("rt_auf_dn")
+    a.mov_r32_r32(RCX, RDX)
+    a.add_r32_r32(RCX, RAX)
+    a.movss_idx4_xmm(R10, RCX, 0, XMM0)
+    a.add_r32_i32(RAX, 1)
+    a.jmp("rt_auf_lp")
+    a.label("rt_auf_dn")
+    a.cvtsi2ss(XMM0, R8)
+    a.ret()
+    a.label("rt_au_copy")
+    # cnt = min(r9d, size0, PPU[4]), copy PPU[0] -> edx
+    a.cmp_r32_i32(R9, 0)
+    a.jge("rt_auc_c0")
+    a.xor_r32_r32(R9, R9)
+    a.label("rt_auc_c0")
+    a.cmp_r32_r32(R9, R8)
+    a.jle("rt_auc_c1")
+    a.mov_r32_r32(R9, R8)
+    a.label("rt_auc_c1")
+    a.mov_r32_mem(RAX, R15, OFF_PPU_ARGS + 4)
+    a.cmp_r32_r32(R9, RAX)
+    a.jle("rt_auc_c2")
+    a.mov_r32_r32(R9, RAX)
+    a.label("rt_auc_c2")
+    a.mov_r32_mem(R8, R15, OFF_PPU_ARGS + 0)  # base1
+    a.xor_r32_r32(RAX, RAX)
+    a.label("rt_auc_lp")
+    a.cmp_r32_r32(RAX, R9)
+    a.jge("rt_auc_dn")
+    a.mov_r32_r32(RCX, R8)
+    a.add_r32_r32(RCX, RAX)
+    a.movss_xmm_idx4(XMM0, R10, RCX, 0)
+    a.mov_r32_r32(RCX, RDX)
+    a.add_r32_r32(RCX, RAX)
+    a.movss_idx4_xmm(R10, RCX, 0, XMM0)
+    a.add_r32_i32(RAX, 1)
+    a.jmp("rt_auc_lp")
+    a.label("rt_auc_dn")
+    a.cvtsi2ss(XMM0, R9)
+    a.ret()
+    a.label("rt_au_find")
+    a.xor_r32_r32(RAX, RAX)
+    a.label("rt_aufnd_lp")
+    a.cmp_r32_r32(RAX, R8)
+    a.jge("rt_aufnd_no")
+    a.mov_r32_r32(RCX, RDX)
+    a.add_r32_r32(RCX, RAX)
+    a.movss_xmm_idx4(XMM1, R10, RCX, 0)
+    a.ucomiss(XMM1, XMM0)
+    a.je("rt_aufnd_yes")
+    a.add_r32_i32(RAX, 1)
+    a.jmp("rt_aufnd_lp")
+    a.label("rt_aufnd_yes")
+    a.cvtsi2ss(XMM0, RAX)
+    a.ret()
+    a.label("rt_aufnd_no")
+    a.mov_xmm_f32(XMM0, -1.0)
+    a.ret()
+    a.label("rt_au_sort")
+    # Insertion sort ascending on ary_pool[edx .. edx+r8d-1]
+    a.mov_r32_i32(RAX, 1)                # i = 1
+    a.label("rt_aus_outer")
+    a.cmp_r32_r32(RAX, R8)
+    a.jge("rt_aus_done")
+    a.mov_r32_r32(RCX, RDX)
+    a.add_r32_r32(RCX, RAX)
+    a.movss_xmm_idx4(XMM0, R10, RCX, 0)  # key = a[i]
+    a.mov_r32_r32(R9, RAX)
+    a.sub_r32_i32(R9, 1)                 # j = i - 1
+    a.label("rt_aus_inner")
+    a.cmp_r32_i32(R9, 0)
+    a.jl("rt_aus_ins")
+    a.mov_r32_r32(RCX, RDX)
+    a.add_r32_r32(RCX, R9)
+    a.movss_xmm_idx4(XMM1, R10, RCX, 0)  # a[j]
+    a.ucomiss(XMM1, XMM0)
+    a.jbe("rt_aus_ins")
+    a.add_r32_i32(RCX, 1)
+    a.movss_idx4_xmm(R10, RCX, 0, XMM1)  # a[j+1] = a[j]
+    a.sub_r32_i32(R9, 1)
+    a.jmp("rt_aus_inner")
+    a.label("rt_aus_ins")
+    a.mov_r32_r32(RCX, RDX)
+    a.add_r32_r32(RCX, R9)
+    a.add_r32_i32(RCX, 1)
+    a.movss_idx4_xmm(R10, RCX, 0, XMM0)  # a[j+1] = key
+    a.add_r32_i32(RAX, 1)
+    a.jmp("rt_aus_outer")
+    a.label("rt_aus_done")
+    a.cvtsi2ss(XMM0, R8)
+    a.ret()
+
+    if is_pe_exe:
+        # 33) PE64 standalone string, fmt, file I/O, clock, CLI & JSON helpers
+        a.align(16, 0x90)
+        a.label("rt_pe_cstrcpy")
+        # rcx=dst, rdx=src -> eax=len (max 127 chars)
+        a.xor_r32_r32(R8, R8)
+        a.label("rt_pcs_lp")
+        a.cmp_r32_i32(R8, 127)
+        a.jge("rt_pcs_nul")
+        a.movzx_r32_mem8(RAX, RDX, 0)
+        a.test_r32_r32(RAX, RAX)
+        a.je("rt_pcs_nul")
+        a.mov_mem8_r8(RCX, 0, RAX)
+        a.add_r64_i32(RCX, 1)
+        a.add_r64_i32(RDX, 1)
+        a.add_r32_i32(R8, 1)
+        a.jmp("rt_pcs_lp")
+        a.label("rt_pcs_nul")
+        a.mov_mem8_i8(RCX, 0, 0)
+        a.mov_r32_r32(RAX, R8)
+        a.ret()
+
+        a.align(16, 0x90)
+        a.label("rt_pe_cstrcat")
+        # rcx=dst, rdx=src -> eax=new_len (max 127 chars)
+        a.xor_r32_r32(R8, R8)
+        a.label("rt_pcc_sk")
+        a.cmp_r32_i32(R8, 127)
+        a.jge("rt_pcc_go")
+        a.movzx_r32_mem8(RAX, RCX, 0)
+        a.test_r32_r32(RAX, RAX)
+        a.je("rt_pcc_go")
+        a.add_r64_i32(RCX, 1)
+        a.add_r32_i32(R8, 1)
+        a.jmp("rt_pcc_sk")
+        a.label("rt_pcc_go")
+        a.cmp_r32_i32(R8, 127)
+        a.jge("rt_pcc_dn")
+        a.movzx_r32_mem8(RAX, RDX, 0)
+        a.test_r32_r32(RAX, RAX)
+        a.je("rt_pcc_dn")
+        a.mov_mem8_r8(RCX, 0, RAX)
+        a.add_r64_i32(RCX, 1)
+        a.add_r64_i32(RDX, 1)
+        a.add_r32_i32(R8, 1)
+        a.jmp("rt_pcc_go")
+        a.label("rt_pcc_dn")
+        a.mov_mem8_i8(RCX, 0, 0)
+        a.mov_r32_r32(RAX, R8)
+        a.ret()
+
+        a.align(16, 0x90)
+        a.label("rt_pe_strptr")
+        # ecx=sid -> rax = pointer to 128B buffer (R15+OFF_FMT_BUF if sid>=16)
+        a.cmp_r32_i32(RCX, 16)
+        a.jae("rt_psp_fmt")
+        a.and_r32_i32(RCX, 15)
+        a.shl_r32_i8(RCX, 7)
+        a.lea_r64_mem(RAX, R15, OFF_STR_VARS)
+        a.add_r64_r64(RAX, RCX)
+        a.ret()
+        a.label("rt_psp_fmt")
+        a.lea_r64_mem(RAX, R15, OFF_FMT_BUF)
+        a.ret()
+
+        a.align(16, 0x90)
+        a.label("rt_pe_strlen")
+        a.xor_r32_r32(RAX, RAX)
+        a.label("rt_psl_lp")
+        a.movzx_r32_mem8(RDX, RCX, 0)
+        a.test_r32_r32(RDX, RDX)
+        a.je("rt_psl_dn")
+        a.add_r64_i32(RCX, 1)
+        a.add_r32_i32(RAX, 1)
+        a.jmp("rt_psl_lp")
+        a.label("rt_psl_dn")
+        a.ret()
+
+        a.align(16, 0x90)
+        a.label("rt_pe_resolve_path")
+        # rcx=src_path -> rax = R15+OFF_TEXT_BUF (maps "appvar:X" -> "%TEMP%ucat_apv_X.bin", else returns rcx)
+        enter_aligned(0x40)
+        a.mov_mem_r64(RSP, 0x20, RCX)
+        a.movzx_r32_mem8(RAX, RCX, 0)
+        a.cmp_r32_i32(RAX, ord("a"))
+        a.jne("rt_prp_raw")
+        a.movzx_r32_mem8(RAX, RCX, 6)
+        a.cmp_r32_i32(RAX, ord(":"))
+        a.jne("rt_prp_raw")
+        a.movzx_r32_mem8(RAX, RCX, 1)
+        a.cmp_r32_i32(RAX, ord("p"))
+        a.jne("rt_prp_raw")
+        a.movzx_r32_mem8(RAX, RCX, 5)
+        a.cmp_r32_i32(RAX, ord("r"))
+        a.jne("rt_prp_raw")
+        a.mov_r32_i32(RCX, 96)
+        a.lea_r64_mem(RDX, R15, OFF_TEXT_BUF)
+        a.call_rip("IAT_GetTempPathA")
+        a.test_r32_r32(RAX, RAX)
+        a.jne("rt_prp_cat")
+        a.mov_mem8_i8(R15, OFF_TEXT_BUF, 0)
+        a.label("rt_prp_cat")
+        a.lea_r64_mem(RCX, R15, OFF_TEXT_BUF)
+        a.mov_r64_mem(RDX, RSP, 0x20)
+        a.add_r64_i32(RDX, 7)
+        a.call("rt_pe_cstrcat")
+        a.lea_r64_mem(RAX, R15, OFF_TEXT_BUF)
+        leave_aligned()
+        a.label("rt_prp_raw")
+        a.mov_r64_mem(RAX, RSP, 0x20)
+        leave_aligned()
+
+        a.align(16, 0x90)
+        a.label("rt_pe_str_lit")
+        # ecx=mode, edx=sid, r8d=soff
+        enter_aligned(0x40)
+        a.mov_mem_r32(RSP, 0x20, RCX)
+        a.mov_mem_r32(RSP, 0x24, RDX)
+        a.mov_mem_r32(RSP, 0x28, R8)
+        a.cmp_r32_i32(RDX, 16)
+        a.jge("rt_pslt_oob")
+        a.mov_r32_r32(RCX, RDX)
+        a.call("rt_pe_strptr")
+        a.mov_r64_r64(RCX, RAX)
+        a.mov_r64_mem(RDX, R15, OFF_STRINGS_PTR)
+        a.mov_r32_mem(R8, RSP, 0x28)
+        a.add_r64_r64(RDX, R8)
+        a.mov_r32_mem(R9, RSP, 0x20)
+        a.test_r32_r32(R9, R9)
+        a.jne("rt_pslt_cat")
+        a.call("rt_pe_cstrcpy")
+        leave_aligned()
+        a.label("rt_pslt_cat")
+        a.call("rt_pe_cstrcat")
+        a.cvtsi2ss(XMM0, RAX)
+        a.ucat_push_xmm(XMM0)
+        leave_aligned()
+        a.label("rt_pslt_oob")
+        a.mov_r32_mem(R9, RSP, 0x20)
+        a.test_r32_r32(R9, R9)
+        a.je("rt_pslt_dn")
+        a.xorps(XMM0, XMM0)
+        a.ucat_push_xmm(XMM0)
+        a.label("rt_pslt_dn")
+        leave_aligned()
+
+        a.align(16, 0x90)
+        a.label("rt_pe_fmt")
+        # ecx=sub, edx=arg, r8d=soff (PPU_ARGS+0..4 hold x,y for sub=5 if arg!=0)
+        enter_aligned(0x50)
+        a.mov_mem_r32(RSP, 0x20, RCX)
+        a.mov_mem_r32(RSP, 0x24, RDX)
+        a.mov_mem_r32(RSP, 0x28, R8)
+        a.cmp_r32_i32(RCX, 0)
+        a.jne("rt_pf_n0")
+        a.mov_mem8_i8(R15, OFF_FMT_BUF, 0)
+        leave_aligned()
+        a.label("rt_pf_n0")
+        a.cmp_r32_i32(RCX, 1)
+        a.jne("rt_pf_n1")
+        a.lea_r64_mem(RCX, R15, OFF_FMT_BUF)
+        a.mov_r64_mem(RDX, R15, OFF_STRINGS_PTR)
+        a.add_r64_r64(RDX, R8)
+        a.call("rt_pe_cstrcat")
+        leave_aligned()
+        a.label("rt_pf_n1")
+        a.cmp_r32_i32(RCX, 2)
+        a.jne("rt_pf_n2")
+        a.ucat_pop_xmm(XMM0)
+        a.call("rt_fmt_float")
+        a.lea_r64_mem(RCX, R15, OFF_FMT_BUF)
+        a.lea_r64_mem(RDX, R15, OFF_TEXT_BUF)
+        a.call("rt_pe_cstrcat")
+        leave_aligned()
+        a.label("rt_pf_n2")
+        a.cmp_r32_i32(RCX, 3)
+        a.jne("rt_pf_n3")
+        a.cmp_r32_i32(RDX, 16)
+        a.jge("rt_pf_ret")
+        a.mov_r32_r32(RCX, RDX)
+        a.call("rt_pe_strptr")
+        a.mov_r64_r64(RDX, RAX)
+        a.lea_r64_mem(RCX, R15, OFF_FMT_BUF)
+        a.call("rt_pe_cstrcat")
+        leave_aligned()
+        a.label("rt_pf_n3")
+        a.cmp_r32_i32(RCX, 4)
+        a.jne("rt_pf_n4")
+        a.lea_r64_mem(RCX, R15, OFF_FMT_BUF)
+        a.call("rt_print_str")
+        leave_aligned()
+        a.label("rt_pf_n4")
+        a.cmp_r32_i32(RCX, 5)
+        a.jne("rt_pf_n5")
+        a.lea_r64_mem(RCX, R15, OFF_FMT_BUF)
+        a.mov_r32_mem(R8, R15, OFF_PPU_ARGS + 0)
+        a.mov_r32_mem(R9, R15, OFF_PPU_ARGS + 4)
+        a.call("rt_wprint_str")
+        leave_aligned()
+        a.label("rt_pf_n5")
+        a.cmp_r32_i32(RCX, 6)
+        a.jne("rt_pf_ret")
+        a.cmp_r32_i32(RDX, 16)
+        a.jge("rt_pf_0")
+        a.mov_r32_r32(RCX, RDX)
+        a.call("rt_pe_strptr")
+        a.mov_r64_r64(RCX, RAX)
+        a.lea_r64_mem(RDX, R15, OFF_FMT_BUF)
+        a.call("rt_pe_cstrcpy")
+        a.cvtsi2ss(XMM0, RAX)
+        a.ucat_push_xmm(XMM0)
+        leave_aligned()
+        a.label("rt_pf_0")
+        a.xorps(XMM0, XMM0)
+        a.ucat_push_xmm(XMM0)
+        a.label("rt_pf_ret")
+        leave_aligned()
+
+        a.align(16, 0x90)
+        a.label("rt_pe_parse_f32")
+        # rcx=ptr -> xmm0
+        a.xorps(XMM0, XMM0)
+        a.label("rt_ppf_sk")
+        a.movzx_r32_mem8(RAX, RCX, 0)
+        a.cmp_r32_i32(RAX, 32)
+        a.je("rt_ppf_nxw")
+        a.cmp_r32_i32(RAX, 9)
+        a.jne("rt_ppf_sgn")
+        a.label("rt_ppf_nxw")
+        a.add_r64_i32(RCX, 1)
+        a.jmp("rt_ppf_sk")
+        a.label("rt_ppf_sgn")
+        a.mov_r32_i32(R8, 1)
+        a.cmp_r32_i32(RAX, ord("-"))
+        a.jne("rt_ppf_pos")
+        a.mov_r32_i32(R8, -1)
+        a.add_r64_i32(RCX, 1)
+        a.jmp("rt_ppf_dig")
+        a.label("rt_ppf_pos")
+        a.cmp_r32_i32(RAX, ord("+"))
+        a.jne("rt_ppf_dig")
+        a.add_r64_i32(RCX, 1)
+        a.label("rt_ppf_dig")
+        a.xor_r32_r32(RDX, RDX)
+        a.mov_r32_i32(R9, 1)
+        a.xor_r32_r32(R10, R10)
+        a.label("rt_ppf_lp")
+        a.movzx_r32_mem8(RAX, RCX, 0)
+        a.cmp_r32_i32(RAX, ord("."))
+        a.jne("rt_ppf_chk")
+        a.test_r32_r32(R10, R10)
+        a.jne("rt_ppf_fin")
+        a.mov_r32_i32(R10, 1)
+        a.add_r64_i32(RCX, 1)
+        a.jmp("rt_ppf_lp")
+        a.label("rt_ppf_chk")
+        a.cmp_r32_i32(RAX, ord("0"))
+        a.jl("rt_ppf_fin")
+        a.cmp_r32_i32(RAX, ord("9"))
+        a.jg("rt_ppf_fin")
+        a.sub_r32_i32(RAX, ord("0"))
+        a.imul_r32_r32_i32(RDX, RDX, 10)
+        a.add_r32_r32(RDX, RAX)
+        a.test_r32_r32(R10, R10)
+        a.je("rt_ppf_nfr")
+        a.imul_r32_r32_i32(R9, R9, 10)
+        a.label("rt_ppf_nfr")
+        a.add_r64_i32(RCX, 1)
+        a.jmp("rt_ppf_lp")
+        a.label("rt_ppf_fin")
+        a.imul_r32_r32(RDX, R8)
+        a.cvtsi2ss(XMM0, RDX)
+        a.cvtsi2ss(XMM1, R9)
+        a.divss(XMM0, XMM1)
+        a.ret()
+
+        a.align(16, 0x90)
+        a.label("rt_pe_strstr")
+        # rcx=hay, rdx=ndl -> eax=index or -1
+        a.xor_r32_r32(R8, R8)
+        a.movzx_r32_mem8(RAX, RDX, 0)
+        a.test_r32_r32(RAX, RAX)
+        a.jne("rt_pess_outer")
+        a.xor_r32_r32(RAX, RAX)
+        a.ret()
+        a.label("rt_pess_outer")
+        a.mov_r64_r64(R9, RCX)
+        a.add_r64_r64(R9, R8)
+        a.movzx_r32_mem8(RAX, R9, 0)
+        a.test_r32_r32(RAX, RAX)
+        a.je("rt_pess_no")
+        a.xor_r32_r32(R10, R10)
+        a.label("rt_pess_in")
+        a.mov_r64_r64(RAX, RDX)
+        a.add_r64_r64(RAX, R10)
+        a.movzx_r32_mem8(RAX, RAX, 0)
+        a.test_r32_r32(RAX, RAX)
+        a.je("rt_pess_yes")
+        a.mov_r64_r64(R11, R9)
+        a.add_r64_r64(R11, R10)
+        a.movzx_r32_mem8(R11, R11, 0)
+        a.cmp_r32_r32(RAX, R11)
+        a.jne("rt_pess_nx")
+        a.add_r32_i32(R10, 1)
+        a.jmp("rt_pess_in")
+        a.label("rt_pess_nx")
+        a.add_r32_i32(R8, 1)
+        a.jmp("rt_pess_outer")
+        a.label("rt_pess_yes")
+        a.mov_r32_r32(RAX, R8)
+        a.ret()
+        a.label("rt_pess_no")
+        a.mov_r32_i32(RAX, -1)
+        a.ret()
+
+        a.align(16, 0x90)
+        a.label("rt_pe_str_op")
+        # ecx=sub, edx=asid, r8d=bsid
+        enter_aligned(0x60)
+        a.mov_mem_r32(RSP, 0x20, RCX)
+        a.mov_mem_r32(RSP, 0x24, RDX)
+        a.mov_mem_r32(RSP, 0x28, R8)
+        a.mov_r32_r32(RCX, RDX)
+        a.call("rt_pe_strptr")
+        a.mov_mem_r64(RSP, 0x30, RAX)        # ptr_a
+        a.mov_r32_mem(RCX, RSP, 0x28)
+        a.call("rt_pe_strptr")
+        a.mov_mem_r64(RSP, 0x38, RAX)        # ptr_b
+        a.mov_r32_mem(RCX, RSP, 0x20)
+        a.cmp_r32_i32(RCX, 0)                # copy
+        a.jne("rt_pso_n0")
+        a.mov_r64_mem(RCX, RSP, 0x30)
+        a.mov_r64_mem(RDX, RSP, 0x38)
+        a.call("rt_pe_cstrcpy")
+        leave_aligned()
+        a.label("rt_pso_n0")
+        a.cmp_r32_i32(RCX, 1)                # cat
+        a.jne("rt_pso_n1")
+        a.mov_r64_mem(RCX, RSP, 0x30)
+        a.mov_r64_mem(RDX, RSP, 0x38)
+        a.call("rt_pe_cstrcat")
+        a.cvtsi2ss(XMM0, RAX)
+        a.ucat_push_xmm(XMM0)
+        leave_aligned()
+        a.label("rt_pso_n1")
+        a.cmp_r32_i32(RCX, 2)                # len
+        a.jne("rt_pso_n2")
+        a.mov_r64_mem(RCX, RSP, 0x30)
+        a.call("rt_pe_strlen")
+        a.cvtsi2ss(XMM0, RAX)
+        a.ucat_push_xmm(XMM0)
+        leave_aligned()
+        a.label("rt_pso_n2")
+        a.cmp_r32_i32(RCX, 3)                # substr
+        a.jne("rt_pso_n3")
+        a.ucat_pop_xmm(XMM1)                 # cnt
+        a.ucat_pop_xmm(XMM0)                 # st
+        a.cvttss2si(R8, XMM0)
+        a.cvttss2si(R9, XMM1)
+        a.cmp_r32_i32(R8, 0)
+        a.jge("rt_psub_s0")
+        a.xor_r32_r32(R8, R8)
+        a.label("rt_psub_s0")
+        a.mov_r64_mem(RCX, RSP, 0x38)
+        a.call("rt_pe_strlen")
+        a.mov_r64_mem(RDX, RSP, 0x30)
+        a.cmp_r32_r32(R8, RAX)
+        a.jge("rt_psub_empty")
+        a.cmp_r32_i32(R9, 0)
+        a.jle("rt_psub_empty")
+        a.sub_r32_r32(RAX, R8)
+        a.cmp_r32_r32(R9, RAX)
+        a.jle("rt_psub_c0")
+        a.mov_r32_r32(R9, RAX)
+        a.label("rt_psub_c0")
+        a.cmp_r32_i32(R9, 127)
+        a.jle("rt_psub_c1")
+        a.mov_r32_i32(R9, 127)
+        a.label("rt_psub_c1")
+        a.mov_r64_mem(RSI, RSP, 0x38)
+        a.add_r64_r64(RSI, R8)
+        a.lea_r64_mem(RCX, R15, OFF_TEXT_BUF)
+        a.xor_r32_r32(R10, R10)
+        a.label("rt_psub_lp")
+        a.cmp_r32_r32(R10, R9)
+        a.jge("rt_psub_cp2")
+        a.movzx_r32_mem8(RAX, RSI, 0)
+        a.mov_mem8_r8(RCX, 0, RAX)
+        a.add_r64_i32(RSI, 1)
+        a.add_r64_i32(RCX, 1)
+        a.add_r32_i32(R10, 1)
+        a.jmp("rt_psub_lp")
+        a.label("rt_psub_cp2")
+        a.mov_mem8_i8(RCX, 0, 0)
+        a.mov_r64_mem(RCX, RSP, 0x30)
+        a.lea_r64_mem(RDX, R15, OFF_TEXT_BUF)
+        a.call("rt_pe_cstrcpy")
+        a.cvtsi2ss(XMM0, RAX)
+        a.ucat_push_xmm(XMM0)
+        leave_aligned()
+        a.label("rt_psub_empty")
+        a.mov_mem8_i8(RDX, 0, 0)
+        a.xorps(XMM0, XMM0)
+        a.ucat_push_xmm(XMM0)
+        leave_aligned()
+        a.label("rt_pso_n3")
+        a.cmp_r32_i32(RCX, 4)                # strfind
+        a.jne("rt_pso_n4")
+        a.mov_r64_mem(RCX, RSP, 0x30)
+        a.mov_r64_mem(RDX, RSP, 0x38)
+        a.call("rt_pe_strstr")
+        a.cvtsi2ss(XMM0, RAX)
+        a.ucat_push_xmm(XMM0)
+        leave_aligned()
+        a.label("rt_pso_n4")
+        a.cmp_r32_i32(RCX, 5)                # strcmp
+        a.jne("rt_pso_n5")
+        a.mov_r64_mem(RCX, RSP, 0x30)
+        a.mov_r64_mem(RDX, RSP, 0x38)
+        a.label("rt_pscm_lp")
+        a.movzx_r32_mem8(RAX, RCX, 0)
+        a.movzx_r32_mem8(R8, RDX, 0)
+        a.cmp_r32_r32(RAX, R8)
+        a.jl("rt_pscm_lt")
+        a.jg("rt_pscm_gt")
+        a.test_r32_r32(RAX, RAX)
+        a.je("rt_pscm_eq")
+        a.add_r64_i32(RCX, 1)
+        a.add_r64_i32(RDX, 1)
+        a.jmp("rt_pscm_lp")
+        a.label("rt_pscm_lt")
+        a.mov_xmm_f32(XMM0, -1.0)
+        a.ucat_push_xmm(XMM0)
+        leave_aligned()
+        a.label("rt_pscm_gt")
+        a.mov_xmm_f32(XMM0, 1.0)
+        a.ucat_push_xmm(XMM0)
+        leave_aligned()
+        a.label("rt_pscm_eq")
+        a.xorps(XMM0, XMM0)
+        a.ucat_push_xmm(XMM0)
+        leave_aligned()
+        a.label("rt_pso_n5")
+        a.cmp_r32_i32(RCX, 6)                # chr
+        a.jne("rt_pso_n6")
+        a.ucat_pop_xmm(XMM0)
+        a.cvttss2si(RAX, XMM0)
+        a.mov_r64_mem(RCX, RSP, 0x30)
+        a.mov_mem8_r8(RCX, 0, RAX)
+        a.mov_mem8_i8(RCX, 1, 0)
+        a.mov_xmm_f32(XMM0, 1.0)
+        a.ucat_push_xmm(XMM0)
+        leave_aligned()
+        a.label("rt_pso_n6")
+        a.cmp_r32_i32(RCX, 7)                # ord
+        a.jne("rt_pso_n7")
+        a.ucat_pop_xmm(XMM0)
+        a.cvttss2si(RDX, XMM0)
+        a.mov_r64_mem(RCX, RSP, 0x30)
+        a.call("rt_pe_strlen")
+        a.cmp_r32_i32(RDX, 0)
+        a.jl("rt_pord_no")
+        a.cmp_r32_r32(RDX, RAX)
+        a.jge("rt_pord_no")
+        a.mov_r64_mem(RCX, RSP, 0x30)
+        a.add_r64_r64(RCX, RDX)
+        a.movzx_r32_mem8(RAX, RCX, 0)
+        a.cvtsi2ss(XMM0, RAX)
+        a.ucat_push_xmm(XMM0)
+        leave_aligned()
+        a.label("rt_pord_no")
+        a.mov_xmm_f32(XMM0, -1.0)
+        a.ucat_push_xmm(XMM0)
+        leave_aligned()
+        a.label("rt_pso_n7")
+        a.cmp_r32_i32(RCX, 8)                # tostr
+        a.jne("rt_pso_n8")
+        a.ucat_pop_xmm(XMM0)
+        a.call("rt_fmt_float")
+        a.mov_r64_mem(RCX, RSP, 0x30)
+        a.lea_r64_mem(RDX, R15, OFF_TEXT_BUF)
+        a.call("rt_pe_cstrcpy")
+        a.cvtsi2ss(XMM0, RAX)
+        a.ucat_push_xmm(XMM0)
+        leave_aligned()
+        a.label("rt_pso_n8")
+        a.cmp_r32_i32(RCX, 9)                # tonum
+        a.jne("rt_pso_n9")
+        a.mov_r64_mem(RCX, RSP, 0x30)
+        a.call("rt_pe_parse_f32")
+        a.ucat_push_xmm(XMM0)
+        leave_aligned()
+        a.label("rt_pso_n9")
+        a.cmp_r32_i32(RCX, 10)               # print_str
+        a.jne("rt_pso_n10")
+        a.mov_r64_mem(RCX, RSP, 0x30)
+        a.call("rt_print_str")
+        leave_aligned()
+        a.label("rt_pso_n10")
+        a.cmp_r32_i32(RCX, 11)               # wprint_str
+        a.jne("rt_pso_in")
+        a.mov_r64_mem(RCX, RSP, 0x30)
+        a.mov_r32_mem(RDX, RSP, 0x28)
+        a.mov_r32_mem(R8, R15, OFF_PPU_ARGS + 0)
+        a.mov_r32_mem(R9, R15, OFF_PPU_ARGS + 4)
+        a.call("rt_wprint_str")
+        leave_aligned()
+        a.label("rt_pso_in")
+        # 12/13 INPUT
+        a.cmp_r32_i32(RCX, 13)
+        a.jne("rt_pin_rd")
+        a.mov_r64_mem(RCX, RSP, 0x38)
+        a.movzx_r32_mem8(RAX, RCX, 0)
+        a.test_r32_r32(RAX, RAX)
+        a.je("rt_pin_rd")
+        a.call("rt_print_str")
+        a.label("rt_pin_rd")
+        a.mov_r32_i32(RCX, -10)              # STD_INPUT_HANDLE
+        a.call_rip("IAT_GetStdHandle")
+        a.test_r64_r64(RAX, RAX)
+        a.je("rt_pin_0")
+        a.cmp_r32_i32(RAX, -1)
+        a.je("rt_pin_0")
+        a.mov_r64_r64(RCX, RAX)
+        a.mov_r64_mem(RDX, RSP, 0x30)
+        a.mov_r32_i32(R8, 120)
+        a.lea_r64_mem(R9, R15, OFF_WIN_WRITTEN)
+        a.mov_mem64_i32(RSP, 0x20, 0)
+        a.call_rip("IAT_ReadFile")
+        a.test_r32_r32(RAX, RAX)
+        a.je("rt_pin_0")
+        a.mov_r32_mem(R8, R15, OFF_WIN_WRITTEN)
+        a.mov_r64_mem(RCX, RSP, 0x30)
+        a.add_r64_r64(RCX, R8)
+        a.mov_mem8_i8(RCX, 0, 0)
+        a.label("rt_pin_trim")
+        a.cmp_r32_i32(R8, 0)
+        a.jle("rt_pin_dn")
+        a.mov_r64_mem(RCX, RSP, 0x30)
+        a.add_r64_r64(RCX, R8)
+        a.movzx_r32_mem8(RAX, RCX, -1)
+        a.cmp_r32_i32(RAX, 10)
+        a.je("rt_pin_pop")
+        a.cmp_r32_i32(RAX, 13)
+        a.jne("rt_pin_dn")
+        a.label("rt_pin_pop")
+        a.sub_r32_i32(R8, 1)
+        a.mov_mem8_i8(RCX, -1, 0)
+        a.jmp("rt_pin_trim")
+        a.label("rt_pin_dn")
+        a.cvtsi2ss(XMM0, R8)
+        a.ucat_push_xmm(XMM0)
+        leave_aligned()
+        a.label("rt_pin_0")
+        a.mov_r64_mem(RCX, RSP, 0x30)
+        a.mov_mem8_i8(RCX, 0, 0)
+        a.xorps(XMM0, XMM0)
+        a.ucat_push_xmm(XMM0)
+        leave_aligned()
+
+        a.align(16, 0x90)
+        a.label("rt_pe_sys_io")
+        # ecx=sub (0..5, 10, 13, 14, 15), edx=arg0, r8d=arg1
+        enter_aligned(0x70)
+        a.mov_mem_r32(RSP, 0x38, RCX)
+        a.mov_mem_r32(RSP, 0x3C, RDX)
+        a.mov_mem_r32(RSP, 0x40, R8)
+        a.cmp_r32_i32(RCX, 13)               # #clock
+        a.jne("rt_psio_n13")
+        a.ucat_pop_xmm(XMM0)
+        a.cvttss2si(RAX, XMM0)
+        a.mov_mem_r32(RSP, 0x44, RAX)
+        a.lea_r64_mem(RCX, R15, OFF_LOCALTIME_BUF)
+        a.call_rip("IAT_GetLocalTime")
+        a.mov_r32_mem(RAX, RSP, 0x44)
+        a.xor_r32_r32(RCX, RCX)
+        for pi, st_off in ((0, 0), (1, 2), (2, 6), (3, 8), (4, 10), (5, 12)):
+            a.cmp_r32_i32(RAX, pi)
+            a.jne(f"rt_clk_nx_{pi}")
+            a.movzx_r32_mem16(RCX, R15, OFF_LOCALTIME_BUF + st_off)
+            a.jmp("rt_clk_done")
+            a.label(f"rt_clk_nx_{pi}")
+        a.label("rt_clk_done")
+        a.cvtsi2ss(XMM0, RCX)
+        a.ucat_push_xmm(XMM0)
+        leave_aligned()
+        a.label("rt_psio_n13")
+        a.cmp_r32_i32(RCX, 0)                # #fopen
+        a.jne("rt_psio_n0")
+        a.ucat_pop_xmm(XMM0)
+        a.cvttss2si(RAX, XMM0)
+        a.cmp_r32_i32(RAX, 0)
+        a.jl("rt_psio_0")
+        a.cmp_r32_i32(RAX, 4)
+        a.jge("rt_psio_0")
+        a.mov_mem_r32(RSP, 0x44, RAX)
+        a.mov_r32_mem(RCX, RSP, 0x3C)
+        a.call("rt_pe_strptr")
+        a.mov_r64_r64(RCX, RAX)
+        a.call("rt_pe_resolve_path")
+        a.mov_mem_r64(RSP, 0x48, RAX)
+        a.mov_r32_mem(RAX, RSP, 0x40)
+        a.and_r32_i32(RAX, 3)                # 0=r, 1=w, 2=a, 3=r+
+        a.mov_r32_i32(RDX, -0x80000000)      # GENERIC_READ
+        a.mov_r32_i32(RCX, 3)                # OPEN_EXISTING
+        a.cmp_r32_i32(RAX, 1)
+        a.jne("rt_pfo_ma")
+        a.mov_r32_i32(RDX, 0x40000000)       # GENERIC_WRITE
+        a.mov_r32_i32(RCX, 2)                # CREATE_ALWAYS
+        a.jmp("rt_pfo_cr")
+        a.label("rt_pfo_ma")
+        a.cmp_r32_i32(RAX, 2)
+        a.jne("rt_pfo_mp")
+        a.mov_r32_i32(RDX, 4)                # FILE_APPEND_DATA
+        a.mov_r32_i32(RCX, 4)                # OPEN_ALWAYS
+        a.jmp("rt_pfo_cr")
+        a.label("rt_pfo_mp")
+        a.cmp_r32_i32(RAX, 3)
+        a.jne("rt_pfo_cr")
+        a.mov_r32_i32(RDX, -0x40000000)      # GENERIC_READ | GENERIC_WRITE
+        a.mov_r32_i32(RCX, 3)                # OPEN_EXISTING
+        a.label("rt_pfo_cr")
+        a.mov_mem_r32(RSP, 0x20, RCX)
+        a.mov_mem32_i32(RSP, 0x28, 0x80)
+        a.mov_mem64_i32(RSP, 0x30, 0)
+        a.mov_r64_mem(RCX, RSP, 0x48)
+        a.mov_r32_i32(R8, 3)
+        a.xor_r32_r32(R9, R9)
+        a.call_rip("IAT_CreateFileA")
+        a.cmp_r32_i32(RAX, -1)
+        a.je("rt_psio_0")
+        a.mov_r32_mem(RCX, RSP, 0x44)
+        a.shl_r32_i8(RCX, 3)
+        a.lea_r64_mem(RDX, R15, OFF_FILE_HANDLES)
+        a.add_r64_r64(RDX, RCX)
+        a.mov_mem_r64(RDX, 0, RAX)
+        a.mov_xmm_f32(XMM0, 1.0)
+        a.ucat_push_xmm(XMM0)
+        leave_aligned()
+        a.label("rt_psio_n0")
+        a.cmp_r32_i32(RCX, 1)                # #fread
+        a.jne("rt_psio_n1")
+        a.ucat_pop_xmm(XMM1)
+        a.ucat_pop_xmm(XMM0)
+        a.cvttss2si(RAX, XMM0)
+        a.cvttss2si(R8, XMM1)
+        a.cmp_r32_i32(RAX, 0)
+        a.jl("rt_psio_0")
+        a.cmp_r32_i32(RAX, 4)
+        a.jge("rt_psio_0")
+        a.cmp_r32_i32(R8, 0)
+        a.jle("rt_psio_0")
+        a.shl_r32_i8(RAX, 3)
+        a.lea_r64_mem(RDX, R15, OFF_FILE_HANDLES)
+        a.add_r64_r64(RDX, RAX)
+        a.mov_r64_mem(RCX, RDX, 0)
+        a.test_r64_r64(RCX, RCX)
+        a.je("rt_psio_0")
+        a.cmp_r32_i32(R8, 127)
+        a.jle("rt_pfr_c")
+        a.mov_r32_i32(R8, 127)
+        a.label("rt_pfr_c")
+        a.mov_mem_r32(RSP, 0x44, R8)
+        a.mov_mem_r64(RSP, 0x48, RCX)
+        a.mov_r32_mem(RCX, RSP, 0x3C)
+        a.call("rt_pe_strptr")
+        a.mov_mem_r64(RSP, 0x50, RAX)
+        a.mov_r64_mem(RCX, RSP, 0x48)
+        a.mov_r64_r64(RDX, RAX)
+        a.mov_r32_mem(R8, RSP, 0x44)
+        a.lea_r64_mem(R9, R15, OFF_WIN_WRITTEN)
+        a.mov_mem64_i32(RSP, 0x20, 0)
+        a.call_rip("IAT_ReadFile")
+        a.mov_r32_mem(RAX, R15, OFF_WIN_WRITTEN)
+        a.mov_r64_mem(RCX, RSP, 0x50)
+        a.add_r64_r64(RCX, RAX)
+        a.mov_mem8_i8(RCX, 0, 0)
+        a.cvtsi2ss(XMM0, RAX)
+        a.ucat_push_xmm(XMM0)
+        leave_aligned()
+        a.label("rt_psio_n1")
+        a.cmp_r32_i32(RCX, 2)                # #fwrite
+        a.jne("rt_psio_n2")
+        a.ucat_pop_xmm(XMM1)
+        a.ucat_pop_xmm(XMM0)
+        a.cvttss2si(RAX, XMM0)
+        a.cvttss2si(R8, XMM1)
+        a.cmp_r32_i32(RAX, 0)
+        a.jl("rt_psio_0")
+        a.cmp_r32_i32(RAX, 4)
+        a.jge("rt_psio_0")
+        a.cmp_r32_i32(R8, 0)
+        a.jle("rt_psio_0")
+        a.shl_r32_i8(RAX, 3)
+        a.lea_r64_mem(RDX, R15, OFF_FILE_HANDLES)
+        a.add_r64_r64(RDX, RAX)
+        a.mov_r64_mem(RCX, RDX, 0)
+        a.test_r64_r64(RCX, RCX)
+        a.je("rt_psio_0")
+        a.mov_mem_r32(RSP, 0x44, R8)
+        a.mov_mem_r64(RSP, 0x48, RCX)
+        a.mov_r32_mem(RCX, RSP, 0x3C)
+        a.call("rt_pe_strptr")
+        a.mov_r64_r64(RDX, RAX)
+        a.mov_r64_mem(RCX, RSP, 0x48)
+        a.mov_r32_mem(R8, RSP, 0x44)
+        a.lea_r64_mem(R9, R15, OFF_WIN_WRITTEN)
+        a.mov_mem64_i32(RSP, 0x20, 0)
+        a.call_rip("IAT_WriteFile")
+        a.mov_r32_mem(RAX, R15, OFF_WIN_WRITTEN)
+        a.cvtsi2ss(XMM0, RAX)
+        a.ucat_push_xmm(XMM0)
+        leave_aligned()
+        a.label("rt_psio_n2")
+        a.cmp_r32_i32(RCX, 3)                # #fclose
+        a.jne("rt_psio_n3")
+        a.ucat_pop_xmm(XMM0)
+        a.cvttss2si(RAX, XMM0)
+        a.cmp_r32_i32(RAX, 0)
+        a.jl("rt_psio_0")
+        a.cmp_r32_i32(RAX, 4)
+        a.jge("rt_psio_0")
+        a.shl_r32_i8(RAX, 3)
+        a.lea_r64_mem(RDX, R15, OFF_FILE_HANDLES)
+        a.add_r64_r64(RDX, RAX)
+        a.mov_r64_mem(RCX, RDX, 0)
+        a.test_r64_r64(RCX, RCX)
+        a.je("rt_psio_0")
+        a.mov_mem64_i32(RDX, 0, 0)
+        a.call_rip("IAT_CloseHandle")
+        a.mov_xmm_f32(XMM0, 1.0)
+        a.ucat_push_xmm(XMM0)
+        leave_aligned()
+        a.label("rt_psio_n3")
+        a.cmp_r32_i32(RCX, 4)                # #fexists
+        a.jne("rt_psio_n4")
+        a.mov_r32_mem(RCX, RSP, 0x3C)
+        a.call("rt_pe_strptr")
+        a.mov_r64_r64(RCX, RAX)
+        a.call("rt_pe_resolve_path")
+        a.mov_r64_r64(RCX, RAX)
+        a.call_rip("IAT_GetFileAttributesA")
+        a.cmp_r32_i32(RAX, -1)
+        a.je("rt_psio_0")
+        a.mov_xmm_f32(XMM0, 1.0)
+        a.ucat_push_xmm(XMM0)
+        leave_aligned()
+        a.label("rt_psio_n4")
+        a.cmp_r32_i32(RCX, 5)                # #fdelete
+        a.jne("rt_psio_n5")
+        a.mov_r32_mem(RCX, RSP, 0x3C)
+        a.call("rt_pe_strptr")
+        a.mov_r64_r64(RCX, RAX)
+        a.call("rt_pe_resolve_path")
+        a.mov_r64_r64(RCX, RAX)
+        a.call_rip("IAT_DeleteFileA")
+        a.test_r32_r32(RAX, RAX)
+        a.je("rt_psio_0")
+        a.mov_xmm_f32(XMM0, 1.0)
+        a.ucat_push_xmm(XMM0)
+        leave_aligned()
+        a.label("rt_psio_n5")
+        a.cmp_r32_i32(RCX, 14)               # #argc
+        a.jne("rt_psio_n14")
+        a.mov_xmm_f32(XMM0, 1.0)
+        a.ucat_push_xmm(XMM0)
+        leave_aligned()
+        a.label("rt_psio_n14")
+        a.cmp_r32_i32(RCX, 15)               # #argv
+        a.jne("rt_psio_n15")
+        a.ucat_pop_xmm(XMM0)
+        a.cvttss2si(RAX, XMM0)
+        a.mov_mem_r32(RSP, 0x44, RAX)
+        a.call_rip("IAT_GetCommandLineA")
+        a.mov_mem_r64(RSP, 0x48, RAX)
+        a.mov_r32_mem(RCX, RSP, 0x3C)
+        a.call("rt_pe_strptr")
+        a.mov_r32_mem(R8, RSP, 0x44)
+        a.test_r32_r32(R8, R8)
+        a.jne("rt_pargv_0")
+        a.mov_r64_r64(RCX, RAX)
+        a.mov_r64_mem(RDX, RSP, 0x48)
+        a.call("rt_pe_cstrcpy")
+        a.cvtsi2ss(XMM0, RAX)
+        a.ucat_push_xmm(XMM0)
+        leave_aligned()
+        a.label("rt_pargv_0")
+        a.mov_mem8_i8(RAX, 0, 0)
+        a.jmp("rt_psio_0")
+        a.label("rt_psio_n15")
+        a.cmp_r32_i32(RCX, 10)               # #json(src=arg0, key=fmt_buf, dst=arg1)
+        a.jne("rt_psio_0")
+        a.mov_r32_mem(RCX, RSP, 0x3C)
+        a.call("rt_pe_strptr")
+        a.mov_r64_r64(RCX, RAX)
+        a.lea_r64_mem(RDX, R15, OFF_FMT_BUF)
+        a.call("rt_pe_strstr")
+        a.cmp_r32_i32(RAX, 0)
+        a.jl("rt_psio_0")
+        a.mov_mem_r32(RSP, 0x44, RAX)
+        a.lea_r64_mem(RCX, R15, OFF_FMT_BUF)
+        a.call("rt_pe_strlen")
+        a.mov_mem_r32(RSP, 0x48, RAX)
+        a.mov_r32_mem(RCX, RSP, 0x3C)
+        a.call("rt_pe_strptr")
+        a.mov_r32_mem(RCX, RSP, 0x44)
+        a.add_r64_r64(RAX, RCX)
+        a.mov_r32_mem(RCX, RSP, 0x48)
+        a.add_r64_r64(RAX, RCX)
+        a.label("rt_pjs_col")
+        a.movzx_r32_mem8(RCX, RAX, 0)
+        a.test_r32_r32(RCX, RCX)
+        a.je("rt_psio_0")
+        a.cmp_r32_i32(RCX, ord(":"))
+        a.je("rt_pjs_val")
+        a.add_r64_i32(RAX, 1)
+        a.jmp("rt_pjs_col")
+        a.label("rt_pjs_val")
+        a.add_r64_i32(RAX, 1)
+        a.movzx_r32_mem8(RCX, RAX, 0)
+        a.cmp_r32_i32(RCX, 32)
+        a.je("rt_pjs_val")
+        a.cmp_r32_i32(RCX, 9)
+        a.je("rt_pjs_val")
+        a.cmp_r32_i32(RCX, ord('"'))
+        a.jne("rt_pjs_num")
+        a.add_r64_i32(RAX, 1)
+        a.mov_mem_r64(RSP, 0x50, RAX)
+        a.mov_r32_mem(RCX, RSP, 0x40)
+        a.call("rt_pe_strptr")
+        a.mov_r64_r64(RCX, RAX)
+        a.mov_r64_mem(RDX, RSP, 0x50)
+        a.xor_r32_r32(R8, R8)
+        a.label("rt_pjs_strlp")
+        a.cmp_r32_i32(R8, 127)
+        a.jge("rt_pjs_strdn")
+        a.movzx_r32_mem8(RAX, RDX, 0)
+        a.test_r32_r32(RAX, RAX)
+        a.je("rt_pjs_strdn")
+        a.cmp_r32_i32(RAX, ord('"'))
+        a.je("rt_pjs_strdn")
+        a.mov_mem8_r8(RCX, 0, RAX)
+        a.add_r64_i32(RCX, 1)
+        a.add_r64_i32(RDX, 1)
+        a.add_r32_i32(R8, 1)
+        a.jmp("rt_pjs_strlp")
+        a.label("rt_pjs_strdn")
+        a.mov_mem8_i8(RCX, 0, 0)
+        a.cvtsi2ss(XMM0, R8)
+        a.ucat_push_xmm(XMM0)
+        leave_aligned()
+        a.label("rt_pjs_num")
+        a.mov_r64_r64(RCX, RAX)
+        a.call("rt_pe_parse_f32")
+        a.ucat_push_xmm(XMM0)
+        leave_aligned()
+        a.label("rt_psio_0")
+        a.xorps(XMM0, XMM0)
+        a.ucat_push_xmm(XMM0)
+        leave_aligned()
+
 
 def _emit_program_x64(
     a: X64Asm,
@@ -2326,6 +3884,11 @@ def _emit_program_x64(
         ):
             raise ucat.UcatCompileError(
                 "2D/2.5D PPU / Asset Pack opcodes (Rc/Sp/Bl/#pack/#fog/#scare/#tilemap/#sprite2d) require JIT / NativeSiliconRunner or `--target c-aot`",
+                1, 1,
+            )
+        if is_pe_exe and op_scan == ucat.OP_SYS_IO and pc_scan + 1 < len(code) and code[pc_scan + 1] in (8, 9):
+            raise ucat.UcatCompileError(
+                "#tcp / #http socket ops require NativeSiliconRunner (JIT) or `--target c-aot` when building standalone PE64 EXEs",
                 1, 1,
             )
         pc_scan = _next_bc_pc(code, pc_scan)
@@ -2385,6 +3948,11 @@ def _emit_program_x64(
         a.xorps(XMM13, XMM13)
         a.xorps(XMM14, XMM14)
         a.xorps(XMM15, XMM15)
+        a.mov_mem32_i32(R15, OFF_TIMERS_ACTIVE, 0)
+        a.mov_mem32_i32(R15, OFF_TRY_DEPTH, 0)
+        a.mov_mem32_i32(R15, OFF_LAST_ERR_CODE, 0)
+        a.lea_r64_mem(RAX, RSP, -8)
+        a.mov_mem_r64(R15, OFF_MAIN_RSP, RAX)
         a.note(note_s, "CRT init: bind XMM12..15=(N,X,Y,Z), seed RDTSC PRNG")
         a.call("uc_0")
         # Keep GUI window alive briefly? If program ended cleanly (#halt), exit 0 cleanly!
@@ -2422,6 +3990,15 @@ def _emit_program_x64(
         a.xorps(XMM13, XMM13)
         a.xorps(XMM14, XMM14)
         a.xorps(XMM15, XMM15)
+        a.mov_mem32_i32(R15, OFF_TIMERS_ACTIVE, 0)
+        a.mov_mem32_i32(R15, OFF_TRY_DEPTH, 0)
+        a.mov_mem32_i32(R15, OFF_LAST_ERR_CODE, 0)
+        if has_isr0:
+            a.mov_mem32_i32(R15, OFF_HAS_ISR0, 1)
+            a.lea_r64_rip(RAX, f"uc_{prog.isr_pc[0]}")
+            a.mov_mem_r64(R15, OFF_ISR0_ADDR, RAX)
+        a.lea_r64_mem(RAX, RSP, -8)
+        a.mov_mem_r64(R15, OFF_MAIN_RSP, RAX)
         a.note(note_s, "JIT init: save callee-saved regs, load R14=stack R15=state, zero XMM12..15")
         a.call("uc_0")
         a.label("jit_exit_clean")
@@ -2656,6 +4233,15 @@ def _emit_program_x64(
         elif op == ucat.OP_DIV:
             a.ucat_pop_xmm(XMM1)
             a.ucat_pop_xmm(XMM0)
+            a.mov_r32_mem(RAX, R15, OFF_TRY_DEPTH)
+            a.cmp_r32_i32(RAX, 0)
+            a.jle(f"div_ok_{pc}")
+            a.xorps(XMM2, XMM2)
+            a.ucomiss(XMM1, XMM2)
+            a.jne(f"div_ok_{pc}")
+            a.mov_r32_i32(RCX, 20)  # UCAT_ERR_DIV_ZERO
+            a.jmp("rt_trap_err")
+            a.label(f"div_ok_{pc}")
             a.divss(XMM0, XMM1)
             a.ucat_push_xmm(XMM0)
             a.note(ns, f"@{pc:04X} DIV (divss)")
@@ -2811,6 +4397,18 @@ def _emit_program_x64(
 
         elif op == ucat.OP_JMP:
             target = struct.unpack_from("<H", code, pc + 1)[0]
+            if target <= pc:
+                a.mov_r32_mem(RAX, R15, OFF_TIMERS_ACTIVE)
+                a.test_r32_r32(RAX, RAX)
+                a.jle(f"jt_sk_{pc}")
+                a.mov_r32_mem(RAX, R15, OFF_TIMER_SPIN)
+                a.add_r32_i32(RAX, 1)
+                a.mov_mem_r32(R15, OFF_TIMER_SPIN, RAX)
+                a.and_r32_i32(RAX, 255)
+                a.test_r32_r32(RAX, RAX)
+                a.jne(f"jt_sk_{pc}")
+                a.call("rt_check_timers")
+                a.label(f"jt_sk_{pc}")
             a.jmp(f"uc_{target}")
             a.note(ns, f"@{pc:04X} JMP -> {target:04X}")
             pc += 3
@@ -2842,11 +4440,11 @@ def _emit_program_x64(
             pc += 1
 
         elif op == ucat.OP_ENTER_ARGS:
-            argc = min(8, code[pc + 1])
+            argc = min(12, code[pc + 1])
             if argc > 0:
                 a.mov_r32_mem(RAX, R15, OFF_CSP_DEPTH)
                 a.and_r32_i32(RAX, 31)
-                a.shl_r32_i8(RAX, 3)
+                a.imul_r32_r32_i32(RAX, RAX, 12)
                 for ai in range(argc - 1, -1, -1):
                     a.ucat_pop_xmm(XMM0)
                     a.movss_idx4_xmm(R15, RAX, OFF_LOCALS + ai * 4, XMM0)
@@ -2854,22 +4452,26 @@ def _emit_program_x64(
             pc += 2
 
         elif op == ucat.OP_LOAD_LOCAL:
-            slot = code[pc + 1] & 7
-            a.mov_r32_mem(RAX, R15, OFF_CSP_DEPTH)
-            a.and_r32_i32(RAX, 31)
-            a.shl_r32_i8(RAX, 3)
-            a.movss_xmm_idx4(XMM0, R15, RAX, OFF_LOCALS + slot * 4)
+            slot = code[pc + 1]
+            if slot < 12:
+                a.mov_r32_mem(RAX, R15, OFF_CSP_DEPTH)
+                a.and_r32_i32(RAX, 31)
+                a.imul_r32_r32_i32(RAX, RAX, 12)
+                a.movss_xmm_idx4(XMM0, R15, RAX, OFF_LOCALS + slot * 4)
+            else:
+                a.xorps(XMM0, XMM0)
             a.ucat_push_xmm(XMM0)
             a.note(ns, f"@{pc:04X} LOAD_LOCAL #{slot}")
             pc += 2
 
         elif op == ucat.OP_STORE_LOCAL:
-            slot = code[pc + 1] & 7
+            slot = code[pc + 1]
             a.ucat_pop_xmm(XMM0)
-            a.mov_r32_mem(RAX, R15, OFF_CSP_DEPTH)
-            a.and_r32_i32(RAX, 31)
-            a.shl_r32_i8(RAX, 3)
-            a.movss_idx4_xmm(R15, RAX, OFF_LOCALS + slot * 4, XMM0)
+            if slot < 12:
+                a.mov_r32_mem(RAX, R15, OFF_CSP_DEPTH)
+                a.and_r32_i32(RAX, 31)
+                a.imul_r32_r32_i32(RAX, RAX, 12)
+                a.movss_idx4_xmm(R15, RAX, OFF_LOCALS + slot * 4, XMM0)
             a.note(ns, f"@{pc:04X} STORE_LOCAL #{slot}")
             pc += 2
 
@@ -3265,12 +4867,12 @@ def _emit_program_x64(
         elif op in (ucat.OP_UWC_JMP, ucat.OP_UWC_CALL):
             target = struct.unpack_from("<H", code, pc + 1)[0]
             a.ucat_pop_xmm(XMM0)
-            a.cvttss2si(RCX, XMM0)
-            a.call("rt_delay_ms")
-            if op == ucat.OP_UWC_CALL:
-                a.call(f"uc_{target}")
-            else:
-                a.jmp(f"uc_{target}")
+            a.cvttss2si(RDX, XMM0)
+            a.lea_r64_rip(RCX, f"uc_{target}")
+            a.mov_r32_i32(R8, 1 if op == ucat.OP_UWC_CALL else 0)
+            a.xor_r32_r32(R9, R9)
+            a.call("rt_arm_timer")
+            a.note(ns, f"@{pc:04X} UWC non-blocking -> {target:04X}")
             pc += 3
 
         elif op == ucat.OP_KEY:
@@ -3398,6 +5000,364 @@ def _emit_program_x64(
                 a.label(f"sys_dn_{pc}")
             pc += 4
 
+        elif op == ucat.OP_DUP:
+            a.movss_xmm_mem(XMM0, R14, -4)
+            a.ucat_push_xmm(XMM0)
+            pc += 1
+
+        elif op == ucat.OP_RET_VAL:
+            a.ucat_pop_xmm(XMM0)
+            a.movss_mem_xmm(R15, OFF_RET_VAL, XMM0)
+            a.ret()
+            pc += 1
+
+        elif op == ucat.OP_PUSH_RET:
+            a.movss_xmm_mem(XMM0, R15, OFF_RET_VAL)
+            a.ucat_push_xmm(XMM0)
+            pc += 1
+
+        elif op == ucat.OP_NOT:
+            a.ucat_pop_xmm(XMM0)
+            a.xorps(XMM1, XMM1)
+            a.ucomiss(XMM0, XMM1)
+            a.jne(f"not0_{pc}")
+            a.ucat_push_f32(1.0)
+            a.jmp(f"notd_{pc}")
+            a.label(f"not0_{pc}")
+            a.ucat_push_f32(0.0)
+            a.label(f"notd_{pc}")
+            pc += 1
+
+        elif op == ucat.OP_BITWISE:
+            sub = code[pc + 1]
+            if sub == 6:  # BNT
+                a.ucat_pop_xmm(XMM0)
+                a.cvttss2si(RAX, XMM0)
+                a.not_r32(RAX)
+            else:
+                a.ucat_pop_xmm(XMM1)
+                a.ucat_pop_xmm(XMM0)
+                a.cvttss2si(RCX, XMM1)
+                a.cvttss2si(RAX, XMM0)
+                if sub == 0:
+                    a.and_r32_r32(RAX, RCX)
+                elif sub == 1:
+                    a.or_r32_r32(RAX, RCX)
+                elif sub == 2:
+                    a.or_r32_r32(RAX, RCX)
+                    a.not_r32(RAX)
+                elif sub == 3:
+                    a.xor_r32_r32(RAX, RCX)
+                elif sub == 4:
+                    a.and_r32_i32(RCX, 31)
+                    a.shl_r32_cl(RAX)
+                elif sub == 5:
+                    a.and_r32_i32(RCX, 31)
+                    a.shr_r32_cl(RAX)
+                else:
+                    a.xor_r32_r32(RAX, RAX)
+            a.cvtsi2ss(XMM0, RAX)
+            a.ucat_push_xmm(XMM0)
+            pc += 2
+
+        elif op == ucat.OP_MATH_EXT:
+            sub = code[pc + 1]
+            if sub in (0, 4, 11, 12):
+                a.ucat_pop_xmm(XMM1)
+                a.ucat_pop_xmm(XMM0)
+                if sub == 0:
+                    a.call("rt_pow_xmm")
+                elif sub == 4:
+                    a.call("rt_atan2_xmm")
+                elif sub == 11:
+                    a.minss(XMM0, XMM1)
+                else:
+                    a.maxss(XMM0, XMM1)
+                a.ucat_push_xmm(XMM0)
+            elif sub in (13, 14):
+                a.ucat_pop_xmm(XMM2)
+                a.ucat_pop_xmm(XMM1)
+                a.ucat_pop_xmm(XMM0)
+                if sub == 13:  # CLP(a, lo, hi)
+                    a.maxss(XMM0, XMM1)
+                    a.minss(XMM0, XMM2)
+                else:  # LRP(a, b, t)
+                    a.subss(XMM1, XMM0)
+                    a.mulss(XMM1, XMM2)
+                    a.addss(XMM0, XMM1)
+                a.ucat_push_xmm(XMM0)
+            else:
+                a.ucat_pop_xmm(XMM0)
+                if sub == 1:
+                    a.xor_r32_r32(RCX, RCX)
+                    a.call("rt_asin_acos_xmm")
+                elif sub == 2:
+                    a.mov_r32_i32(RCX, 1)
+                    a.call("rt_asin_acos_xmm")
+                elif sub == 3:
+                    a.mov_xmm_f32(XMM1, 1.0)
+                    a.call("rt_atan2_xmm")
+                elif sub == 5:
+                    a.xor_r32_r32(RCX, RCX)
+                    a.call("rt_ln_xmm")
+                elif sub == 6:
+                    a.mov_r32_i32(RCX, 1)
+                    a.call("rt_ln_xmm")
+                elif sub == 7:
+                    a.call("rt_exp_xmm")
+                elif sub == 8:  # RND
+                    a.xorps(XMM1, XMM1)
+                    a.ucomiss(XMM0, XMM1)
+                    a.jb(f"rndn_{pc}")
+                    a.mov_xmm_f32(XMM2, 0.5)
+                    a.jmp(f"rndc_{pc}")
+                    a.label(f"rndn_{pc}")
+                    a.mov_xmm_f32(XMM2, -0.5)
+                    a.label(f"rndc_{pc}")
+                    a.addss(XMM0, XMM2)
+                    a.cvttss2si(RAX, XMM0)
+                    a.cvtsi2ss(XMM0, RAX)
+                elif sub == 9:  # CEL
+                    a.cvttss2si(RAX, XMM0)
+                    a.cvtsi2ss(XMM1, RAX)
+                    a.ucomiss(XMM0, XMM1)
+                    a.jbe(f"celk_{pc}")
+                    a.add_r32_i32(RAX, 1)
+                    a.cvtsi2ss(XMM1, RAX)
+                    a.label(f"celk_{pc}")
+                    a.movss_xmm_xmm(XMM0, XMM1)
+                elif sub == 10:  # SGN
+                    a.xorps(XMM1, XMM1)
+                    a.ucomiss(XMM0, XMM1)
+                    a.ja(f"sgnp_{pc}")
+                    a.jb(f"sgnn_{pc}")
+                    a.xorps(XMM0, XMM0)
+                    a.jmp(f"sgnd_{pc}")
+                    a.label(f"sgnp_{pc}")
+                    a.mov_xmm_f32(XMM0, 1.0)
+                    a.jmp(f"sgnd_{pc}")
+                    a.label(f"sgnn_{pc}")
+                    a.mov_xmm_f32(XMM0, -1.0)
+                    a.label(f"sgnd_{pc}")
+                a.ucat_push_xmm(XMM0)
+            pc += 2
+
+        elif op == ucat.OP_STR_LIT:
+            mode, sid = code[pc + 1], code[pc + 2]
+            soff = struct.unpack_from("<H", code, pc + 3)[0]
+            if is_pe_exe:
+                a.mov_r32_i32(RCX, mode)
+                a.mov_r32_i32(RDX, sid)
+                a.mov_r32_i32(R8, soff)
+                a.call("rt_pe_str_lit")
+            else:
+                a.mov_r32_i32(RCX, 1)
+                a.mov_r32_i32(RDX, mode)
+                a.mov_r32_i32(R8, sid)
+                a.mov_r32_i32(R9, soff)
+                a.call("rt_jit_v7")
+            pc += 5
+
+        elif op == ucat.OP_STR_OP:
+            sub, asid, bsid = code[pc + 1], code[pc + 2], code[pc + 3]
+            if sub == 11:
+                if bsid != 0:
+                    a.ucat_pop_xmm(XMM1)
+                    a.ucat_pop_xmm(XMM0)
+                    a.cvttss2si(RAX, XMM0)
+                    a.cvttss2si(RCX, XMM1)
+                    a.mov_mem_r32(R15, OFF_PPU_ARGS + 0, RAX)
+                    a.mov_mem_r32(R15, OFF_PPU_ARGS + 4, RCX)
+                if is_pe_exe:
+                    a.mov_r32_i32(RCX, 11)
+                    a.mov_r32_i32(RDX, asid)
+                    a.mov_r32_i32(R8, bsid)
+                    a.call("rt_pe_str_op")
+                else:
+                    a.mov_r32_i32(RCX, 2)
+                    a.mov_r32_i32(RDX, 11)
+                    a.mov_r32_i32(R8, asid)
+                    a.mov_r32_i32(R9, bsid)
+                    a.call("rt_jit_v7")
+                    a.lea_r64_mem(RCX, R15, OFF_TEXT_BUF)
+                    a.mov_r32_i32(RDX, 1 if bsid else 0)
+                    a.mov_r32_mem(R8, R15, OFF_PPU_ARGS + 0)
+                    a.mov_r32_mem(R9, R15, OFF_PPU_ARGS + 4)
+                    a.call("rt_wprint_str")
+            else:
+                if is_pe_exe:
+                    a.mov_r32_i32(RCX, sub)
+                    a.mov_r32_i32(RDX, asid)
+                    a.mov_r32_i32(R8, bsid)
+                    a.call("rt_pe_str_op")
+                else:
+                    a.mov_r32_i32(RCX, 2)
+                    a.mov_r32_i32(RDX, sub)
+                    a.mov_r32_i32(R8, asid)
+                    a.mov_r32_i32(R9, bsid)
+                    a.call("rt_jit_v7")
+            pc += 4
+
+        elif op == ucat.OP_FMT:
+            sub, arg = code[pc + 1], code[pc + 2]
+            soff = struct.unpack_from("<H", code, pc + 3)[0]
+            if sub == 5:
+                if arg != 0:
+                    a.ucat_pop_xmm(XMM1)
+                    a.ucat_pop_xmm(XMM0)
+                    a.cvttss2si(RAX, XMM0)
+                    a.cvttss2si(RCX, XMM1)
+                    a.mov_mem_r32(R15, OFF_PPU_ARGS + 0, RAX)
+                    a.mov_mem_r32(R15, OFF_PPU_ARGS + 4, RCX)
+                if is_pe_exe:
+                    a.mov_r32_i32(RCX, 5)
+                    a.mov_r32_i32(RDX, arg)
+                    a.mov_r32_i32(R8, soff)
+                    a.call("rt_pe_fmt")
+                else:
+                    a.mov_r32_i32(RCX, 3)
+                    a.mov_r32_i32(RDX, 5)
+                    a.mov_r32_i32(R8, arg)
+                    a.mov_r32_i32(R9, soff)
+                    a.call("rt_jit_v7")
+                    a.lea_r64_mem(RCX, R15, OFF_TEXT_BUF)
+                    a.mov_r32_i32(RDX, 1 if arg else 0)
+                    a.mov_r32_mem(R8, R15, OFF_PPU_ARGS + 0)
+                    a.mov_r32_mem(R9, R15, OFF_PPU_ARGS + 4)
+                    a.call("rt_wprint_str")
+            else:
+                if is_pe_exe:
+                    a.mov_r32_i32(RCX, sub)
+                    a.mov_r32_i32(RDX, arg)
+                    a.mov_r32_i32(R8, soff)
+                    a.call("rt_pe_fmt")
+                else:
+                    a.mov_r32_i32(RCX, 3)
+                    a.mov_r32_i32(RDX, sub)
+                    a.mov_r32_i32(R8, arg)
+                    a.mov_r32_i32(R9, soff)
+                    a.call("rt_jit_v7")
+            pc += 5
+
+        elif op == ucat.OP_ARY_UTIL:
+            sub, aid0, aid1 = code[pc + 1], code[pc + 2], code[pc + 3]
+            if aid0 >= len(prog.arrays):
+                if sub in (0, 3):
+                    a.ucat_pop_xmm(XMM0)
+                elif sub == 1:
+                    a.ucat_pop_xmm(XMM0)
+                a.ucat_push_f32(-1.0 if sub == 3 else 0.0)
+            else:
+                a0 = prog.arrays[aid0]
+                if sub == 2:
+                    a.ucat_push_f32(float(a0.size))
+                elif sub == 1:
+                    a.ucat_pop_xmm(XMM0)
+                    a.cvttss2si(R9, XMM0)
+                    if aid1 < len(prog.arrays):
+                        a1 = prog.arrays[aid1]
+                        a.mov_mem32_i32(R15, OFF_PPU_ARGS + 0, a1.base)
+                        a.mov_mem32_i32(R15, OFF_PPU_ARGS + 4, a1.size)
+                        a.mov_r32_i32(RCX, 1)
+                        a.mov_r32_i32(RDX, a0.base)
+                        a.mov_r32_i32(R8, a0.size)
+                        a.call("rt_ary_util")
+                        a.ucat_push_xmm(XMM0)
+                    else:
+                        a.ucat_push_f32(0.0)
+                else:
+                    if sub in (0, 3):
+                        a.ucat_pop_xmm(XMM0)
+                    a.mov_r32_i32(RCX, sub)
+                    a.mov_r32_i32(RDX, a0.base)
+                    a.mov_r32_i32(R8, a0.size)
+                    a.call("rt_ary_util")
+                    a.ucat_push_xmm(XMM0)
+            pc += 4
+
+        elif op == ucat.OP_TRY_BEGIN:
+            catch_pc = struct.unpack_from("<H", code, pc + 1)[0]
+            a.mov_r32_mem(RAX, R15, OFF_TRY_DEPTH)
+            a.cmp_r32_i32(RAX, 8)
+            a.jge(f"try_ovf_{pc}")
+            a.mov_r32_r32(RCX, RAX)
+            a.shl_r32_i8(RCX, 5)
+            a.lea_r64_mem(RDX, R15, OFF_TRY_STACK)
+            a.add_r64_r64(RDX, RCX)
+            a.lea_r64_rip(R8, f"uc_{catch_pc}")
+            a.mov_mem_r64(RDX, 0, R8)
+            a.mov_mem_r64(RDX, 8, R14)
+            a.mov_mem_r64(RDX, 16, RSP)
+            a.mov_r32_mem(R8, R15, OFF_CSP_DEPTH)
+            a.mov_mem_r32(RDX, 24, R8)
+            a.add_r32_i32(RAX, 1)
+            a.mov_mem_r32(R15, OFF_TRY_DEPTH, RAX)
+            a.label(f"try_ovf_{pc}")
+            pc += 3
+
+        elif op == ucat.OP_TRY_END:
+            a.mov_r32_mem(RAX, R15, OFF_TRY_DEPTH)
+            a.cmp_r32_i32(RAX, 0)
+            a.jle(f"trye_dn_{pc}")
+            a.sub_r32_i32(RAX, 1)
+            a.mov_mem_r32(R15, OFF_TRY_DEPTH, RAX)
+            a.label(f"trye_dn_{pc}")
+            pc += 1
+
+        elif op == ucat.OP_SYS_IO:
+            sub, arg0, arg1 = code[pc + 1], code[pc + 2], code[pc + 3]
+            if sub in (6, 7):  # #pack8/16/32, #unpack8/16/32
+                if sub == 6:
+                    a.ucat_pop_xmm(XMM1)
+                a.ucat_pop_xmm(XMM0)
+                if arg0 < len(prog.arrays):
+                    ary = prog.arrays[arg0]
+                    a.mov_r32_i32(RCX, ary.base)
+                    a.mov_r32_i32(RDX, ary.size)
+                    a.mov_r32_i32(R8, arg1)
+                    a.call("rt_pack_bits" if sub == 6 else "rt_unpack_bits")
+                    a.ucat_push_xmm(XMM0)
+                else:
+                    a.ucat_push_f32(0.0)
+            elif sub == 11:  # #every / #stoptimer
+                if arg0 < len(prog.labels):
+                    lbl = prog.labels[arg0]
+                    if arg1 == 0:
+                        a.ucat_pop_xmm(XMM0)
+                        a.cvttss2si(RDX, XMM0)
+                        a.lea_r64_rip(RCX, f"uc_{lbl.start_pc}")
+                        a.mov_r32_i32(R8, 1 if lbl.is_func else 0)
+                        a.mov_r32_i32(R9, 1)
+                        a.call("rt_arm_timer")
+                    else:
+                        a.lea_r64_rip(RCX, f"uc_{lbl.start_pc}")
+                        a.call("rt_cancel_timer")
+                    a.cvtsi2ss(XMM0, RAX)
+                    a.ucat_push_xmm(XMM0)
+                else:
+                    if arg1 == 0:
+                        a.ucat_pop_xmm(XMM0)
+                    a.ucat_push_f32(0.0)
+            elif sub == 12:  # #dt
+                a.movss_xmm_mem(XMM0, R15, OFF_FRAME_DT_MS)
+                a.ucat_push_xmm(XMM0)
+            elif sub == 16:  # #throw
+                a.ucat_pop_xmm(XMM0)
+                a.cvttss2si(RCX, XMM0)
+                a.jmp("rt_trap_err")
+            elif is_pe_exe:
+                a.mov_r32_i32(RCX, sub)
+                a.mov_r32_i32(RDX, arg0)
+                a.mov_r32_i32(R8, arg1)
+                a.call("rt_pe_sys_io")
+            else:
+                a.mov_r32_i32(RCX, 4)
+                a.mov_r32_i32(RDX, sub)
+                a.mov_r32_i32(R8, arg0)
+                a.mov_r32_i32(R9, arg1)
+                a.call("rt_jit_v7")
+            pc += 4
+
         else:
             raise ucat.UcatCompileError(f"Unsupported opcode 0x{op:02X} in x64 backend", 1, 1)
 
@@ -3458,6 +5418,8 @@ def build_pe64_exe(prog: ucat.UcatProgram, subsystem: int = 3) -> SiliconBuild:
         ("kernel32.dll", [
             "GetStdHandle", "WriteFile", "ExitProcess",
             "Sleep", "GetTickCount64", "Beep", "GetModuleHandleA",
+            "ReadFile", "CreateFileA", "CloseHandle", "DeleteFileA",
+            "GetFileAttributesA", "GetLocalTime", "GetCommandLineA", "GetTempPathA",
         ]),
         ("user32.dll", [
             "RegisterClassExA", "CreateWindowExA", "DefWindowProcA",
@@ -3655,12 +5617,151 @@ def build_pe64_exe(prog: ucat.UcatProgram, subsystem: int = 3) -> SiliconBuild:
 # In-Process x86-64 Bare-Silicon JIT Execution (VirtualAlloc + ctypes)
 # ---------------------------------------------------------------------------
 
+def _v7_jit_dispatch(
+    host: ucat.UcatVM,
+    rt_addr: int,
+    stack_buf,
+    kind: int,
+    sub: int,
+    arg0: int,
+    arg1: int,
+    log_fn=None,
+) -> int:
+    """Shared JIT host bridge for OP_STR_LIT, OP_STR_OP, OP_FMT, and OP_SYS_IO."""
+    base_sp = ctypes.c_uint64.from_address(rt_addr + OFF_OP_STACK_PTR).value
+    cur_sp = ctypes.c_uint64.from_address(rt_addr + OFF_JIT_V7_SP).value
+    depth = max(0, min(1023, (cur_sp - base_sp) // 4))
+    host.stack = [float(stack_buf[i]) for i in range(depth)]
+
+    def emit_log(msg: str) -> None:
+        host._log_screen(msg)
+        if log_fn is not None and msg not in host.logs[-1:]:
+            pass
+        if log_fn is not None:
+            log_fn(msg)
+
+    def stage_text_buf(s: str) -> None:
+        raw = s.encode("utf-8", errors="replace")[:127] + b"\x00"
+        ctypes.memmove(rt_addr + OFF_TEXT_BUF, raw, len(raw))
+
+    if kind == 1:  # OP_STR_LIT
+        mode, sid, soff = sub, arg0, arg1
+        txt = host._read_str(soff)
+        if sid < ucat.UCAT_MAX_STR_VARS:
+            if mode == 0:
+                host.str_vars[sid] = txt[:ucat.UCAT_STR_VAR_LEN - 1]
+            else:
+                host.str_vars[sid] = (host.str_vars[sid] + txt)[:ucat.UCAT_STR_VAR_LEN - 1]
+        if mode != 0:
+            host.stack.append(float(len(host.str_vars[sid])) if sid < ucat.UCAT_MAX_STR_VARS else 0.0)
+    elif kind == 2:  # OP_STR_OP
+        asid, bsid = arg0, arg1
+        if sub == 0 and asid < ucat.UCAT_MAX_STR_VARS and bsid < ucat.UCAT_MAX_STR_VARS:
+            host.str_vars[asid] = host.str_vars[bsid]
+        elif sub == 1:
+            src = host.str_vars[bsid] if bsid < ucat.UCAT_MAX_STR_VARS else host.fmt_buf
+            if asid < ucat.UCAT_MAX_STR_VARS:
+                host.str_vars[asid] = (host.str_vars[asid] + src)[:ucat.UCAT_STR_VAR_LEN - 1]
+            host.stack.append(float(len(host.str_vars[asid])) if asid < ucat.UCAT_MAX_STR_VARS else 0.0)
+        elif sub == 2:
+            host.stack.append(float(len(host.str_vars[asid])) if asid < ucat.UCAT_MAX_STR_VARS else 0.0)
+        elif sub == 3:
+            cnt, st = int(host.stack.pop()), int(host.stack.pop())
+            if asid < ucat.UCAT_MAX_STR_VARS and bsid < ucat.UCAT_MAX_STR_VARS:
+                st = max(0, st)
+                host.str_vars[asid] = host.str_vars[bsid][st:st + max(0, cnt)][:ucat.UCAT_STR_VAR_LEN - 1]
+                host.stack.append(float(len(host.str_vars[asid])))
+            else:
+                host.stack.append(0.0)
+        elif sub == 4:
+            hay = host.str_vars[asid] if asid < ucat.UCAT_MAX_STR_VARS else ""
+            ndl = host.str_vars[bsid] if bsid < ucat.UCAT_MAX_STR_VARS else host.fmt_buf
+            host.stack.append(float(hay.find(ndl)))
+        elif sub == 5:
+            sa = host.str_vars[asid] if asid < ucat.UCAT_MAX_STR_VARS else ""
+            sb = host.str_vars[bsid] if bsid < ucat.UCAT_MAX_STR_VARS else host.fmt_buf
+            host.stack.append(-1.0 if sa < sb else (1.0 if sa > sb else 0.0))
+        elif sub == 6:
+            c = int(host.stack.pop()) & 0xFF
+            if asid < ucat.UCAT_MAX_STR_VARS:
+                host.str_vars[asid] = chr(c)
+            host.stack.append(1.0)
+        elif sub == 7:
+            idx = int(host.stack.pop())
+            s = host.str_vars[asid] if asid < ucat.UCAT_MAX_STR_VARS else ""
+            host.stack.append(float(ord(s[idx])) if 0 <= idx < len(s) else -1.0)
+        elif sub == 8:
+            v = host.stack.pop()
+            if asid < ucat.UCAT_MAX_STR_VARS:
+                host.str_vars[asid] = host._fmt_num(v)[:ucat.UCAT_STR_VAR_LEN - 1]
+            host.stack.append(float(len(host.str_vars[asid])) if asid < ucat.UCAT_MAX_STR_VARS else 0.0)
+        elif sub == 9:
+            s = host.str_vars[asid].strip() if asid < ucat.UCAT_MAX_STR_VARS else ""
+            try:
+                host.stack.append(ucat.f32(float(s)))
+            except ValueError:
+                host.stack.append(0.0)
+        elif sub == 10 and asid < ucat.UCAT_MAX_STR_VARS:
+            emit_log(host.str_vars[asid])
+        elif sub == 11:
+            stage_text_buf(host.str_vars[asid] if asid < ucat.UCAT_MAX_STR_VARS else "")
+        elif sub in (12, 13):
+            prm = (host.str_vars[bsid] if bsid < ucat.UCAT_MAX_STR_VARS else host.fmt_buf) if sub == 13 else ""
+            if sub == 13 and prm:
+                emit_log(prm)
+            if asid < ucat.UCAT_MAX_STR_VARS:
+                if host.input_queue:
+                    line_in = host.input_queue.pop(0)
+                elif host.input_prompt_fn is not None:
+                    line_in = str(host.input_prompt_fn(prm) or "")
+                else:
+                    try:
+                        line_in = input(prm) if sys.stdin and not sys.stdin.closed else ""
+                    except Exception:
+                        line_in = ""
+                host.str_vars[asid] = line_in[:ucat.UCAT_STR_VAR_LEN - 1]
+                host.stack.append(float(len(host.str_vars[asid])))
+            else:
+                host.stack.append(0.0)
+    elif kind == 3:  # OP_FMT
+        arg, soff = arg0, arg1
+        if sub == 0:
+            host.fmt_buf = ""
+        elif sub == 1:
+            host.fmt_buf = (host.fmt_buf + host._read_str(soff))[:ucat.UCAT_STR_VAR_LEN - 1]
+        elif sub == 2:
+            host.fmt_buf = (host.fmt_buf + host._fmt_num(host.stack.pop()))[:ucat.UCAT_STR_VAR_LEN - 1]
+        elif sub == 3 and arg < ucat.UCAT_MAX_STR_VARS:
+            host.fmt_buf = (host.fmt_buf + host.str_vars[arg])[:ucat.UCAT_STR_VAR_LEN - 1]
+        elif sub == 4:
+            emit_log(host.fmt_buf)
+        elif sub == 5:
+            stage_text_buf(host.fmt_buf)
+        elif sub == 6:
+            if arg < ucat.UCAT_MAX_STR_VARS:
+                host.str_vars[arg] = host.fmt_buf[:ucat.UCAT_STR_VAR_LEN - 1]
+            host.stack.append(float(len(host.fmt_buf)))
+    elif kind == 4:  # OP_SYS_IO
+        err_str, res_val = host._exec_sys_io(sub, arg0, arg1)
+        if err_str is not None:
+            return -int(ucat.UCAT_ERR_CODES.get(err_str, 26))
+        host.stack.append(float(res_val))
+
+    new_depth = min(1023, len(host.stack))
+    for i in range(new_depth):
+        stack_buf[i] = ctypes.c_float(host.stack[i]).value
+    ctypes.c_uint64.from_address(rt_addr + OFF_JIT_V7_SP).value = base_sp + new_depth * 4
+    return 0
+
+
 def run_x64_jit(
     prog: ucat.UcatProgram,
     *,
     keys: Optional[Dict[int, bool]] = None,
     max_ticks: int = 2000,
     no_sleep: bool = False,
+    cli_args: Optional[List[str]] = None,
+    input_lines: Optional[List[str]] = None,
 ) -> Dict[str, object]:
     """
     Compile UCAT directly into x86-64 machine code in executable RAM and invoke it
@@ -3739,9 +5840,21 @@ def run_x64_jit(
     def cb_sound(_ctx, mode, a0, b0, c0):
         sounds.append((mode, a0, b0, c0))
 
+    v7_host = ucat.UcatVM(prog)
+    v7_host.ary_pool = ary_buf
+    if cli_args is not None:
+        v7_host.set_cli_args(cli_args)
+    if input_lines:
+        for _ln in input_lines:
+            v7_host.push_input(_ln)
+
     try:
         ctypes.memmove(code_ptr, raw_code, len(raw_code))
         rt_addr = ctypes.addressof(rt_buf)
+
+        @ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int)
+        def cb_v7(_ctx, kind, sub, arg0, arg1):
+            return _v7_jit_dispatch(v7_host, rt_addr, stack_buf, kind, sub, arg0, arg1, log_fn=logs.append)
 
         def write_u64(off: int, val: int) -> None:
             ctypes.c_uint64.from_address(rt_addr + off).value = val
@@ -3762,11 +5875,13 @@ def run_x64_jit(
         write_u64(OFF_JIT_TIME_FN, ctypes.cast(cb_time, ctypes.c_void_p).value)
         write_u64(OFF_JIT_DELAY_FN, ctypes.cast(cb_delay, ctypes.c_void_p).value)
         write_u64(OFF_JIT_SOUND_FN, ctypes.cast(cb_sound, ctypes.c_void_p).value)
+        write_u64(OFF_JIT_V7_FN, ctypes.cast(cb_v7, ctypes.c_void_p).value)
 
         entry_fn = ctypes.CFUNCTYPE(None, ctypes.c_void_p)(code_ptr + entry_off)
         t0 = time.perf_counter()
         entry_fn(rt_addr)
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
+        err_code = int(ctypes.c_int32.from_address(rt_addr + OFF_LAST_ERR_CODE).value)
 
         regs = {
             "N": ctypes.c_float.from_address(rt_addr + OFF_TEMP_REGS + 0).value,
@@ -3782,10 +5897,13 @@ def run_x64_jit(
             "elapsed_ms": elapsed_ms,
             "code_bytes": len(raw_code),
             "ary_pool": [ary_buf[i] for i in range(max(0, prog.array_pool_used))],
+            "str_vars": list(v7_host.str_vars),
+            "err_code": err_code,
             "fb": [fb_buf[i] for i in range((RT_DISP_CW * RT_DISP_CH) if _detect_color_hint(prog) else (RT_DISP_W * RT_DISP_H))],
             "warnings": warnings,
         }
     finally:
+        v7_host.close()
         kernel32.VirtualFree(code_ptr, 0, 0x8000)
 
 
@@ -4146,7 +6264,11 @@ class NativeSiliconRunner:
             if self._closed:
                 self._w32(OFF_QUIT_FLAG, 1)
 
-        self._cbs = (cb_print_str, cb_print_num, cb_key, cb_flush, cb_time, cb_delay, cb_sound, cb_ppu, cb_draw, cb_sys)
+        @ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int)
+        def cb_v7(_ctx, kind, sub, arg0, arg1):
+            return _v7_jit_dispatch(h, self._rt_addr, self._stack_buf, kind, sub, arg0, arg1)
+
+        self._cbs = (cb_print_str, cb_print_num, cb_key, cb_flush, cb_time, cb_delay, cb_sound, cb_ppu, cb_draw, cb_sys, cb_v7)
 
     def _sync_mono_to_host_fb(self, to_display: bool = False) -> None:
         arr32 = self._fb_np[:RT_DISP_W * RT_DISP_H].reshape((RT_DISP_H, RT_DISP_W))
@@ -4169,7 +6291,7 @@ class NativeSiliconRunner:
         self._w64(OFF_FB_PTR, ctypes.addressof(self._fb_buf))
         self._w32(OFF_IS_JIT, 1)
         self._w32(OFF_MAX_FLUSHES, 0)  # Infinite interactive frames until halted/closed
-        cb_pstr, cb_pnum, cb_k, cb_f, cb_t, cb_d, cb_s, cb_ppu, cb_drw, cb_sys = self._cbs
+        cb_pstr, cb_pnum, cb_k, cb_f, cb_t, cb_d, cb_s, cb_ppu, cb_drw, cb_sys, cb_v7 = self._cbs
         self._w64(OFF_JIT_PRINT_STR, ctypes.cast(cb_pstr, ctypes.c_void_p).value)
         self._w64(OFF_JIT_PRINT_NUM, ctypes.cast(cb_pnum, ctypes.c_void_p).value)
         self._w64(OFF_JIT_KEY_FN, ctypes.cast(cb_k, ctypes.c_void_p).value)
@@ -4180,6 +6302,7 @@ class NativeSiliconRunner:
         self._w64(OFF_JIT_PPU_FN, ctypes.cast(cb_ppu, ctypes.c_void_p).value)
         self._w64(OFF_JIT_DRAW_FN, ctypes.cast(cb_drw, ctypes.c_void_p).value if (self.uses_ppu or self.color_hint) else 0)
         self._w64(OFF_JIT_SYS_FN, ctypes.cast(cb_sys, ctypes.c_void_p).value)
+        self._w64(OFF_JIT_V7_FN, ctypes.cast(cb_v7, ctypes.c_void_p).value)
 
     def _native_worker(self) -> None:
         try:
@@ -4212,8 +6335,18 @@ class NativeSiliconRunner:
         self._frame_ready.wait(timeout=3.0)
         self._sync_registers()
         if self.halted:
+            ec = self._r32(OFF_LAST_ERR_CODE)
+            if ec != 0 and self.last_err == "OK":
+                inv = {v: k for k, v in ucat.UCAT_ERR_CODES.items() if k != "UCAT_OK"}
+                return inv.get(ec, "UCAT_ERR_IO")
             return "OK" if self.last_err == "OK" else self.last_err
         return "FRAME"
+
+    def push_input(self, line: str) -> None:
+        self.host.push_input(line)
+
+    def set_cli_args(self, args: List[str]) -> None:
+        self.host.set_cli_args(args)
 
     def run(self, max_steps: int = 0, yield_on_frame: bool = True) -> str:
         if yield_on_frame:
@@ -4407,6 +6540,24 @@ def translate_to_ez80(prog: ucat.UcatProgram) -> SiliconBuild:
             soff = struct.unpack_from("<H", code, pc + 1)[0]
             lines.append(f"\tld hl, ucat_str_{soff:04X}\n\tcall ez80_puts_lcd")
             pc += 3
+        elif op == ucat.OP_DUP:
+            lines.append("\tpop hl\n\tpush hl\n\tpush hl")
+            pc += 1
+        elif op == ucat.OP_RET_VAL:
+            lines.append("\tpop hl\n\tld (ucat_ret_val), hl\n\tret")
+            pc += 1
+        elif op == ucat.OP_PUSH_RET:
+            lines.append("\tld hl, (ucat_ret_val)\n\tpush hl")
+            pc += 1
+        elif op == ucat.OP_NOT:
+            lines.append("\tpop hl\n\tcall ez80_lnot\n\tpush hl")
+            pc += 1
+        elif op == ucat.OP_BITWISE:
+            lines.append(f"\tcall ez80_bitwise_{code[pc + 1]}")
+            pc += 2
+        elif op == ucat.OP_MATH_EXT:
+            lines.append(f"\tcall ez80_math_ext_{code[pc + 1]}")
+            pc += 2
         else:
             lines.append(f"\t; op 0x{op:02X} hardware helper")
             lines.append(f"\tcall ez80_op_{op:02X}")
@@ -4472,6 +6623,7 @@ def translate_to_c_aot(prog: ucat.UcatProgram) -> SiliconBuild:
         "#include <stdio.h>",
         "#include <stdlib.h>",
         "#include <string.h>",
+        "#include <time.h>",
         "",
         "#ifndef UCAT_DISP_W",
         "#define UCAT_DISP_W 128",
@@ -4488,18 +6640,49 @@ def translate_to_c_aot(prog: ucat.UcatProgram) -> SiliconBuild:
         "",
         "static float reg_n = 0.0f, reg_x = 0.0f, reg_y = 0.0f, reg_z = 0.0f;",
         f"static float ary_pool[{max(1, prog.array_pool_used)}];",
-        "static float local_frames[32 * 8];",
+        "static float local_frames[32 * 12];",
         "static int fixed_mode = 0, mml_active = 0;",
         "static uint32_t fb_argb[UCAT_DISP_CW * UCAT_DISP_CH];",
-        "static float sp_stack[128];",
+        "static float sp_stack[256];",
         "static int sp_top = 0;",
         "static int last_x = 0, last_y = 0, text_x = 2, text_y = 2;",
         "static uint32_t draw_argb = 0xFFFFFFFFU, bg_argb = 0xFF000000U;",
         "static uint32_t rng_state = 0x13579BDFUL;",
         "static int last_key = 0, mouse_x = 0, mouse_y = 0, screen_target = 3;",
+        "static float aot_ret_val = 0.0f, aot_dt_ms = 0.0f;",
+        "static uint32_t aot_prev_ms = 0U;",
+        "static char aot_strs[16][128];",
+        "static char aot_fmt[128];",
+        "static FILE *aot_files[4] = { NULL, NULL, NULL, NULL };",
+        "static char aot_vf_names[4][64];",
+        "static char aot_vf_data[4][128];",
+        "static int aot_vf_len[4] = { 0, 0, 0, 0 };",
+        "static int aot_fh_vidx[4] = { -1, -1, -1, -1 };",
+        "static int aot_fh_app[4] = { 0, 0, 0, 0 };",
+        "static int aot_argc_val = 0;",
+        "static char **aot_argv_ptr = NULL;",
+        "typedef struct { uint16_t tgt; uint32_t fire_ms; uint32_t period_ms; uint8_t is_call; uint8_t active; uint8_t repeat; } aot_timer_t;",
+        "static aot_timer_t aot_timers[8];",
+        "static int aot_timers_active = 0;",
         "",
         "static inline void pushf(float v) { sp_stack[sp_top++] = v; }",
         "static inline float popf(void) { return sp_stack[--sp_top]; }",
+        "static inline float aot_clampf(float v, float lo, float hi) { return (v < lo) ? lo : ((v > hi) ? hi : v); }",
+        "static inline uint32_t aot_now_ms(void) { return (uint32_t)((double)clock() * 1000.0 / (double)CLOCKS_PER_SEC); }",
+        "static inline void aot_cstrcpy(char *dst, const char *src, size_t max_len) {",
+        "    size_t i = 0U; if (max_len == 0U) return;",
+        "    while (i + 1U < max_len && src[i] != '\\0') { dst[i] = src[i]; i++; }",
+        "    dst[i] = '\\0';",
+        "}",
+        "static inline size_t aot_cstrcat(char *dst, const char *src, size_t max_len) {",
+        "    size_t d = strlen(dst), i = 0U; if (max_len == 0U) return 0U;",
+        "    while (d + 1U < max_len && src[i] != '\\0') { dst[d++] = src[i++]; }",
+        "    dst[d] = '\\0'; return d;",
+        "}",
+        "static inline void aot_fmt_num(float v, char *out, size_t sz) {",
+        "    int32_t iv = (int32_t)v;",
+        '    if ((float)iv == v) snprintf(out, sz, "%ld", (long)iv); else snprintf(out, sz, "%.3f", (double)v);',
+        "}",
         "static inline uint32_t aot_rand32(void) {",
         "    uint32_t r = rng_state ? rng_state : 0x13579BDFUL;",
         "    r ^= r << 13; r ^= r >> 17; r ^= r << 5;",
@@ -4517,16 +6700,151 @@ def translate_to_c_aot(prog: ucat.UcatProgram) -> SiliconBuild:
         "    if (x >= 0 && x < UCAT_DISP_CW && y >= 0 && y < UCAT_DISP_CH)",
         "        fb_argb[y * UCAT_DISP_CW + x] = draw_argb;",
         "}",
+        "static inline float aot_arm_timer(uint16_t tgt, int delay_ms, uint8_t is_call, uint8_t repeat) {",
+        "    uint32_t d = (delay_ms < 0) ? 0U : (uint32_t)delay_ms;",
+        "    if (repeat && d < 1U) d = 1U;",
+        "    uint32_t fire = aot_now_ms() + d;",
+        "    for (int i = 0; i < 8; i++) {",
+        "        if (aot_timers[i].active && aot_timers[i].tgt == tgt) {",
+        "            aot_timers[i].fire_ms = fire; aot_timers[i].period_ms = d; aot_timers[i].is_call = is_call; aot_timers[i].repeat = repeat;",
+        "            return 1.0f;",
+        "        }",
+        "    }",
+        "    for (int i = 0; i < 8; i++) {",
+        "        if (!aot_timers[i].active) {",
+        "            aot_timers[i].active = 1U; aot_timers[i].tgt = tgt; aot_timers[i].fire_ms = fire;",
+        "            aot_timers[i].period_ms = d; aot_timers[i].is_call = is_call; aot_timers[i].repeat = repeat;",
+        "            aot_timers_active++; return 1.0f;",
+        "        }",
+        "    }",
+        "    return 0.0f;",
+        "}",
+        "static inline float aot_cancel_timer(uint16_t tgt) {",
+        "    int stopped = 0;",
+        "    for (int i = 0; i < 8; i++) {",
+        "        if (aot_timers[i].active && aot_timers[i].tgt == tgt) {",
+        "            aot_timers[i].active = 0U; aot_timers[i].repeat = 0U;",
+        "            if (aot_timers_active > 0) aot_timers_active--;",
+        "            stopped = 1;",
+        "        }",
+        "    }",
+        "    return stopped ? 1.0f : 0.0f;",
+        "}",
+        "static inline int aot_vfile_slot(const char *path, int create) {",
+        "    for (int i = 0; i < 4; i++) if (aot_vf_names[i][0] && strcmp(aot_vf_names[i], path) == 0) return i;",
+        "    if (!create) return -1;",
+        "    for (int i = 0; i < 4; i++) if (!aot_vf_names[i][0]) { aot_cstrcpy(aot_vf_names[i], path, 64U); aot_vf_len[i] = 0; return i; }",
+        "    return -1;",
+        "}",
+        "static inline float aot_exec_sys_io(uint8_t sub, uint8_t arg0, uint8_t arg1) {",
+        "    if (sub == 0U) {",
+        "        int h = (int)popf();",
+        "        const char *path = (arg0 < 16U) ? aot_strs[arg0] : aot_fmt;",
+        "        uint8_t bm = (uint8_t)(arg1 & 3U);",
+        "        if (h < 0 || h >= 4) return 0.0f;",
+        "        if (aot_files[h]) { fclose(aot_files[h]); aot_files[h] = NULL; }",
+        "        aot_fh_vidx[h] = -1; aot_fh_app[h] = (bm == 2U) ? 1 : 0;",
+        "        if (strncmp(path, \"appvar:\", 7U) == 0U) {",
+        "            int vs = aot_vfile_slot(path, (bm == 1U || bm == 2U) ? 1 : 0);",
+        "            if (vs < 0) return 0.0f;",
+        "            if (bm == 1U) { aot_vf_len[vs] = 0; aot_vf_data[vs][0] = '\\0'; }",
+        "            aot_fh_vidx[h] = vs; return 1.0f;",
+        "        }",
+        "        const char *mstr = (bm == 1U) ? ((arg1 & 4U) ? \"wb\" : \"w\") : ((bm == 2U) ? ((arg1 & 4U) ? \"ab\" : \"a\") : ((bm == 3U) ? \"r+b\" : ((arg1 & 4U) ? \"rb\" : \"r\")));",
+        "        aot_files[h] = fopen(path, mstr);",
+        "        return aot_files[h] ? 1.0f : 0.0f;",
+        "    } else if (sub == 1U) {",
+        "        int cnt = (int)popf(), h = (int)popf();",
+        "        if (h < 0 || h >= 4 || cnt <= 0) return 0.0f;",
+        "        if (aot_fh_vidx[h] >= 0 && arg0 < 16U) {",
+        "            int vs = aot_fh_vidx[h]; int n = aot_vf_len[vs]; if (cnt < n) n = cnt; if (n > 127) n = 127;",
+        "            memcpy(aot_strs[arg0], aot_vf_data[vs], (size_t)n); aot_strs[arg0][n] = '\\0'; return (float)n;",
+        "        }",
+        "        if (aot_files[h] && arg0 < 16U) {",
+        "            int n = (cnt > 127) ? 127 : cnt;",
+        "            size_t nr = fread(aot_strs[arg0], 1U, (size_t)n, aot_files[h]);",
+        "            aot_strs[arg0][nr] = '\\0'; return (float)nr;",
+        "        }",
+        "        return 0.0f;",
+        "    } else if (sub == 2U) {",
+        "        int cnt = (int)popf(), h = (int)popf();",
+        "        if (h < 0 || h >= 4 || cnt <= 0) return 0.0f;",
+        "        const char *src = (arg0 < 16U) ? aot_strs[arg0] : \"\";",
+        "        int sl = (int)strlen(src); if (cnt > sl) cnt = sl; if (cnt > 127) cnt = 127;",
+        "        if (aot_fh_vidx[h] >= 0) {",
+        "            int vs = aot_fh_vidx[h], base = aot_fh_app[h] ? aot_vf_len[vs] : 0;",
+        "            if (base + cnt > 127) cnt = 127 - base;",
+        "            if (cnt > 0) memcpy(aot_vf_data[vs] + base, src, (size_t)cnt);",
+        "            aot_vf_len[vs] = base + cnt; aot_vf_data[vs][base + cnt] = '\\0'; return (float)cnt;",
+        "        }",
+        "        if (aot_files[h]) { size_t nw = fwrite(src, 1U, (size_t)cnt, aot_files[h]); return (float)nw; }",
+        "        return 0.0f;",
+        "    } else if (sub == 3U) {",
+        "        int h = (int)popf();",
+        "        if (h >= 0 && h < 4) { if (aot_files[h]) { fclose(aot_files[h]); aot_files[h] = NULL; } aot_fh_vidx[h] = -1; return 1.0f; }",
+        "        return 0.0f;",
+        "    } else if (sub == 4U || sub == 5U) {",
+        "        const char *p = (arg0 < 16U) ? aot_strs[arg0] : aot_fmt;",
+        "        if (strncmp(p, \"appvar:\", 7U) == 0U) {",
+        "            int vs = aot_vfile_slot(p, 0); if (vs < 0) return 0.0f;",
+        "            if (sub == 5U) aot_vf_names[vs][0] = '\\0';",
+        "            return 1.0f;",
+        "        }",
+        "        if (sub == 5U) return (remove(p) == 0) ? 1.0f : 0.0f;",
+        "        FILE *tf = fopen(p, \"rb\"); if (tf) { fclose(tf); return 1.0f; } return 0.0f;",
+        "    } else if (sub == 9U) {",
+        "        int m = (int)popf(); const char *u = (arg0 < 16U) ? aot_strs[arg0] : aot_fmt;",
+        "        if (m == 2 && arg1 < 16U) {",
+        "            const char *s = strchr(u, ' '); const char *e = s ? strchr(s + 1, ' ') : NULL;",
+        "            if (s) { size_t n = e ? (size_t)(e - (s + 1)) : strlen(s + 1); if (n > 127U) n = 127U; memcpy(aot_strs[arg1], s + 1, n); aot_strs[arg1][n] = '\\0'; }",
+        "            else aot_cstrcpy(aot_strs[arg1], \"/\", 128U);",
+        "            return 200.0f;",
+        "        }",
+        "        if (m == 3 && arg1 < 16U) { snprintf(aot_strs[arg1], 128U, \"HTTP/1.1 200 OK\\r\\nContent-Length: %lu\\r\\nConnection: close\\r\\n\\r\\n%s\", (unsigned long)strlen(u), u); return 200.0f; }",
+        "        return 0.0f;",
+        "    } else if (sub == 10U && arg0 < 16U && arg1 < 16U) {",
+        "        char qkey[72]; snprintf(qkey, sizeof(qkey), \"\\\"%.64s\\\"\", aot_fmt);",
+        "        const char *hit = strstr(aot_strs[arg0], qkey); if (!hit) { aot_strs[arg1][0] = '\\0'; return 0.0f; }",
+        "        hit += strlen(qkey); while (*hit && *hit != ':') hit++; if (*hit == ':') hit++;",
+        "        while (*hit == ' ' || *hit == '\\t') hit++;",
+        "        if (*hit == '\\\"') { hit++; size_t n = 0U; while (hit[n] && hit[n] != '\\\"' && n < 127U) { aot_strs[arg1][n] = hit[n]; n++; } aot_strs[arg1][n] = '\\0'; return (float)n; }",
+        "        return (float)strtod(hit, NULL);",
+        "    } else if (sub == 13U) {",
+        "        int part = (int)popf(); time_t nt = time(NULL); struct tm *lt = localtime(&nt);",
+        "        if (!lt) return 0.0f;",
+        "        if (part == 0) return (float)(lt->tm_year + 1900); if (part == 1) return (float)(lt->tm_mon + 1); if (part == 2) return (float)lt->tm_mday; if (part == 3) return (float)lt->tm_hour; if (part == 4) return (float)lt->tm_min; if (part == 5) return (float)lt->tm_sec; return (float)(nt & 0xFFFFFFL);",
+        "    } else if (sub == 14U) {",
+        "        return (float)aot_argc_val;",
+        "    } else if (sub == 15U) {",
+        "        int idx = (int)popf();",
+        "        if (arg0 < 16U && aot_argv_ptr && idx >= 0 && idx < aot_argc_val) { aot_cstrcpy(aot_strs[arg0], aot_argv_ptr[idx], 128U); return (float)strlen(aot_strs[arg0]); }",
+        "        if (arg0 < 16U) aot_strs[arg0][0] = '\\0'; return 0.0f;",
+        "    } else if (sub == 8U) {",
+        "        (void)popf(); (void)popf(); (void)popf(); return 0.0f;",
+        "    }",
+        "    return 0.0f;",
+        "}",
         "",
-        "int main(void) {",
+        "int main(int argc, char **argv) {",
         "    float a, b, c, d;",
         "    static uint32_t ret_sp = 0;",
         "    static void *ret_stack[64];",
+        "    static uint16_t aot_try_pc[8];",
+        "    static int aot_try_sp[8];",
+        "    static int aot_try_rsp[8];",
+        "    static int aot_try_depth = 0, aot_err_code = 0;",
+        "    static int aot_poll_ret = 0, aot_poll_ti = 0;",
+        "    aot_argc_val = argc; aot_argv_ptr = argv;",
         "    (void)a; (void)b; (void)c; (void)d; (void)ret_sp; (void)ret_stack;",
         "    (void)reg_n; (void)reg_x; (void)reg_y; (void)reg_z; (void)ary_pool; (void)fb_argb;",
         "    (void)last_x; (void)last_y; (void)text_x; (void)text_y; (void)draw_argb; (void)bg_argb;",
         "    (void)rng_state; (void)last_key; (void)mouse_x; (void)mouse_y; (void)screen_target;",
         "    (void)local_frames; (void)fixed_mode; (void)mml_active;",
+        "    (void)aot_ret_val; (void)aot_dt_ms; (void)aot_prev_ms; (void)aot_strs; (void)aot_fmt;",
+        "    (void)aot_try_pc; (void)aot_try_sp; (void)aot_try_rsp; (void)aot_try_depth; (void)aot_err_code;",
+        "    (void)aot_timers; (void)aot_timers_active; (void)aot_poll_ret; (void)aot_poll_ti;",
+        "    (void)&aot_arm_timer; (void)&aot_cancel_timer; (void)&aot_exec_sys_io; (void)&aot_clampf;",
+        "    (void)&aot_cstrcpy; (void)&aot_cstrcat; (void)&aot_fmt_num; (void)&aot_now_ms;",
     ]
     for ary in prog.arrays:
         for d_i, dv in enumerate(ary.init_data):
@@ -4535,25 +6853,51 @@ def translate_to_c_aot(prog: ucat.UcatProgram) -> SiliconBuild:
                 _lit += ".0"  # C99 requires a decimal point before the 'f' suffix
             lines.append(f"    ary_pool[{ary.base + d_i}] = {_lit}f;")
 
-    # Pre-scan exact branch/call targets so zero unused labels trigger -Wunused-label
+    # Pre-scan exact branch/call/timer/try targets so zero unused labels trigger -Wunused-label
     targets = set()
+    catch_targets = set()
+    timer_targets: Dict[int, bool] = {}
+    has_calls = False
+    has_timers = False
+    has_try = False
     scan_pc = 0
     while scan_pc < len(code):
         sop = code[scan_pc]
         if sop in (ucat.OP_JMP, ucat.OP_JZ, ucat.OP_CALL, ucat.OP_UWC_JMP, ucat.OP_UWC_CALL):
-            targets.add(struct.unpack_from("<H", code, scan_pc + 1)[0])
+            tgt_s = struct.unpack_from("<H", code, scan_pc + 1)[0]
+            targets.add(tgt_s)
+            if sop == ucat.OP_CALL:
+                has_calls = True
+            elif sop in (ucat.OP_UWC_JMP, ucat.OP_UWC_CALL):
+                has_timers = True
+                is_c = (sop == ucat.OP_UWC_CALL)
+                timer_targets[tgt_s] = timer_targets.get(tgt_s, False) or is_c
+                if is_c:
+                    has_calls = True
+        elif sop == ucat.OP_TRY_BEGIN:
+            ct_s = struct.unpack_from("<H", code, scan_pc + 1)[0]
+            targets.add(ct_s)
+            catch_targets.add(ct_s)
+            has_try = True
+        elif sop == ucat.OP_TRY_END:
+            has_try = True
+        elif sop == ucat.OP_SYS_IO and scan_pc + 3 < len(code):
+            sub_s, a0_s, a1_s = code[scan_pc + 1], code[scan_pc + 2], code[scan_pc + 3]
+            if sub_s == 11:
+                has_timers = True
+                if a0_s < len(prog.labels):
+                    tl = prog.labels[a0_s]
+                    targets.add(tl.start_pc)
+                    timer_targets[tl.start_pc] = timer_targets.get(tl.start_pc, False) or tl.is_func
+                    if tl.is_func:
+                        has_calls = True
+            elif sub_s == 16:
+                has_try = True
         scan_pc = _next_bc_pc(code, scan_pc)
-
-    has_calls = False
-    walk_pc = 0
-    while walk_pc < len(code):
-        if code[walk_pc] == ucat.OP_CALL:
-            has_calls = True
-            break
-        walk_pc = _next_bc_pc(code, walk_pc)
 
     pc = 0
     call_id = 0
+    poll_id = 0
     while pc < len(code):
         op = code[pc]
         if pc in targets:
@@ -4620,7 +6964,10 @@ def translate_to_c_aot(prog: ucat.UcatProgram) -> SiliconBuild:
             lines.append("    b = popf(); a = popf(); pushf(a * b);")
             pc += 1
         elif op == ucat.OP_DIV:
-            lines.append("    b = popf(); a = popf(); pushf(a / b);")
+            if has_try:
+                lines.append("    b = popf(); a = popf(); if (aot_try_depth > 0 && b == 0.0f) { aot_err_code = 20; goto aot_trap; } pushf(a / b);")
+            else:
+                lines.append("    b = popf(); a = popf(); pushf(a / b);")
             pc += 1
         elif op == ucat.OP_MOD:
             lines.append("    b = popf(); a = popf(); pushf(fmodf(a, b));")
@@ -4666,6 +7013,9 @@ def translate_to_c_aot(prog: ucat.UcatProgram) -> SiliconBuild:
             pc += 1
         elif op == ucat.OP_JMP:
             tgt = struct.unpack_from("<H", code, pc + 1)[0]
+            if has_timers and tgt <= pc:
+                poll_id += 1
+                lines.append(f"    if (aot_timers_active > 0) {{ aot_poll_ret = {poll_id}; goto aot_poll_timers; POLL_RET_{poll_id}:; }}")
             lines.append(f"    goto L_{tgt:04X};")
             pc += 3
         elif op == ucat.OP_JZ:
@@ -4723,17 +7073,23 @@ def translate_to_c_aot(prog: ucat.UcatProgram) -> SiliconBuild:
             lines.append("    b = popf(); a = popf(); { int64_t qb = (int64_t)((double)b * 65536.0); pushf(qb ? (float)(((int64_t)((double)a * 65536.0) << 16) / qb) / 65536.0f : 0.0f); }")
             pc += 1
         elif op == ucat.OP_ENTER_ARGS:
-            argc = min(8, code[pc + 1])
+            argc = min(12, code[pc + 1])
             for ai in range(argc - 1, -1, -1):
-                lines.append(f"    local_frames[(ret_sp & 31U) * 8U + {ai}U] = popf();")
+                lines.append(f"    local_frames[(ret_sp & 31U) * 12U + {ai}U] = popf();")
             pc += 2
         elif op == ucat.OP_LOAD_LOCAL:
-            slot = code[pc + 1] & 7
-            lines.append(f"    pushf(local_frames[(ret_sp & 31U) * 8U + {slot}U]);")
+            slot = code[pc + 1]
+            if slot < 12:
+                lines.append(f"    pushf(local_frames[(ret_sp & 31U) * 12U + {slot}U]);")
+            else:
+                lines.append("    pushf(0.0f);")
             pc += 2
         elif op == ucat.OP_STORE_LOCAL:
-            slot = code[pc + 1] & 7
-            lines.append(f"    local_frames[(ret_sp & 31U) * 8U + {slot}U] = popf();")
+            slot = code[pc + 1]
+            if slot < 12:
+                lines.append(f"    local_frames[(ret_sp & 31U) * 12U + {slot}U] = popf();")
+            else:
+                lines.append("    (void)popf();")
             pc += 2
         elif op == ucat.OP_MML:
             soff = struct.unpack_from("<H", code, pc + 1)[0]
@@ -4750,6 +7106,231 @@ def translate_to_c_aot(prog: ucat.UcatProgram) -> SiliconBuild:
         elif op == ucat.OP_COMM_BUF:
             lines.append("    c = popf(); b = popf(); a = popf(); reg_n = 1.0f;")
             pc += 3
+        elif op == ucat.OP_DUP:
+            lines.append("    pushf(sp_stack[sp_top - 1]);")
+            pc += 1
+        elif op == ucat.OP_RET_VAL:
+            lines.append("    aot_ret_val = popf();")
+            if has_calls:
+                lines.append("    if (ret_sp == 0U) return 0; goto dispatch_ret;")
+            else:
+                lines.append("    return 0;")
+            pc += 1
+        elif op == ucat.OP_PUSH_RET:
+            lines.append("    pushf(aot_ret_val);")
+            pc += 1
+        elif op == ucat.OP_NOT:
+            lines.append("    pushf(popf() == 0.0f ? 1.0f : 0.0f);")
+            pc += 1
+        elif op == ucat.OP_BITWISE:
+            sub = code[pc + 1]
+            if sub == 6:
+                lines.append("    pushf((float)(int32_t)(~(uint32_t)(int32_t)popf()));")
+            else:
+                ops = {
+                    0: "(ua & ub)", 1: "(ua | ub)", 2: "(~(ua | ub))",
+                    3: "(ua ^ ub)", 4: "(ua << (ub & 31U))", 5: "(ua >> (ub & 31U))",
+                }
+                lines.append(f"    {{ uint32_t ub = (uint32_t)(int32_t)popf(); uint32_t ua = (uint32_t)(int32_t)popf(); pushf((float)(int32_t){ops.get(sub, '0U')}); }}")
+            pc += 2
+        elif op == ucat.OP_MATH_EXT:
+            sub = code[pc + 1]
+            if sub == 0:
+                lines.append("    b = popf(); a = popf(); pushf(powf(a, b));")
+            elif sub == 1:
+                if has_try:
+                    lines.append("    a = popf(); if (aot_try_depth > 0 && (a < -1.0001f || a > 1.0001f)) { aot_err_code = 21; goto aot_trap; } pushf(asinf(aot_clampf(a, -1.0f, 1.0f)));")
+                else:
+                    lines.append("    a = popf(); pushf(asinf(aot_clampf(a, -1.0f, 1.0f)));")
+            elif sub == 2:
+                if has_try:
+                    lines.append("    a = popf(); if (aot_try_depth > 0 && (a < -1.0001f || a > 1.0001f)) { aot_err_code = 21; goto aot_trap; } pushf(acosf(aot_clampf(a, -1.0f, 1.0f)));")
+                else:
+                    lines.append("    a = popf(); pushf(acosf(aot_clampf(a, -1.0f, 1.0f)));")
+            elif sub == 3:
+                lines.append("    pushf(atanf(popf()));")
+            elif sub == 4:
+                lines.append("    b = popf(); a = popf(); pushf(atan2f(a, b));")
+            elif sub == 5:
+                if has_try:
+                    lines.append("    a = popf(); if (aot_try_depth > 0 && a <= 0.0f) { aot_err_code = 21; goto aot_trap; } pushf(logf(a));")
+                else:
+                    lines.append("    pushf(logf(popf()));")
+            elif sub == 6:
+                if has_try:
+                    lines.append("    a = popf(); if (aot_try_depth > 0 && a <= 0.0f) { aot_err_code = 21; goto aot_trap; } pushf(log10f(a));")
+                else:
+                    lines.append("    pushf(log10f(popf()));")
+            elif sub == 7:
+                lines.append("    pushf(expf(popf()));")
+            elif sub == 8:
+                lines.append("    a = popf(); pushf(a >= 0.0f ? floorf(a + 0.5f) : ceilf(a - 0.5f));")
+            elif sub == 9:
+                lines.append("    pushf(ceilf(popf()));")
+            elif sub == 10:
+                lines.append("    a = popf(); pushf(a > 0.0f ? 1.0f : (a < 0.0f ? -1.0f : 0.0f));")
+            elif sub == 11:
+                lines.append("    b = popf(); a = popf(); pushf(a < b ? a : b);")
+            elif sub == 12:
+                lines.append("    b = popf(); a = popf(); pushf(a > b ? a : b);")
+            elif sub == 13:
+                lines.append("    c = popf(); b = popf(); a = popf(); pushf(aot_clampf(a, b, c));")
+            elif sub == 14:
+                lines.append("    c = popf(); b = popf(); a = popf(); pushf(a + (b - a) * c);")
+            pc += 2
+        elif op == ucat.OP_STR_LIT:
+            mode, sid = code[pc + 1], code[pc + 2]
+            soff = struct.unpack_from("<H", code, pc + 3)[0]
+            lit = read_str(soff)
+            if sid < 16:
+                if mode == 0:
+                    lines.append(f'    aot_cstrcpy(aot_strs[{sid}], "{lit}", 128U);')
+                else:
+                    lines.append(f'    pushf((float)aot_cstrcat(aot_strs[{sid}], "{lit}", 128U));')
+            elif mode != 0:
+                lines.append("    pushf(0.0f);")
+            pc += 5
+        elif op == ucat.OP_STR_OP:
+            sub, asid, bsid = code[pc + 1], code[pc + 2], code[pc + 3]
+            bsrc = f"aot_strs[{bsid}]" if bsid < 16 else "aot_fmt"
+            if sub == 0 and asid < 16 and bsid < 16:
+                lines.append(f"    aot_cstrcpy(aot_strs[{asid}], aot_strs[{bsid}], 128U);")
+            elif sub == 1:
+                lines.append(f"    pushf({asid}U < 16U ? (float)aot_cstrcat(aot_strs[{asid}], {bsrc}, 128U) : 0.0f);" if asid < 16 else "    pushf(0.0f);")
+            elif sub == 2:
+                lines.append(f"    pushf((float)strlen(aot_strs[{asid}]));" if asid < 16 else "    pushf(0.0f);")
+            elif sub == 3:
+                lines.append(f"    {{ int cnt = (int)popf(), st = (int)popf(); if ({asid}U < 16U && {bsid}U < 16U) {{ if (st < 0) st = 0; int sl = (int)strlen(aot_strs[{bsid}]); if (st >= sl || cnt <= 0) aot_strs[{asid}][0] = '\\0'; else {{ int nc = sl - st; if (cnt < nc) nc = cnt; if (nc > 127) nc = 127; memmove(aot_strs[{asid}], aot_strs[{bsid}] + st, (size_t)nc); aot_strs[{asid}][nc] = '\\0'; }} pushf((float)strlen(aot_strs[{asid}])); }} else pushf(0.0f); }}")
+            elif sub == 4:
+                lines.append(f"    {{ const char *h = {asid}U < 16U ? aot_strs[{asid}] : \"\"; const char *p = strstr(h, {bsrc}); pushf(p ? (float)(p - h) : -1.0f); }}" if asid < 16 else "    pushf(-1.0f);")
+            elif sub == 5:
+                lines.append(f"    {{ int cm = strcmp({asid}U < 16U ? aot_strs[{asid}] : \"\", {bsrc}); pushf(cm < 0 ? -1.0f : (cm > 0 ? 1.0f : 0.0f)); }}")
+            elif sub == 6:
+                lines.append(f"    {{ int ch = (int)popf() & 0xFF; if ({asid}U < 16U) {{ aot_strs[{asid}][0] = (char)ch; aot_strs[{asid}][1] = '\\0'; }} pushf(1.0f); }}")
+            elif sub == 7:
+                lines.append(f"    {{ int idx = (int)popf(); if ({asid}U < 16U && idx >= 0 && (size_t)idx < strlen(aot_strs[{asid}])) pushf((float)(unsigned char)aot_strs[{asid}][idx]); else pushf(-1.0f); }}")
+            elif sub == 8:
+                lines.append(f"    {{ float v = popf(); if ({asid}U < 16U) {{ aot_fmt_num(v, aot_strs[{asid}], 128U); pushf((float)strlen(aot_strs[{asid}])); }} else pushf(0.0f); }}")
+            elif sub == 9:
+                lines.append(f"    pushf({asid}U < 16U ? (float)strtod(aot_strs[{asid}], NULL) : 0.0f);" if asid < 16 else "    pushf(0.0f);")
+            elif sub == 10 and asid < 16:
+                lines.append(f"    puts(aot_strs[{asid}]); screen_target = 3;")
+            elif sub == 11:
+                if bsid:
+                    lines.append("    b = popf(); a = popf();")
+                lines.append("    screen_target = 3;")
+            elif sub in (12, 13):
+                if sub == 13:
+                    lines.append(f"    if ({bsrc}[0]) {{ puts({bsrc}); fflush(stdout); }}")
+                lines.append(f"    if ({asid}U < 16U) {{ if (fgets(aot_strs[{asid}], 128, stdin)) {{ size_t l = strlen(aot_strs[{asid}]); while (l > 0U && (aot_strs[{asid}][l-1U] == '\\n' || aot_strs[{asid}][l-1U] == '\\r')) aot_strs[{asid}][--l] = '\\0'; }} else aot_strs[{asid}][0] = '\\0'; pushf((float)strlen(aot_strs[{asid}])); }} else pushf(0.0f);")
+            pc += 4
+        elif op == ucat.OP_FMT:
+            sub, arg = code[pc + 1], code[pc + 2]
+            soff = struct.unpack_from("<H", code, pc + 3)[0]
+            if sub == 0:
+                lines.append("    aot_fmt[0] = '\\0';")
+            elif sub == 1:
+                lines.append(f'    aot_cstrcat(aot_fmt, "{read_str(soff)}", 128U);')
+            elif sub == 2:
+                lines.append("    { char nb[32]; aot_fmt_num(popf(), nb, sizeof(nb)); aot_cstrcat(aot_fmt, nb, 128U); }")
+            elif sub == 3 and arg < 16:
+                lines.append(f"    aot_cstrcat(aot_fmt, aot_strs[{arg}], 128U);")
+            elif sub == 4:
+                lines.append("    puts(aot_fmt); screen_target = 3;")
+            elif sub == 5:
+                if arg:
+                    lines.append("    b = popf(); a = popf();")
+                lines.append("    screen_target = 3;")
+            elif sub == 6:
+                if arg < 16:
+                    lines.append(f"    aot_cstrcpy(aot_strs[{arg}], aot_fmt, 128U); pushf((float)strlen(aot_fmt));")
+                else:
+                    lines.append("    pushf(0.0f);")
+            pc += 5
+        elif op == ucat.OP_ARY_UTIL:
+            sub, aid0, aid1 = code[pc + 1], code[pc + 2], code[pc + 3]
+            if aid0 >= len(prog.arrays):
+                if sub in (0, 1, 3):
+                    lines.append("    (void)popf();")
+                lines.append(f"    pushf({'-1.0f' if sub == 3 else '0.0f'});")
+            else:
+                a0 = prog.arrays[aid0]
+                if sub == 0:
+                    lines.append(f"    {{ float fv = popf(); for (int i = 0; i < {a0.size}; i++) ary_pool[{a0.base} + i] = fv; pushf({float(a0.size)!r}f); }}")
+                elif sub == 1:
+                    if aid1 < len(prog.arrays):
+                        a1 = prog.arrays[aid1]
+                        lines.append(f"    {{ int cnt = (int)popf(); if (cnt < 0) cnt = 0; if (cnt > {a0.size}) cnt = {a0.size}; if (cnt > {a1.size}) cnt = {a1.size}; for (int i = 0; i < cnt; i++) ary_pool[{a0.base} + i] = ary_pool[{a1.base} + i]; pushf((float)cnt); }}")
+                    else:
+                        lines.append("    (void)popf(); pushf(0.0f);")
+                elif sub == 2:
+                    lines.append(f"    pushf({float(a0.size)!r}f);")
+                elif sub == 3:
+                    lines.append(f"    {{ float tv = popf(); int hit = -1; for (int i = 0; i < {a0.size}; i++) if (ary_pool[{a0.base} + i] == tv) {{ hit = i; break; }} pushf((float)hit); }}")
+                elif sub == 4:
+                    lines.append(f"    {{ for (int i = 1; i < {a0.size}; i++) {{ float k = ary_pool[{a0.base} + i]; int j = i - 1; while (j >= 0 && ary_pool[{a0.base} + j] > k) {{ ary_pool[{a0.base} + j + 1] = ary_pool[{a0.base} + j]; j--; }} ary_pool[{a0.base} + j + 1] = k; }} pushf({float(a0.size)!r}f); }}")
+                else:
+                    lines.append("    pushf(0.0f);")
+            pc += 4
+        elif op == ucat.OP_TRY_BEGIN:
+            ct = struct.unpack_from("<H", code, pc + 1)[0]
+            lines.append(f"    if (aot_try_depth < 8) {{ aot_try_pc[aot_try_depth] = 0x{ct:04X}U; aot_try_sp[aot_try_depth] = sp_top; aot_try_rsp[aot_try_depth] = (int)ret_sp; aot_try_depth++; }}")
+            pc += 3
+        elif op == ucat.OP_TRY_END:
+            lines.append("    if (aot_try_depth > 0) aot_try_depth--;")
+            pc += 1
+        elif op == ucat.OP_SYS_IO:
+            sub, arg0, arg1 = code[pc + 1], code[pc + 2], code[pc + 3]
+            if sub == 6:  # #pack8/16/32
+                lines.append("    { uint32_t uv = (uint32_t)(int32_t)popf(); int off = (int)popf();")
+                if arg0 < len(prog.arrays):
+                    a0 = prog.arrays[arg0]
+                    lines.append(f"      if (off >= 0 && off + {arg1} <= {a0.size}) {{ for (int wi = 0; wi < {arg1}; wi++) ary_pool[{a0.base} + off + wi] = (float)((uv >> (8 * wi)) & 0xFFU); pushf(1.0f); }} else pushf(0.0f); }}")
+                else:
+                    lines.append("      (void)uv; (void)off; pushf(0.0f); }")
+            elif sub == 7:  # #unpack8/16/32
+                lines.append("    { int off = (int)popf();")
+                if arg0 < len(prog.arrays):
+                    a0 = prog.arrays[arg0]
+                    sx = "(int16_t)(uint16_t)uv" if arg1 == 2 else ("(int32_t)uv" if arg1 == 4 else "uv")
+                    lines.append(f"      if (off >= 0 && off + {arg1} <= {a0.size}) {{ uint32_t uv = 0U; for (int wi = 0; wi < {arg1}; wi++) uv |= ((uint32_t)(int32_t)ary_pool[{a0.base} + off + wi] & 0xFFU) << (8 * wi); pushf((float){sx}); }} else pushf(0.0f); }}")
+                else:
+                    lines.append("      (void)off; pushf(0.0f); }")
+            elif sub == 11:
+                if arg0 < len(prog.labels):
+                    tl = prog.labels[arg0]
+                    if arg1 == 0:
+                        lines.append(f"    pushf(aot_arm_timer(0x{tl.start_pc:04X}U, (int)popf(), {1 if tl.is_func else 0}U, 1U));")
+                    else:
+                        lines.append(f"    pushf(aot_cancel_timer(0x{tl.start_pc:04X}U));")
+                else:
+                    if arg1 == 0:
+                        lines.append("    (void)popf();")
+                    lines.append("    pushf(0.0f);")
+            elif sub == 12:
+                lines.append("    pushf(aot_dt_ms);")
+            elif sub == 16:
+                lines.append("    aot_err_code = (int)popf(); goto aot_trap;")
+            else:
+                lines.append(f"    pushf(aot_exec_sys_io({sub}U, {arg0}U, {arg1}U));")
+            pc += 4
+        elif op in (ucat.OP_UWC_JMP, ucat.OP_UWC_CALL):
+            tgt = struct.unpack_from("<H", code, pc + 1)[0]
+            lines.append(f"    (void)aot_arm_timer(0x{tgt:04X}U, (int)popf(), {1 if op == ucat.OP_UWC_CALL else 0}U, 0U);")
+            pc += 3
+        elif op == ucat.OP_DISPLAY_UNTIL:
+            lines.append("    { uint32_t nw = aot_now_ms(); aot_dt_ms = aot_prev_ms ? (float)(nw - aot_prev_ms) : 0.0f; aot_prev_ms = nw; }")
+            if has_timers:
+                poll_id += 1
+                lines.append(f"    if (aot_timers_active > 0) {{ aot_poll_ret = {poll_id}; goto aot_poll_timers; POLL_RET_{poll_id}:; }}")
+            pc += 1
+        elif op == ucat.OP_UCW:
+            lines.append("    a = popf();")
+            if has_timers:
+                lines.append("    { uint32_t wt = aot_now_ms() + (uint32_t)(a > 0.0f ? a : 0.0f); while ((int32_t)(aot_now_ms() - wt) < 0) { if (aot_timers_active > 0) break; } }")
+                poll_id += 1
+                lines.append(f"    if (aot_timers_active > 0) {{ aot_poll_ret = {poll_id}; goto aot_poll_timers; POLL_RET_{poll_id}:; }}")
+            pc += 1
         else:
             if op in (ucat.OP_UH, ucat.OP_UV):
                 lines.append("    b = popf(); a = popf();")
@@ -4757,7 +7338,7 @@ def translate_to_c_aot(prog: ucat.UcatProgram) -> SiliconBuild:
                 lines.append("    d = popf(); c = popf(); b = popf(); a = popf();")
             elif op in (ucat.OP_SET_RGB, ucat.OP_BG, ucat.OP_CIRCLE):
                 lines.append("    c = popf(); b = popf(); a = popf();")
-            elif op in (ucat.OP_SET_COLOR, ucat.OP_CLR_COLOR, ucat.OP_UCW, ucat.OP_MUSIC, ucat.OP_SET_PACK, ucat.OP_UWC_JMP, ucat.OP_UWC_CALL):
+            elif op in (ucat.OP_SET_COLOR, ucat.OP_CLR_COLOR, ucat.OP_MUSIC, ucat.OP_SET_PACK):
                 lines.append("    a = popf();")
             elif op == ucat.OP_KEY:
                 lines.append("    pushf(0.0f);")
@@ -4777,6 +7358,41 @@ def translate_to_c_aot(prog: ucat.UcatProgram) -> SiliconBuild:
     if len(code) in targets:
         lines.append(f"L_{len(code):04X}:;")
     lines.append("    return 0;")
+    if has_timers:
+        lines.append("aot_poll_timers:")
+        lines.append("    { uint32_t nw = aot_now_ms();")
+        lines.append("      for (aot_poll_ti = 0; aot_poll_ti < 8; aot_poll_ti++) {")
+        lines.append("          if (aot_timers[aot_poll_ti].active && (int32_t)(nw - aot_timers[aot_poll_ti].fire_ms) >= 0) {")
+        lines.append("              uint16_t tp = aot_timers[aot_poll_ti].tgt; uint8_t ic = aot_timers[aot_poll_ti].is_call;")
+        lines.append("              if (aot_timers[aot_poll_ti].repeat) aot_timers[aot_poll_ti].fire_ms = nw + aot_timers[aot_poll_ti].period_ms;")
+        lines.append("              else { aot_timers[aot_poll_ti].active = 0U; aot_timers[aot_poll_ti].repeat = 0U; if (aot_timers_active > 0) aot_timers_active--; }")
+        for tp, is_c in sorted(timer_targets.items()):
+            lines.append(f"              if (tp == 0x{tp:04X}U) {{")
+            if is_c:
+                call_id += 1
+                lines.append(f"                  if (ic) {{ ret_stack[ret_sp++] = (void*)(uintptr_t){call_id}; goto L_{tp:04X}; RET_{call_id}:; }}")
+                lines.append(f"                  else {{ ret_sp = 0U; goto L_{tp:04X}; }}")
+            else:
+                lines.append(f"                  (void)ic; ret_sp = 0U; goto L_{tp:04X};")
+            lines.append("              }")
+        lines.append("          }")
+        lines.append("      }")
+        lines.append("    }")
+        for pi in range(1, poll_id + 1):
+            lines.append(f"    if (aot_poll_ret == {pi}) goto POLL_RET_{pi};")
+        lines.append("    return 0;")
+    if has_try:
+        lines.append("aot_trap:")
+        lines.append("    if (aot_try_depth <= 0) return aot_err_code ? aot_err_code : 1;")
+        lines.append("    aot_try_depth--;")
+        lines.append("    sp_top = aot_try_sp[aot_try_depth];")
+        lines.append("    ret_sp = (uint32_t)aot_try_rsp[aot_try_depth];")
+        lines.append("    pushf((float)aot_err_code);")
+        lines.append("    { uint16_t cp = aot_try_pc[aot_try_depth];")
+        for ct in sorted(catch_targets):
+            lines.append(f"      if (cp == 0x{ct:04X}U) goto L_{ct:04X};")
+        lines.append("    }")
+        lines.append("    return 1;")
     if has_calls:
         lines.append("dispatch_ret:")
         lines.append("    if (ret_sp > 0U) {")
@@ -5042,7 +7658,146 @@ def run_self_tests() -> int:
             finally:
                 d_runner.close()
 
-    # 4. eZ80 & C-AOT & x64-asm listing checks
+    # 4. v7 Standalone PE64 + JIT + Non-blocking UWC Timer + eZ80 + C-AOT checks
+    if sys.platform == "win32" and struct.calcsize("P") == 8:
+        # 4a) Non-blocking UWC + Studio "ESP32 Hardware & UWC Timer" verification
+        uwc_src = (
+            "Z = V(0) X = V(0)\n"
+            "UWC(25) E J(hb)\n"
+            "(( X = X W V(1) U (Z Bt V(0)) If( #halt ) ))\n"
+            "@hb\n"
+            "    Z = Z W V(10) W X\n"
+            "@end\n"
+        )
+        uwc_r = NativeSiliconRunner(ucat.compile_ucat(uwc_src), no_sleep=False)
+        try:
+            st_u = uwc_r.run(yield_on_frame=False)
+            assert st_u == "OK", st_u
+            assert uwc_r.regs[1] >= 1.0 and uwc_r.regs[3] >= 11.0, uwc_r.regs
+        finally:
+            uwc_r.close()
+
+        # Verify Studio's exact ESP32/UWC template yields frames cleanly without blocking!
+        try:
+            import ucat_studio as stmod
+            hw_tpl = stmod.TEMPLATES.get("ESP32 Hardware & UWC Timer")
+            if hw_tpl:
+                hw_r = NativeSiliconRunner(ucat.compile_ucat(hw_tpl), no_sleep=True)
+                try:
+                    t_hw = time.monotonic()
+                    for _ in range(5):
+                        assert hw_r.run(yield_on_frame=True) == "FRAME"
+                    dt_hw = time.monotonic() - t_hw
+                    assert dt_hw < 0.8, f"UWC template blocked {dt_hw:.2f}s!"
+                    assert abs(hw_r.regs[1] - 2.0) < 1e-4
+                    assert "HARDWARE TEST RUNNING" in hw_r.host.logs
+                    hw_r.trigger_irq(0)
+                    assert hw_r.run(yield_on_frame=True) == "FRAME"
+                    assert abs(hw_r.regs[0] - 1.0) < 1e-4
+                    assert any("IRQ0" in l for l in hw_r.host.logs), hw_r.host.logs
+                finally:
+                    hw_r.close()
+        except ImportError:
+            pass
+        print("  [PASS] Zero-VM Native x64 Non-blocking UWC Timer & ESP32 template verified!")
+
+        # 4b) Full UCAT v7 PE64 standalone EXE + JIT + NativeSiliconRunner
+        v7_exe_src = (
+            "#ENUM(ST) { IDLE, RUN = 10, DONE }\n"
+            "#STRUCT(Hero) { x, y, hp }\n"
+            "#ARY(party) X=V(3) as Hero\n"
+            "#ARY(nums)  X=V(5) Y=V(1)\n"
+            "#ARY(copy)  X=V(3) Y=V(1)\n"
+            "#ARY(pkt)   X=V(4) Y=V(1)\n"
+            "#STR(s0) = \"HI\"\n"
+            "#STR(s1)\n"
+            "#STR(jraw) = \"{\\\"val\\\":321,\\\"nm\\\":\\\"UCAT\\\"}\"\n"
+            "#STR(jnm)\n"
+            "@mix(a, b, c, d, e, f, g, h)\n"
+            "    #loc(i = V(9), j = V(10), sm, prod)\n"
+            "    sm = a W b W c W d W e W f W g W h W i W j\n"
+            "    prod = sm M V(2)\n"
+            "    Ret(prod)\n"
+            "@end\n"
+            "@tck\n"
+            "    Z = Z W V(100)\n"
+            "    #stoptimer(tck)\n"
+            "@end\n"
+            "N = J(mix(V(1), V(2), V(3), V(4), V(5), V(6), V(7), V(8)))\n"
+            "party[1].x = V(7) party[1].hp = ST.RUN\n"
+            "FILL(nums, V(8)) nums[0] = V(5) nums[1] = V(2) SORT(nums) COPY(copy, nums, V(3))\n"
+            "X = FIND(copy, V(5)) W LENGTH(nums)\n"
+            "Z = (V(6) AND V(3)) W (V(5) XOR V(3)) W (V(1) SHL V(2)) W NOT(V(0))\n"
+            "For(Y, V(0), V(5))(\n"
+            "    (Y E V(2)) If( Cnt )\n"
+            "    (Y E V(4)) If( Brk )\n"
+            "    Z = Z W V(1)\n"
+            ")\n"
+            "Swt(party[1].hp)(\n"
+            "    Cas(ST.RUN)( Z = Z W RND(Pw(V(2), V(3))) )\n"
+            "    Def( Z = Z W V(999) )\n"
+            ")\n"
+            "If(ST.DONE E V(99))( Z = Z W V(1) ) Elf(ST.DONE E V(11))( Z = Z W CLP(MAX(V(4), V(9)), V(0), V(10)) ) Els( Z = Z W V(0) )\n"
+            "TRY( X = X W (V(5) R V(0)) ) CATCH(Y)( Z = Z W Y )\n"
+            "STRCAT(s0, \"7\")\n"
+            "FMT(s1, \"{s0}-{Z}\")\n"
+            "#pack16(pkt, V(0), V(500))\n"
+            "Z = Z W #unpack16(pkt, V(0))\n"
+            "X = #json(jraw, \"val\", jnm)\n"
+            "#json(jraw, \"nm\", jnm)\n"
+            "#every(15, tck)\n"
+            "UCW(45)\n"
+            "#screen E(N)\n"
+            "#screen E(s1)\n"
+            "#screen E(jnm)\n"
+            "#screen E(Z)\n"
+            "#halt\n"
+        )
+        # Verify JIT first (fast)
+        res_v7_jit = run_x64_jit(ucat.compile_ucat(v7_exe_src), no_sleep=False)
+        assert abs(res_v7_jit["regs"]["N"] - 110.0) < 1e-4, res_v7_jit
+        assert abs(res_v7_jit["regs"]["X"] - 321.0) < 1e-4, res_v7_jit
+        assert res_v7_jit["logs"][:3] == ["110", "HI7-53", "UCAT"], res_v7_jit["logs"]
+        assert abs(float(res_v7_jit["logs"][3]) - 653.0) < 1e-4, res_v7_jit["logs"]
+        print(f"  [PASS] x64-jit UCAT v7 (12 locals + TRY/CATCH + x87 math + FMT + JSON + #every) ({res_v7_jit['code_bytes']}B)")
+
+        # Verify Standalone PE64 EXE!
+        v7_pe_build = compile_to_silicon(v7_exe_src, target="x64-exe", subsystem=3)
+        with tempfile.TemporaryDirectory() as td7:
+            v7_exe = os.path.join(td7, "v7_silicon.exe")
+            with open(v7_exe, "wb") as f:
+                f.write(v7_pe_build.output_bytes)
+            proc_v7 = subprocess.run([v7_exe], capture_output=True, text=True, timeout=15)
+            assert proc_v7.returncode == 0, (proc_v7.returncode, proc_v7.stderr)
+            v7_out = [ln.strip() for ln in proc_v7.stdout.strip().splitlines() if ln.strip()]
+            assert v7_out == ["110", "HI7-53", "UCAT", "653"], v7_out
+        print(f"  [PASS] standalone UCAT v7 PE64 .exe executed natively! ({len(v7_pe_build.output_bytes)} bytes, zero VM)")
+
+        # Verify PE64 hardware x87 math (Pw/As/Ac/At/At2/Ln/Lg/Ex/RND/CEL/SGN/LRP), Win32 files & #clock
+        with tempfile.TemporaryDirectory() as td7f:
+            fp7 = os.path.join(td7f, "pe7.txt").replace("\\", "/")
+            math_pe_src = (
+                f"#STR(w)=\"OK7\"\n#STR(r)\n"
+                f"N = RND(-V(2.6)) W CEL(V(2.1)) W SGN(-V(9)) W LRP(V(10), V(20), V(0.5))\n"  # -3 + 3 - 1 + 15 = 14
+                f"X = RND(Pw(-V(2), V(3)) W Ln(Ex(V(2))) W Lg(V(1000)) W (As(V(1)) W Ac(-V(1)) W At(V(1)) W At2(V(1), -V(1))) M V(0) W #clock(0))\n"
+                f"#fopen(0, \"{fp7}\", \"w\")\n#fwrite(0, w, V(3))\n#fclose(0)\n"
+                f"Y = #fexists(\"{fp7}\")\n"
+                f"#fopen(0, \"{fp7}\", \"r\")\n#fread(0, r, V(3))\n#fclose(0)\n"
+                f"#fdelete(\"{fp7}\")\n"
+                f"Z = #fexists(\"{fp7}\")\n"
+                f"#screen E(N)\n#screen E(r)\n#screen E(Y)\n#screen E(Z)\n#halt\n"
+            )
+            mpe_b = compile_to_silicon(math_pe_src, target="x64-exe", subsystem=3)
+            mpe_p = os.path.join(td7f, "mpe7.exe")
+            with open(mpe_p, "wb") as f:
+                f.write(mpe_b.output_bytes)
+            p_mpe = subprocess.run([mpe_p], capture_output=True, text=True, timeout=15)
+            assert p_mpe.returncode == 0, (p_mpe.returncode, p_mpe.stderr)
+            mout = [ln.strip() for ln in p_mpe.stdout.strip().splitlines() if ln.strip()]
+            assert mout == ["14", "OK7", "1", "0"], mout
+        print("  [PASS] standalone UCAT v7 PE64 hardware x87 math + Win32 File I/O + #clock verified!")
+
+    # 5. eZ80 & C-AOT & x64-asm listing checks
     dis = compile_to_silicon(math_src, target="x64-asm").format_disassembly()
     assert "x87 fsin" in dis and "XMM12" in dis
     ez = translate_to_ez80(prog_math).source_text
@@ -5052,14 +7807,27 @@ def run_self_tests() -> int:
     assert "float reg_n" in caot and "ary_pool" in caot and "switch (" not in caot
     v6_aot = translate_to_c_aot(ucat.compile_ucat("#DATA(t){1,2,3}\n#fixed(1)\nZ = I(V(3.8))\nJ(fn(V(4)))\n#halt\n@fn(a)\n  N = a W t[2]\n@end\n")).source_text
     assert "local_frames" in v6_aot and "ary_pool[2] = 3" in v6_aot and "switch (" not in v6_aot
+    v7_aot_prog = ucat.compile_ucat(
+        "#ENUM(EM){ST_A,ST_B=5}\n#STRUCT(Pt){x,y}\n#ARY(pts) X=V(2) as Pt\n#STR(s)=\"ok\"\n"
+        "@fn(a,b,c,d,e,f,g,h)\n  #loc(i=V(9))\n  Ret(a W i)\n@end\n"
+        "@hb\n  Z=Z W V(1)\n  #stoptimer(hb)\n@end\n"
+        "X=J(fn(V(1),V(0),V(0),V(0),V(0),V(0),V(0),V(0)))\n"
+        "For(Y,V(0),V(3))( Z=Z W Y )\n"
+        "TRY( #throw(7) ) CATCH(N)( Z=Z W N )\n"
+        "UWC(5) E J(hb)\n"
+        "X=Pw(V(2),V(3)) W At2(V(1),V(1)) W CLP(V(5),V(0),V(3))\n"
+        "#halt\n"
+    )
+    v7_aot = translate_to_c_aot(v7_aot_prog).source_text
+    assert "32 * 12" in v7_aot and "powf" in v7_aot and "aot_arm_timer" in v7_aot and "aot_trap:" in v7_aot
     v6_ez = translate_to_ez80(ucat.compile_ucat("#DATA(t){1,2}\nX=t[1]\n#halt\n")).source_text
     assert "ucat_ary_t:" in v6_ez and "dd " in v6_ez
-    for chk_c in (caot, translate_to_c_aot(snake_build.program).source_text if os.path.exists(snake_path) else caot):
+    for chk_c in (caot, v7_aot, translate_to_c_aot(snake_build.program).source_text if os.path.exists(snake_path) else caot):
         used_lbls = set(_re.findall(r"goto (L_[0-9A-F]+);", chk_c))
         def_lbls = set(_re.findall(r"^(L_[0-9A-F]+):;", chk_c, _re.MULTILINE))
         missing = used_lbls - def_lbls
         assert not missing, f"Undefined C-AOT labels: {missing}"
-    print("  [PASS] x64-asm disassembly, TI-83 eZ80 ADL assembly, and Zero-VM C-AOT translation")
+    print("  [PASS] x64-asm disassembly, TI-83 eZ80 ADL assembly, and Zero-VM v7 C-AOT translation")
     print("ALL SILICON SELF-TESTS PASSED!")
     return 0
 

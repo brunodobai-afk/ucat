@@ -37,7 +37,7 @@ import webbrowser
 import ucat_tester as ucat
 import ucat_silicon
 
-STUDIO_VERSION = "v1.4.0"
+STUDIO_VERSION = "v1.5.0"
 GITHUB_RELEASES_API = "https://api.github.com/repos/brunodobai-afk/ucat/releases/latest"
 GITHUB_RELEASES_WEB = "https://github.com/brunodobai-afk/ucat/releases"
 
@@ -138,53 +138,57 @@ TEMPLATES: Dict[str, str] = {
     ),
 }
 
-QUICK_REF_TEXT = """UCAT LANGUAGE COMPLETE REFERENCE (v6) — developed by deepdev
+QUICK_REF_TEXT = """UCAT LANGUAGE COMPLETE REFERENCE (v7) — developed by deepdev
 ========================================================================
 
-1. REGISTERS, ARRAYS, #DATA TABLES & ALIASES
+1. REGISTERS, ARRAYS, #DATA TABLES, STRUCTS, ENUMS & LOCALS (v7)
   N, X, Y, Z               4 fast CPU-register scalar variables (stored in registers)
   V(12.5) / -V(4) / 10     Numeric literals (32-bit float or Q16.16/int in #fixed mode)
   #ARY(name) X=V(w) Y=V(h) Allocate static 1D/2D array (access name[i] or name[x, y])
   #DATA(tbl) [X=w Y=h] { } Static compile-time ROM table (0 init bytecode instructions!)
+  #STRUCT(T) { a, b, c }   Named struct fields (#ARY(objs) X=V(8) as T -> objs[i].a)
+  #ENUM(E) { A, B = 10 }   Named integer constants (use A or E.A anywhere)
+  #loc(a, b)               Function-local scratch variables (up to 12 params+locals)
   #De(alias, expr)         Compile-time macro alias (0 bytes runtime RAM)
-  CRA                      Clear All: resets N,X,Y,Z = 0 & clears graphics buffers
-  #cls                     Clear graphics buffer & #w cursor ONLY (preserves N,X,Y,Z!)
-  CR(name) / CR(J_name)    Wipe function block from bytecode RAM (OP_CLEARED + OP_NOP)
+  CRA / #cls / CR(name)    Clear All / Clear display only / Wipe function block
   _comment text_           Comment between underscores (no '_' inside comment text)
 
-2. MATH, FIXED-POINT (v6), RANDOM & TIME
+2. MATH, BITWISE & EXTENDED MATH (v7)
   W / A / M / R / Mo       Add (+) / Subtract (-) / Multiply (*) / Divide (/) / Modulo (%)
   R(x) / Sq(x) / I(x)      Square root (negative domain guarded) / Truncate to integer
-  Si(x) Co(x) Ta(x)        Sine, Cosine, Tangent (radians)
-  Fl(x) Ab(x) -x           Floor, Absolute value, Unary negation
-  #fixed(on/off)           Switch integer/Q16.16 fast math mode (1=on, 0=off)
-  #qmul(a,b) / #qdiv(a,b)  Q16.16 fixed-point multiply / divide
-  #imul(a,b) / #idiv(a,b)  Fast exact 32-bit integer multiply / divide
-  #rand(max)               Random int 0..max-1 (or 0.0..1.0 float if max=0)
-  #time                    Elapsed VM milliseconds
+  Si Co Ta / As Ac At At2  Trig & Inverse Trig (radians; At2(y, x) 2-arg arctan)
+  Pw(b,e) Ln(x) Lg(x) Ex   Power / Natural log / Base-10 log / e^x
+  Fl RND CEL Ab SGN        Floor, Round, Ceil, Abs, Sign (-1/0/+1)
+  MIN(a,b) MAX CLP LRP     Min, Max, Clamp(x,lo,hi), Lerp(a,b,t)
+  AND OR NOR XOR SHL SHR BNT NOT   32-bit bitwise ops + logical NOT(x)
+  #fixed / #qmul / #qdiv / #imul / #idiv   Fixed-point Q16.16 & fast int ops
+  #rand(max) / #time / #dt Random number / Elapsed ms / Frame delta ms
 
-3. LOGIC, SUBROUTINE FRAMES (v6) & CONTROL FLOW
-  E / Ne / St / Bt         Equal (==) / Not Equal (!=) / Smaller (<) / Bigger (>)
-  An / Or                  Logical AND / Logical OR
-  (cond) If( ... )         Conditional block (or E(...) / If J(lbl) / E J(lbl))
-  @fn(a, b) ... @end       Parameterized subroutine + local stack frame (up to 8 args!)
-  J(fn(x, y)) / J(label)   Call @fn(a,b) with frame args or jump to @label
-  (( ... ))                Main infinite loop scope · #halt stops program cleanly
+3. CONTROL FLOW, FUNCTIONS, ARRAYS & PREPROCESSOR (v7)
+  E / Ne / St / Bt / An / Or   Comparisons & logical operators
+  If(...) Elf(...) Els(...)    If / Elif / Else blocks (also Else / Elif)
+  For(v, start, end[, st])(..) Counted loop (supports Brk / Cnt)
+  RUL(cond)(...)               Repeat-Until loop (runs body until cond != 0)
+  Swt(e)( Cas(v)(...) Def(...)) Switch/Case/Default dispatch (Brk supported)
+  @fn(a, b) ... Ret(v) @end    Subroutine (up to 8 args; J(fn(1,2)) usable in exprs)
+  FILL(a,v) COPY(d,s,n) LENGTH(a) FIND(a,v) SORT(a)   Fast array utilities
+  TRY(...) CATCH(Z)(...) / #throw(code)               Structured error handling
+  (( ... )) / #halt            Main infinite loop scope / clean stop
+  #define / #undef / #if / #ifdef / #ifndef / #elif / #else / #endif   Preprocessor
 
-4. FULL KEYBOARD, MOUSE, INTERRUPTS & HARDWARE COMM (v6)
+4. TIMERS, STORAGE, STRINGS, NETWORK & HARDWARE COMM (v7)
   UCW(ms) / #wait(ms)      Sleep ms (services timers & IRQs in <=10ms slices)
-  UWC(ms) E J(name)        Schedule non-blocking timed jump or call
-  IUC(Key)                 1 if pressed: Up Down Left Right Enter Space Esc Back Del Ins
-                           Home End PgUp PgDn Tab Shift Ctrl Alt Caps F1..F12 2nd Alpha
-                           Mode Clear Click RClick Any Plus Minus Comma Period A..Z 0..9
-  #mousex / #mousey        Logical pointer X/Y coordinates inside screen canvas
-  #lastkey                 Key code of most recently pressed keyboard/mouse input
+  UWC(ms) E J(name)        Non-blocking one-shot timer (returns immediately!)
+  #every(ms, fn) / #stoptimer(fn)   Repeating interval timer start / stop
+  #STR(s) [= "txt{X}"]     Declare string (16x128B) + STRCAT STRLEN SUBSTR STRFIND STRCMP
+                           CHR ORD TOSTR TONUM FMT INPUT(s[, prompt]) + {expr} interpolation
+  #fopen #fread #fwrite #fclose #fexists #fdelete     File & "appvar:name" I/O
+  #pack8 #pack16 #pack32 / #unpack8 #unpack16 #unpack32   Binary integer packing
+  #tcp / #http / #json / #net / #ser / O(#cmd)        Sockets, HTTP, JSON & HAL bridge
+  IUC(Key) / #mousex / #mousey / #lastkey / #clock / #argc / #argv   Input & clock
   #IUCAT0 / #IUCAT1        Hardware interrupt handlers (#IUCAT0 J(fn) or inline @end)
-  #net(op,ary,n,ch)        UDP/WLAN socket I/O (op 0=bind, 1=send, 2=recv, 3=close)
-  #ser(op,ary,n,ch)        UART/Serial buffer I/O into #ARY slice
-  O(#cmd)                  Hardware HAL bridge (#wlan #gpio #i2c #spi #uart #adc #pwm #ble #mus)
 
-5. SCREEN, 2D TILEMAP/SPRITES (v6), TRUE RGB & MML MUSIC
+5. SCREEN, 2D TILEMAP/SPRITES, TRUE RGB & MML MUSIC
   #screen E(text or var)   Print to BOTH TI-83 & PC console outputs
   #screenti83 E(text/var)  Print EXCLUSIVELY to the TI-83 CE screen
   #screenpc E(text/var)    Print EXCLUSIVELY to the PC screen
@@ -246,6 +250,19 @@ ALL_DIRECTIVE_SUGGESTIONS: List[Tuple[str, str, int, str]] = [
     ("#net(...)", "#net(1, pkt, 4, 17777)", 0, "UDP/WLAN packet buffer I/O (0=bind,1=send,2=recv)"),
     ("#ser(...)", "#ser(1, pkt, 4, 0)", 0, "UART/Serial packet buffer I/O"),
     ("#De(...)", "#De(name, arr[0])", 0, "Compile-time macro alias"),
+    ("#STR(...)", '#STR(msg) = "hello {X}"', 1, "Declare string variable with optional {expr} formatting"),
+    ("#STRUCT(...)", "#STRUCT(Obj) { x, y, hp }", 0, "Declare structured record fields (use with #ARY ... as Obj)"),
+    ("#ENUM(...)", "#ENUM(State) { IDLE, RUN = 10 }", 0, "Declare named constant enumeration"),
+    ("#loc(...)", "#loc(tmp, acc)", 0, "Declare local scratch variable(s) inside @func"),
+    ("#every(...)", "#every(1000, tick)", 0, "Start repeating non-blocking millisecond timer"),
+    ("#stoptimer(...)", "#stoptimer(tick)", 0, "Stop repeating millisecond timer"),
+    ("#dt", "#dt", 0, "Milliseconds elapsed since previous frame flush (U)"),
+    ("#fopen(...)", '#fopen(0, "appvar:save", "w")', 0, "Open file or TI AppVar stream (handles 0..3)"),
+    ("#pack16(...)", "#pack16(buf, 0, X)", 0, "Pack 16-bit integer into array element"),
+    ("#json(...)", '#json(src, "key", dst)', 0, "Extract field value from JSON string"),
+    ("#http(...)", '#http(0, "http://...", res)', 0, "HTTP GET/POST into string var"),
+    ("#throw(...)", "#throw(1)", 0, "Raise structured exception caught by TRY/CATCH"),
+    ("#clock(n)", "#clock(0)", 0, "Read clock part (0=Yr..5=Sec, 6=EpochLo)"),
     ("#IUCAT0", "#IUCAT0\n    \n@end", 5, "Hardware interrupt vector 0"),
     ("#IUCAT1", "#IUCAT1\n    \n@end", 5, "Hardware interrupt vector 1"),
     ("#halt", "#halt", 0, "Stop program execution cleanly"),
@@ -341,13 +358,24 @@ def compute_autofix(src: str, err: Optional[ucat.UcatError]) -> Optional[Tuple[s
 
     # Check common typos on the offending line
     fixed_ln = ln
+    # 0. `UWC(ms) J(...)` missing `E` or `F`
+    m_uwc = re.sub(r"\bUWC\(([^()]*)\)\s+(?=J\()", r"UWC(\1) E ", fixed_ln)
+    if m_uwc != fixed_ln:
+        return ("Insert 'E' in UWC(ms) E J(label)", chr(10).join(lines[:idx] + [m_uwc] + lines[idx + 1:]))
     # 1. `#screen(...)` / `#screenti83(...)` / `#screenpc(...)` missing `E`
     m_scr = re.sub(r"(?<!\w)#(screen|screenti83|screenpc)\s*\(", r"#\1 E(", fixed_ln)
     if m_scr != fixed_ln:
         return ("Insert missing 'E' in #screen E(...)", "\n".join(lines[:idx] + [m_scr] + lines[idx + 1:]))
 
     # 2. Python-style `# comment` line -> `_comment_`
-    m_hash_c = re.match(r"^(\s*)#(?!ARY|De|screen|screenti83|screenpc|IUCAT0|IUCAT1|w\b|cls\b|rgb|color|rect|box|line|circle|disc|sfx|beep|tone|mus|rand|time|mousex|mousey|lastkey|halt|stop|wait)(.+)$", fixed_ln)
+    m_hash_c = re.match(
+        r"^(\s*)#(?!ARY|DATA|De|screen|screenti83|screenpc|IUCAT0|IUCAT1|w\b|cls\b|rgb|color|rect|box|line|circle|disc|"
+        r"tilemap|sprite2d|mml|net|ser|sfx|beep|tone|mus|fixed|qmul|qdiv|imul|idiv|rand|time|mousex|mousey|lastkey|"
+        r"halt|stop|wait|STR\b|STRUCT\b|ENUM\b|loc\b|define\b|undef\b|ifdef\b|ifndef\b|if\b|elif\b|else\b|endif\b|"
+        r"fopen\b|fread\b|fwrite\b|fclose\b|fexists\b|fdelete\b|pack8\b|pack16\b|pack32\b|unpack8\b|unpack16\b|"
+        r"unpack32\b|tcp\b|http\b|json\b|throw\b|every\b|stoptimer\b|dt\b|clock\b|argc\b|argv\b)(.+)$",
+        fixed_ln,
+    )
     if m_hash_c:
         rep_c = f"{m_hash_c.group(1)}_ {m_hash_c.group(2).strip().replace('_', '-')} _"
         return ("Convert '#' comment to UCAT _comment_", "\n".join(lines[:idx] + [rep_c] + lines[idx + 1:]))
@@ -364,8 +392,11 @@ def compute_autofix(src: str, err: Optional[ucat.UcatError]) -> Optional[Tuple[s
     kw_pairs = [
         (r"\bdsp\b", "DSP"), (r"\buh\b", "UH"), (r"\buv\b", "UV"),
         (r"\bcra\b", "CRA"), (r"\bucw\b", "UCW"), (r"\buwc\b", "UWC"),
-        (r"\biuc\b", "IUC"), (r"\bif\b", "If"), (r"\bj\(", "J("),
-        (r"\bo\(", "O("), (r"\bv\(", "V("), (r"\bu\b", "U"),
+        (r"\biuc\b", "IUC"), (r"\bif\(", "If("), (r"\belf\(", "Elf("),
+        (r"\bels\(", "Els("), (r"\bfor\(", "For("), (r"\brul\(", "RUL("),
+        (r"\bswt\(", "Swt("), (r"\bret\(", "Ret("), (r"\btry\(", "TRY("),
+        (r"\bcatch\(", "CATCH("), (r"\bbrk\b", "Brk"), (r"\bcnt\b", "Cnt"),
+        (r"\bj\(", "J("), (r"\bo\(", "O("), (r"\bv\(", "V("), (r"\bu\b", "U"),
     ]
     fixed_kw = fixed_ln
     for pat, rep in kw_pairs:
@@ -405,6 +436,17 @@ def resolve_tk_key_id(ev, tk_keymap: Dict[str, int]) -> Optional[int]:
     if ch and len(ch) == 1 and 33 <= ord(ch) <= 126:
         return ord(ch.upper())
     return None
+
+
+def make_tk_input_prompt(root):
+    """Create a Tkinter modal string-input callback for UCAT INPUT() statements."""
+    from tkinter import simpledialog
+
+    def _prompt(prompt_text: str) -> str:
+        res = simpledialog.askstring("UCAT INPUT", prompt_text or "Enter value:", parent=root)
+        return "" if res is None else str(res)
+
+    return _prompt
 
 
 def open_update_dialog(root, app_label: str, asset_name: str, filedialog_mod=None) -> None:
@@ -818,10 +860,18 @@ def verify_ucat_program(source: str) -> VerificationReport:
         ucat.OP_ARY_STORE2D, ucat.OP_CR_BLOCK, ucat.OP_PRINT_VAR, ucat.OP_KEY,
         ucat.OP_SCREEN_TARGET, ucat.OP_WPRINT_VAL, ucat.OP_CIRCLE, ucat.OP_SOUND, ucat.OP_INPUT_VAL,
         ucat.OP_ENTER_ARGS, ucat.OP_LOAD_LOCAL, ucat.OP_STORE_LOCAL, ucat.OP_SPRITE2D,
+        ucat.OP_BITWISE, ucat.OP_MATH_EXT,
     }
     THREE_BYTE_OPS = {
         ucat.OP_PRINT_STR, ucat.OP_UWC_JMP, ucat.OP_UWC_CALL, ucat.OP_JMP,
         ucat.OP_JZ, ucat.OP_CALL, ucat.OP_RAYCAST, ucat.OP_TILEMAP, ucat.OP_COMM_BUF, ucat.OP_MML,
+        ucat.OP_TRY_BEGIN,
+    }
+    FOUR_BYTE_OPS = {
+        ucat.OP_WPRINT_STR, ucat.OP_SYSCALL, ucat.OP_STR_OP, ucat.OP_ARY_UTIL, ucat.OP_SYS_IO,
+    }
+    FIVE_BYTE_OPS = {
+        ucat.OP_PUSH_F32, ucat.OP_STR_LIT, ucat.OP_FMT,
     }
 
     while pc < n:
@@ -836,14 +886,18 @@ def verify_ucat_program(source: str) -> VerificationReport:
             has_draw_cmd = True
             if op in (ucat.OP_SET_PACK, ucat.OP_SCARE):
                 uses_pc_pack = True
-        elif op == ucat.OP_WPRINT_STR:
-            has_draw_cmd = True
-            pc += 4
-            continue
-        elif op == ucat.OP_PUSH_F32:
+        elif op in FIVE_BYTE_OPS:
+            if op == ucat.OP_FMT and pc + 1 < n and code[pc + 1] == 5:
+                has_draw_cmd = True
             pc += 5
             continue
-        elif op == ucat.OP_SYSCALL:
+        elif op in FOUR_BYTE_OPS:
+            if op == ucat.OP_WPRINT_STR or (op == ucat.OP_STR_OP and pc + 1 < n and code[pc + 1] == 11):
+                has_draw_cmd = True
+            if op == ucat.OP_SYS_IO and pc + 2 < n and code[pc + 1] == 11:
+                lid = code[pc + 2]
+                if lid < len(prog.labels):
+                    called_or_jumped_pcs.add(prog.labels[lid].start_pc)
             pc += 4
             continue
         elif op in TWO_BYTE_OPS:
@@ -859,7 +913,7 @@ def verify_ucat_program(source: str) -> VerificationReport:
             if op == ucat.OP_TILEMAP:
                 has_draw_cmd = True
                 has_color_ppu = True
-            if op in (ucat.OP_JMP, ucat.OP_UWC_JMP, ucat.OP_UWC_CALL, ucat.OP_CALL) and pc + 2 < n:
+            if op in (ucat.OP_JMP, ucat.OP_UWC_JMP, ucat.OP_UWC_CALL, ucat.OP_CALL, ucat.OP_TRY_BEGIN) and pc + 2 < n:
                 tgt = int.from_bytes(code[pc + 1:pc + 3], "little")
                 called_or_jumped_pcs.add(tgt)
                 if op == ucat.OP_JMP and tgt < pc:
@@ -1055,8 +1109,19 @@ def export_precompiled_header(prog: ucat.UcatProgram, prefix: str = "ucat_app") 
 class UcatStudioApp:
     """Full-featured UCAT Editor, Verifier, Simulator & Debugger (developed by deepdev)."""
 
+    SYNTAX_DIR = (
+        r"#(?:ARY|DATA|De|STR|STRUCT|ENUM|loc|define|undef|ifdef|ifndef|elif|else|endif|if|"
+        r"screenti83|screenpc|screen|IUCAT0|IUCAT1|w|cls|rgb|color|rect|box|line|circle|disc|"
+        r"tilemap|sprite2d|mml|net|ser|sfx|beep|tone|mus|fixed|qmul|qdiv|imul|idiv|rand|time|"
+        r"mousex|mousey|lastkey|halt|stop|wait|pack8|pack16|pack32|pack|unpack8|unpack16|"
+        r"unpack32|fog|scare|fopen|fread|fwrite|fclose|fexists|fdelete|tcp|http|json|throw|"
+        r"every|stoptimer|dt|clock|argc|argv)\b"
+    )
     SYNTAX_KW = (
-        r"\b(?:CRA|CR|DSP|UH|UV|UCW|UWC|IUC|Mo|Si|Co|Ta|Sq|Fl|Ab|Ne|St|Bt|An|Or|If|"
+        r"\b(?:CRA|CR|DSP|UH|UV|UCW|UWC|IUC|Mo|Si|Co|Ta|Sq|Fl|Ab|Ne|St|Bt|An|Or|If|Else|Elif|"
+        r"Els|Elf|RUL|For|Brk|Cnt|Swt|Cas|Def|Ret|AND|OR|NOR|XOR|SHL|SHR|BNT|NOT|Pw|As|Ac|"
+        r"At2|At|Ln|Lg|Ex|RND|CEL|SGN|MIN|MAX|CLP|LRP|STRCAT|STRLEN|SUBSTR|STRFIND|STRCMP|"
+        r"CHR|ORD|TOSTR|TONUM|FMT|INPUT|FILL|COPY|LENGTH|FIND|SORT|TRY|CATCH|as|"
         r"Cf|Cl|Bg|Rc|Sp|Bl|I|V|W|A|M|R|E|U|J|O)\b"
     )
 
@@ -1178,6 +1243,7 @@ class UcatStudioApp:
         doom_p = os.path.join(EXAMPLES_DIR, "doom_ti83ce.ucat")
         spooky_p = os.path.join(EXAMPLES_DIR, "spooky_mansion.ucat")
         plat_p = os.path.join(EXAMPLES_DIR, "platformer_v6.ucat")
+        v7_p = os.path.join(EXAMPLES_DIR, "v7_showcase.ucat")
         if os.path.exists(snake_p):
             m_ex.add_command(label="TI-83 CE Snake (128x64)", command=lambda: self.load_file(snake_p))
         if os.path.exists(doom_p):
@@ -1186,6 +1252,8 @@ class UcatStudioApp:
             m_ex.add_command(label="Spooky's Jump Scare Mansion (True-RGB)", command=lambda: self.load_file(spooky_p))
         if os.path.exists(plat_p):
             m_ex.add_command(label="Pixel Cat 2D Platformer (v6 Tilemap + MML)", command=lambda: self.load_file(plat_p))
+        if os.path.exists(v7_p):
+            m_ex.add_command(label="UCAT v7 Showcase (Timers, Structs, FMT, TRY)", command=lambda: self.load_file(v7_p))
         mb.add_cascade(label="Examples", menu=m_ex)
 
         m_run = tk.Menu(mb, tearoff=0, bg="#080b10", fg="#c9d1d9", activebackground="#141b26", activeforeground="#ffffff")
@@ -1897,7 +1965,7 @@ class UcatStudioApp:
 
         rules = [
             ("syn_loop", r"\(\(|\)\)"),
-            ("syn_dir", r"#(?:ARY|DATA|De|screenti83|screenpc|screen|IUCAT0|IUCAT1|w|cls|rgb|color|rect|box|line|circle|disc|tilemap|sprite2d|mml|net|ser|sfx|beep|tone|mus|fixed|qmul|qdiv|imul|idiv|rand|time|mousex|mousey|lastkey|halt|stop|wait|pack|fog|scare)\b"),
+            ("syn_dir", self.SYNTAX_DIR),
             ("syn_sys", r"#[A-Za-z_][A-Za-z0-9_]*"),
             ("syn_label", r"@(?:end|[A-Za-z][A-Za-z0-9_]*)\b"),
             ("syn_reg", r"\b[NXYZ]\b"),
@@ -2268,11 +2336,13 @@ class UcatStudioApp:
         self.prog = prog
         if ucat_silicon.is_native_silicon_supported():
             self.vm = ucat_silicon.NativeSiliconRunner(prog, no_sleep=True)
+            self.vm.host.input_prompt_fn = make_tk_input_prompt(self.root)
             self.status_var.set(
                 f"NATIVE x64 (0 VM, {self.vm.native_code_bytes} B) | Code: {len(prog.code)} B"
             )
         else:
             self.vm = ucat.UcatVM(prog)
+            self.vm.input_prompt_fn = make_tk_input_prompt(self.root)
         self.log_cursor = 0
         self.sys_cursor = 0
         self._reset_screen_preview()
@@ -2292,6 +2362,7 @@ class UcatStudioApp:
                 return
             self.prog = prog
             self.vm = ucat.UcatVM(prog)
+            self.vm.input_prompt_fn = make_tk_input_prompt(self.root)
             self.log_cursor = 0
             self.sys_cursor = 0
             self._reset_screen_preview()
@@ -2423,12 +2494,17 @@ def main() -> int:
 
     if args.smoke_test:
         import tkinter as tk
-        for fname in ("snake_ti83ce.ucat", "doom_ti83ce.ucat", "platformer_v6.ucat"):
+        plat_prog = None
+        for fname in ("snake_ti83ce.ucat", "doom_ti83ce.ucat", "platformer_v6.ucat", "v7_showcase.ucat"):
             fp = os.path.join(EXAMPLES_DIR, fname)
             with open(fp, "r", encoding="utf-8") as f:
                 rep = verify_ucat_program(f.read())
             assert rep.ok and rep.prog is not None, f"{fname} verify failed: {rep.error}"
-        plat_hdr = export_precompiled_header(rep.prog, prefix="plat_v6")
+            if fname == "platformer_v6.ucat":
+                plat_prog = rep.prog
+            if fname == "v7_showcase.ucat":
+                assert rep.stats.get("warnings", 0) == 0, f"v7_showcase warnings: {rep.findings}"
+        plat_hdr = export_precompiled_header(plat_prog, prefix="plat_v6")
         assert "init_data" in plat_hdr and "init_count" in plat_hdr
         assert os.path.exists(os.path.join(ASSETS_DIR, "ucat_logo.ico"))
         root = tk.Tk()
@@ -2484,6 +2560,23 @@ def main() -> int:
         assert pe_chk.output_bytes[:2] == b"MZ" and len(pe_chk.native_bytes) > 64
         v6_src = '#DATA(t) X=V(3) Y=V(1) { 10, 20, 30 }\n@add2(a, b)\nN = a W b\n@end\nJ(add2(t[1], V(5)))\n#screen E(N)\n#halt\n'
         assert verify_ucat_program(v6_src).ok
+        fix_uwc = compute_autofix(
+            "UWC(500) J(hb)" + chr(10) + "@hb" + chr(10) + "@end",
+            ucat.UcatError("UCAT_ERR_SYNTAX", 1, 10, "Expected 'E'"),
+        )
+        assert fix_uwc is not None and "UWC(500) E J(hb)" in fix_uwc[1], fix_uwc
+        # Verify non-blocking UWC timer template + v7_showcase execution in Studio UI
+        app.load_template("ESP32 Hardware & UWC Timer")
+        t0 = time.perf_counter()
+        app.compile_and_run()
+        app.stop_vm()
+        assert (time.perf_counter() - t0) < 0.8
+        assert "HARDWARE TEST RUNNING" in app._visible_logs_for(app.vm, "pc")
+        app.load_file(os.path.join(EXAMPLES_DIR, "v7_showcase.ucat"))
+        app.compile_and_run()
+        app.stop_vm()
+        v7_logs = chr(10).join(app._visible_logs_for(app.vm, "pc"))
+        assert "BOOT: UCAT v7 SILICON" in v7_logs, v7_logs
         root.update_idletasks()
         app.on_close()
         return 0

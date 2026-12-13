@@ -343,6 +343,106 @@ int main(void) {
         return 23;
     }
 
+    /* 8. UCAT v7 comprehensive test: control flow, 12 locals, bitwise/math, #STR/FMT/INPUT, structs/enums, #if, pack, JSON, AppVar, TRY/CATCH, timers */
+    const char *v7_src =
+        "#define C7_ON\n"
+        "#if TI83\n  N = V(999)\n#elif C7_ON\n"
+        "  #ENUM(ST8) { S_IDLE, S_RUN = 10, S_DONE }\n"
+        "#else\n  #ENUM(ST8) { S_IDLE = 99 }\n#endif\n"
+        "#STRUCT(Hero8) { x, y, hp }\n"
+        "#ARY(hlist) X=V(3) as Hero8\n"
+        "#ARY(nums)  X=V(5) Y=V(1)\n"
+        "#ARY(dst)   X=V(3) Y=V(1)\n"
+        "#ARY(pkt)   X=V(4) Y=V(1)\n"
+        "#STR(s0) = \"HI\"\n#STR(nm)\n#STR(resp)\n"
+        "#STR(jtxt) = \"{\\\"score\\\":777,\\\"tag\\\":\\\"PRO\\\"}\"\n"
+        "#STR(jout)\n#STR(out2)\n#STR(av)\n#STR(sreq) = \"GET /v7 HTTP/1.1\"\n"
+        "@mix8(a, b, c, d, e, f, g, h)\n"
+        "  #loc(i = V(9), j = V(10), sm)\n"
+        "  sm = a W b W c W d W e W f W g W h W i W j\n"
+        "  Ret(sm M V(2))\n"
+        "@end\n"
+        "@uwc8\n  Z = Z W V(1000)\n@end\n"
+        "@tck8\n  Z = Z W V(500)\n  #stoptimer(tck8)\n@end\n"
+        "N = J(mix8(V(1), V(2), V(3), V(4), V(5), V(6), V(7), V(8)))\n"
+        "hlist[1].x = V(7) hlist[1].hp = ST8.S_RUN\n"
+        "FILL(nums, V(8)) nums[0] = V(5) nums[1] = V(2) SORT(nums) COPY(dst, nums, V(3))\n"
+        "X = FIND(dst, V(5)) W (LENGTH(nums) M V(10))\n"
+        "Z = (V(6) AND V(3)) W (V(5) XOR V(3)) W (V(1) SHL V(2)) W NOT(V(0))\n"
+        "Z = Z W (V(4) OR V(1)) W BNT(V(0))\n"
+        "Z = Z W RND(Pw(-V(2), V(3)))\n"
+        "Z = Z W CEL(V(2.1)) W SGN(-V(5)) W MIN(V(9), V(4)) W CLP(V(15), V(0), V(10)) W LRP(V(0), V(10), V(0.5))\n"
+        "For(Y, V(0), V(5))(\n  (Y E V(2)) If( Cnt )\n  (Y E V(4)) If( Brk )\n  Z = Z W V(1)\n)\n"
+        "Y = V(0) RUL(Y E V(3))( Y = Y W V(1) )\n"
+        "Swt(S_DONE)( Cas(S_RUN)( X = V(10) ) Cas(V(11))( X = V(200) ) Def( X = V(99) ) )\n"
+        "If(S_IDLE E V(99))( Z = Z W V(1) ) Elf(S_RUN E V(10))( Z = Z W V(100) ) Els( Z = Z W V(0) )\n"
+        "TRY( X = X W (V(10) R V(0)) ) CATCH(Y)( Z = Z W Y )\n"
+        "TRY( #throw(7) ) CATCH(Y)( Z = Z W Y )\n"
+        "INPUT(nm, \"WHO?\") STRCAT(s0, \"7\") FMT(resp, \"{s0}-{nm} X={X}\")\n"
+        "#screen E(\"LOG {nm} {X}\")\n"
+        "#pack16(pkt, V(0), V(1234)) Z = Z W #unpack16(pkt, V(0))\n"
+        "X = #json(jtxt, \"score\", jout)\n"
+        "#json(jtxt, \"tag\", jout)\n"
+        "#fopen(0, \"appvar:c7\", \"w\") #fwrite(0, nm, V(3)) #fclose(0)\n"
+        "#fopen(0, \"appvar:c7\", \"r\") #fread(0, out2, V(3)) #fclose(0)\n"
+        "Y = #fexists(\"appvar:c7\")\n"
+        "#fdelete(\"appvar:c7\")\n"
+        "Y = Y A #fexists(\"appvar:c7\")\n"
+        "#http(2, sreq, s0)\n"
+        "#argv(1, av) Y = Y W #argc\n"
+        "UWC(10) E J(uwc8) #every(10, tck8) U UCW(30)\n"
+        "Y = Y W (#dt M V(0)) W (#clock(0) M V(0))\n"
+        "#halt\n";
+
+    if (ucat_compile(v7_src, &prog, &diag) != UCAT_OK) {
+        printf("v7 compile failed: %s at %u:%u\n", diag.message, diag.line, diag.col);
+        return 24;
+    }
+    memset(&ctx, 0, sizeof(ctx));
+    ucat_vm_init(&vm, &prog, &g_mock_hal, &ctx);
+    const char *c_args[] = { "ucat_c", "c_arg1" };
+    ucat_vm_set_args(&vm, 2, c_args);
+    ucat_vm_push_input(&vm, "ADA");
+    if (ucat_vm_run(&vm, 8000U) != UCAT_OK) {
+        printf("v7 runtime err=%d\n", (int)vm.last_err);
+        return 25;
+    }
+    if (vm.sp != 0U ||
+        fabsf((float)vm.regs[UCAT_REG_N] - 110.0f) > 1e-3f ||
+        fabsf((float)vm.regs[UCAT_REG_X] - 777.0f) > 1e-3f ||
+        fabsf((float)vm.regs[UCAT_REG_Y] - 3.0f) > 1e-3f ||
+        (float)vm.regs[UCAT_REG_Z] < 2893.5f ||
+        strcmp(vm.str_vars[0], "/v7") != 0 ||
+        strcmp(vm.str_vars[1], "ADA") != 0 ||
+        strcmp(vm.str_vars[2], "HI7-ADA X=200") != 0 ||
+        strcmp(vm.str_vars[4], "PRO") != 0 ||
+        strcmp(vm.str_vars[5], "ADA") != 0 ||
+        strcmp(vm.str_vars[6], "c_arg1") != 0 ||
+        strstr(ctx.out, "LOG ADA 200") == NULL ||
+        ctx.flushes != 1U) {
+        printf("v7 mismatch: sp=%u N=%g X=%g Y=%g Z=%g s0=%s nm=%s resp=%s jout=%s out2=%s av=%s\n",
+               (unsigned)vm.sp, (double)vm.regs[UCAT_REG_N], (double)vm.regs[UCAT_REG_X],
+               (double)vm.regs[UCAT_REG_Y], (double)vm.regs[UCAT_REG_Z],
+               vm.str_vars[0], vm.str_vars[1], vm.str_vars[2],
+               vm.str_vars[4], vm.str_vars[5], vm.str_vars[6]);
+        return 26;
+    }
+
+    const char *bad_v7_cases[] = {
+        "#if PC\nX = V(1)\n",
+        "TRY( X = V(1) )\n",
+        "Brk\n",
+        "#screen E(\"bad {foo bar}\")\n",
+        "#screen E(\"bad {unclosed\")\n"
+    };
+    size_t bi;
+    for (bi = 0; bi < sizeof(bad_v7_cases) / sizeof(bad_v7_cases[0]); bi++) {
+        if (ucat_compile(bad_v7_cases[bi], &prog, &diag) == UCAT_OK) {
+            printf("v7 negative case %u compiled unexpectedly\n", (unsigned)bi);
+            return 27;
+        }
+    }
+
     printf("All compile & structural checks passed!\n");
     return 0;
 }
