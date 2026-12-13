@@ -6828,6 +6828,18 @@ static ucat_num_t vm_exec_sys_io(
 #endif
                 return 0.0f;
             }
+            {
+                uint8_t fi;
+                uint8_t found = 0U;
+                for (fi = 0U; fi < UCAT_MAX_FILES; fi++) {
+                    if (vm->vfile_names[fi][0] != '\0' && strcmp(vm->vfile_names[fi], path) == 0) {
+                        vm->vfile_names[fi][0] = '\0';
+                        vm->vfile_len[fi] = 0U;
+                        found = 1U;
+                    }
+                }
+                if (found) return 1.0f;
+            }
 #ifndef UCAT_NO_STDIO
             return (remove(path) == 0) ? 1.0f : 0.0f;
 #else
