@@ -1207,6 +1207,7 @@ static ucat_err_t add_patch(ucat_parser_t *p, uint16_t patch_pc, uint8_t label_i
 
 /* Forward declarations for recursive-descent parser */
 static ucat_err_t parse_expr(ucat_parser_t *p, uint8_t stmt_top, uint16_t depth);
+static ucat_err_t parse_primary(ucat_parser_t *p, uint16_t depth);
 static ucat_err_t parse_statement(ucat_parser_t *p, uint16_t depth);
 
 static int is_stmt_tok_type(ucat_tok_type_t tt) {
@@ -6658,6 +6659,9 @@ static ucat_num_t vm_exec_math_ext(uint8_t sub, ucat_num_t *stack, unsigned int 
     }
 }
 
+static ucat_num_t g_ucat_comm_ring[2][64];
+static uint16_t   g_ucat_comm_len[2] = { 0U, 0U };
+
 static ucat_num_t vm_exec_sys_io(
     ucat_vm_t *vm, const ucat_program_t *prog, uint8_t sub, uint8_t arg0, uint8_t arg1,
     ucat_num_t *stack, unsigned int *sp_io, ucat_err_t *out_err
@@ -7082,9 +7086,6 @@ static ucat_num_t vm_exec_sys_io(
             return 0.0f;
     }
 }
-
-static ucat_num_t g_ucat_comm_ring[2][64];
-static uint16_t   g_ucat_comm_len[2] = { 0U, 0U };
 
 void ucat_vm_init(ucat_vm_t *vm, ucat_program_t *prog, const ucat_hal_t *hal, void *user_ctx) {
     if (!vm) return;
@@ -8239,10 +8240,12 @@ ucat_err_t ucat_vm_run(ucat_vm_t *vm, uint32_t max_steps) {
                 break;
             }
 
-            case OP_DUP:
+            case OP_DUP: {
                 if (sp == 0U) { err = UCAT_ERR_STACK_UNDERFLOW; goto vm_exit; }
-                VM_PUSH(stack[sp - 1U]);
+                ucat_num_t dup_v = stack[sp - 1U];
+                VM_PUSH(dup_v);
                 break;
+            }
 
             case OP_RET_VAL: {
                 ucat_num_t rv;
