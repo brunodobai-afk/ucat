@@ -6764,7 +6764,9 @@ def translate_to_c_aot(prog: ucat.UcatProgram) -> SiliconBuild:
         "        int cnt = (int)popf(), h = (int)popf();",
         "        if (h < 0 || h >= 4 || cnt <= 0) return 0.0f;",
         "        if (aot_fh_vidx[h] >= 0 && arg0 < 16U) {",
-        "            int vs = aot_fh_vidx[h]; int n = aot_vf_len[vs]; if (cnt < n) n = cnt; if (n > 127) n = 127;",
+        "            int vs = aot_fh_vidx[h]; int n = aot_vf_len[vs];",
+        "            if (cnt < n) n = cnt;",
+        "            if (n > 127) n = 127;",
         "            memcpy(aot_strs[arg0], aot_vf_data[vs], (size_t)n); aot_strs[arg0][n] = '\\0'; return (float)n;",
         "        }",
         "        if (aot_files[h] && arg0 < 16U) {",
@@ -6777,7 +6779,9 @@ def translate_to_c_aot(prog: ucat.UcatProgram) -> SiliconBuild:
         "        int cnt = (int)popf(), h = (int)popf();",
         "        if (h < 0 || h >= 4 || cnt <= 0) return 0.0f;",
         "        const char *src = (arg0 < 16U) ? aot_strs[arg0] : \"\";",
-        "        int sl = (int)strlen(src); if (cnt > sl) cnt = sl; if (cnt > 127) cnt = 127;",
+        "        int sl = (int)strlen(src);",
+        "        if (cnt > sl) cnt = sl;",
+        "        if (cnt > 127) cnt = 127;",
         "        if (aot_fh_vidx[h] >= 0) {",
         "            int vs = aot_fh_vidx[h], base = aot_fh_app[h] ? aot_vf_len[vs] : 0;",
         "            if (base + cnt > 127) cnt = 127 - base;",
@@ -6805,7 +6809,7 @@ def translate_to_c_aot(prog: ucat.UcatProgram) -> SiliconBuild:
         "        int m = (int)popf(); const char *u = (arg0 < 16U) ? aot_strs[arg0] : aot_fmt;",
         "        if (m == 2 && arg1 < 16U) {",
         "            const char *s = strchr(u, ' '); const char *e = s ? strchr(s + 1, ' ') : NULL;",
-        "            if (s) { size_t n = e ? (size_t)(e - (s + 1)) : strlen(s + 1); if (n > 127U) n = 127U; memcpy(aot_strs[arg1], s + 1, n); aot_strs[arg1][n] = '\\0'; }",
+        "            if (s) { size_t n = e ? (size_t)(e - (s + 1)) : strlen(s + 1); n = (n > 127U) ? 127U : n; memcpy(aot_strs[arg1], s + 1, n); aot_strs[arg1][n] = '\\0'; }",
         "            else aot_cstrcpy(aot_strs[arg1], \"/\", 128U);",
         "            return 200.0f;",
         "        }",
@@ -7128,7 +7132,8 @@ def translate_to_c_aot(prog: ucat.UcatProgram) -> SiliconBuild:
         elif op == ucat.OP_RET_VAL:
             lines.append("    aot_ret_val = popf();")
             if has_calls:
-                lines.append("    if (ret_sp == 0U) return 0; goto dispatch_ret;")
+                lines.append("    if (ret_sp == 0U) return 0;")
+                lines.append("    goto dispatch_ret;")
             else:
                 lines.append("    return 0;")
             pc += 1
@@ -7216,7 +7221,7 @@ def translate_to_c_aot(prog: ucat.UcatProgram) -> SiliconBuild:
             elif sub == 2:
                 lines.append(f"    pushf((float)strlen(aot_strs[{asid}]));" if asid < 16 else "    pushf(0.0f);")
             elif sub == 3:
-                lines.append(f"    {{ int cnt = (int)popf(), st = (int)popf(); if ({asid}U < 16U && {bsid}U < 16U) {{ if (st < 0) st = 0; int sl = (int)strlen(aot_strs[{bsid}]); if (st >= sl || cnt <= 0) aot_strs[{asid}][0] = '\\0'; else {{ int nc = sl - st; if (cnt < nc) nc = cnt; if (nc > 127) nc = 127; memmove(aot_strs[{asid}], aot_strs[{bsid}] + st, (size_t)nc); aot_strs[{asid}][nc] = '\\0'; }} pushf((float)strlen(aot_strs[{asid}])); }} else pushf(0.0f); }}")
+                lines.append(f"    {{ int cnt = (int)popf(), st = (int)popf(); if ({asid}U < 16U && {bsid}U < 16U) {{ st = (st < 0) ? 0 : st; int sl = (int)strlen(aot_strs[{bsid}]); if (st >= sl || cnt <= 0) aot_strs[{asid}][0] = '\\0'; else {{ int nc = sl - st; nc = (cnt < nc) ? cnt : nc; nc = (nc > 127) ? 127 : nc; memmove(aot_strs[{asid}], aot_strs[{bsid}] + st, (size_t)nc); aot_strs[{asid}][nc] = '\\0'; }} pushf((float)strlen(aot_strs[{asid}])); }} else pushf(0.0f); }}")
             elif sub == 4:
                 lines.append(f"    {{ const char *h = {asid}U < 16U ? aot_strs[{asid}] : \"\"; const char *p = strstr(h, {bsrc}); pushf(p ? (float)(p - h) : -1.0f); }}" if asid < 16 else "    pushf(-1.0f);")
             elif sub == 5:
@@ -7276,7 +7281,7 @@ def translate_to_c_aot(prog: ucat.UcatProgram) -> SiliconBuild:
                 elif sub == 1:
                     if aid1 < len(prog.arrays):
                         a1 = prog.arrays[aid1]
-                        lines.append(f"    {{ int cnt = (int)popf(); if (cnt < 0) cnt = 0; if (cnt > {a0.size}) cnt = {a0.size}; if (cnt > {a1.size}) cnt = {a1.size}; for (int i = 0; i < cnt; i++) ary_pool[{a0.base} + i] = ary_pool[{a1.base} + i]; pushf((float)cnt); }}")
+                        lines.append(f"    {{ int cnt = (int)popf(); cnt = (cnt < 0) ? 0 : cnt; cnt = (cnt > {a0.size}) ? {a0.size} : cnt; cnt = (cnt > {a1.size}) ? {a1.size} : cnt; for (int i = 0; i < cnt; i++) ary_pool[{a0.base} + i] = ary_pool[{a1.base} + i]; pushf((float)cnt); }}")
                     else:
                         lines.append("    (void)popf(); pushf(0.0f);")
                 elif sub == 2:
