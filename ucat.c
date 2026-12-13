@@ -38,28 +38,6 @@ static float uc_read_f32(const uint8_t *p) {
     return v;
 }
 
-#ifndef UCAT_NO_COMPILER
-
-/* --------------------------------------------------------------------------
- * Internal Character & Endian-Safe Bytecode Helpers
- * -------------------------------------------------------------------------- */
-
-static int uc_is_space(char c) {
-    return c == ' ' || c == '\t' || c == '\r' || c == '\n';
-}
-
-static int uc_is_digit(char c) {
-    return c >= '0' && c <= '9';
-}
-
-static int uc_is_alpha(char c) {
-    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
-}
-
-static int uc_is_ident_cont(char c) {
-    return uc_is_alpha(c) || uc_is_digit(c) || c == '_';
-}
-
 static char uc_tolower(char c) {
     if (c >= 'A' && c <= 'Z') {
         return (char)(c + ('a' - 'A'));
@@ -81,6 +59,28 @@ static int uc_strcasecmp_n(const char *a, uint16_t alen, const char *b) {
         return 0;
     }
     return (i < alen) ? 1 : -1;
+}
+
+#ifndef UCAT_NO_COMPILER
+
+/* --------------------------------------------------------------------------
+ * Internal Character & Endian-Safe Bytecode Helpers
+ * -------------------------------------------------------------------------- */
+
+static int uc_is_space(char c) {
+    return c == ' ' || c == '\t' || c == '\r' || c == '\n';
+}
+
+static int uc_is_digit(char c) {
+    return c >= '0' && c <= '9';
+}
+
+static int uc_is_alpha(char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+}
+
+static int uc_is_ident_cont(char c) {
+    return uc_is_alpha(c) || uc_is_digit(c) || c == '_';
 }
 
 static int uc_streq_n(const char *a, uint16_t alen, const char *b) {
