@@ -6597,6 +6597,7 @@ def run_self_tests() -> int:
         except UcatError:
             pass
 
+    assert len(UcatAudioEngine(enabled=False).build_meow()) > 1000
     print(f"ALL SELF-TESTS PASSED! (Snake: {len(snake_prog.code)}B, Doom: {len(doom_prog.code)}B, labels: {len(doom_prog.labels)})")
     return 0
 
@@ -6773,6 +6774,7 @@ class UcatAudioEngine:
         self.muted = False
         self.ppu_pack = 0
         self._sfx_cache: Dict[int, bytes] = {}
+        self._meow_cache: Optional[bytes] = None
         self._spooky_pcm_cache: Dict[str, object] = {}
         self._mus_stop = threading.Event()
         self._mus_thread: Optional[threading.Thread] = None
@@ -6894,6 +6896,41 @@ class UcatAudioEngine:
         data = self._synth_wav(dur_map.get(sfx_id, 110), gen_fn)
         self._sfx_cache[sfx_id] = data
         return data
+
+    def build_meow(self) -> bytes:
+        """Synthesize a cute formant-swept cat meow WAV for logo touch feedback."""
+        if self._meow_cache is not None:
+            return self._meow_cache
+        rate = 22050
+        phase = [0.0]
+
+        def gen_meow(i: int, t: float, total: int) -> float:
+            u = i / max(1, total - 1)
+            if u < 0.20:
+                f0 = 370.0 + (710.0 - 370.0) * (u / 0.20)
+            elif u < 0.48:
+                f0 = 710.0 + 20.0 * math.sin(2.0 * math.pi * 6.5 * t)
+            else:
+                f0 = 710.0 - (710.0 - 340.0) * ((u - 0.48) / 0.52)
+            phase[0] = (phase[0] + f0 / rate) % 1.0
+            ph = phase[0]
+            vowel = (
+                0.58 * math.sin(2.0 * math.pi * ph)
+                + 0.30 * math.sin(2.0 * math.pi * ph * 2.0 + 0.35)
+                + 0.17 * math.sin(2.0 * math.pi * ph * 3.05 + 0.7)
+            )
+            env = math.sin(math.pi * (u ** 0.72))
+            return vowel * (0.35 + 0.65 * env)
+
+        data = self._synth_wav(460.0, gen_meow, rate=rate)
+        self._meow_cache = data
+        return data
+
+    def play_meow(self) -> None:
+        """Play synthesized cat meow sound when the cat logo is touched."""
+        if not self.enabled or self.muted:
+            return
+        self._play_wav_bytes(self.build_meow())
 
     def _play_wav_bytes(self, data: bytes) -> None:
         if not self.enabled or self.muted:

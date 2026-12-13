@@ -337,20 +337,23 @@ UCAT v7 completes the language across control flow, math, strings, data structur
 ## 4. UCAT Studio IDE, Strict Verifier & CLI Reference
 
 ### UCAT Studio UI Panels
-- **Code Editor (Left) + Live Corrector Bar:** Live syntax highlighting, red error highlighting, plus a live **`Corrector`** bar (type `#screen` to pick **`screenti83`** / **`screenpc`**, or click `IUC(...)` keys / `#color` swatches / 1-click **`Fix: ...`** auto-repairs).
-- **`Update` & `Sound` Header Buttons:** Click **`Update`** to check GitHub Releases and download the newest `UCATStudio.exe` / `UCATGameStudio.exe` directly, and toggle live chiptune/SFX audio with **`Sound: ON/MUTE`**.
-- **PC Game Studio (`ucat_game_studio.py` / `UCATGameStudio.exe`):** Dedicated PC game development studio featuring a larger True 24-bit RGB & 640x360 HD DOOM viewport, clickable RGB Palette Swatches, interactive 8-SFX Synth Pad + Music tester, and full keyboard + mouse pointer capture.
+- **Code Editor (Left) + Smart `"Did you mean ...?"` Helper Bar:** Live syntax highlighting, red error highlighting, plus a 2-row smart coding helper (fuzzy `"Did you mean ...?"` repairs for mistyped commands, C/Python idioms like `while`/`print`/`printf`, `@labels`, `#ARY` arrays, `#STRUCT` fields, `#ENUM` constants, plus `#screen` -> **`screenti83`** / **`screenpc`**, `IUC(...)` keys, `#color` swatches, and 1-click **`Fix: ...`** auto-repairs).
+- **Pre-Run Safety Check & Paced Games:** Running any program displays the safety prompt (`"ALWAYS DOUBLE CHECK YOUR WORK, SAVE YOUR PROGRESS, CRASHES COMPLETELY CORRUPT YOUR WORK."`) so you can Save & Run cleanly, and both Snake (`UCW(125)`) and frame waits pace smoothly across VM and Native Silicon.
+- **Interactive Cat Logo, `Update` & `Sound` Header:** Click/touch the **Pixel Cat Logo** for a playful **Meow! `=^._.^=`** audio synthesis & greeting, click **`Update`** to check GitHub Releases and download the newest `UCATStudio.exe` / `UCATGameStudio.exe`, and toggle chiptune/SFX audio with **`Sound: ON/MUTE`**.
+- **PC Game Studio (`ucat_game_studio.py` / `UCATGameStudio.exe`):** Dedicated PC game development studio featuring a larger True 24-bit RGB & 640x360 HD DOOM viewport, clickable RGB Palette Swatches, interactive Synth Audio & Music tester, **Settings & Themes**, **`Search Cmd:`**, **Meow Cat Logo**, and full keyboard + mouse pointer capture.
 - **Dual Output Screens — PC & TI-83 CE (Top Right):**
   - **PC Screen:** High-contrast OLED desktop output (`#05080d` cyan pixels / `#screen` terminal + color PPU) labeled `(PC Output — Desktop Display)`.
   - **TI-83 CE Screen:** Hardware calculator LCD (`#97ad86` olive monochrome `128x64` / `160x120` 256-color PLAYPAL PPU) labeled `(TI-83 Premium CE Emulator)`.
   - **One-at-a-Time `✕` Close & `#screen` Routing Bar:** Click **`✕`** in either panel's top corner to close it and enlarge the remaining screen (`2x` dual -> `3x` single); reopen anytime with **`PC Screen`** / **`TI-83 Screen`**. Click **`#screen -> BOTH / TI-83 / PC`** to pick which screen receives `#screen E(...)`, or click **`? Which #screen`** to overlay clear screen identity tags on both displays.
   - Interactive D-Pad, `2nd`/`Enter`/`Space`/`Clear`, **`Run`**, and **`IRQ0 (#IUCAT0)`** / **`IRQ1 (#IUCAT1)`** hardware trigger buttons sit right beneath the screens.
-- **Inspector Notebook (Bottom Right):**
-  - **Verifier & Audit:** Exact byte/pool usage progress bars + static audit findings (`UNUSED_FUNC`, `CR_HAZARD`, `NO_DISPLAY_FLUSH`, `TI_DOOM_STR_LIMIT`, `TI_DOOM_POOL_LIMIT`, `SINGLE_SHOT`).
+- **`Search Cmd:` Bar & Inspector Notebook (Bottom Right):**
+  - **`Search Cmd:` Bar:** Type any command (even mistyped, e.g. `scren`, `uwc`, `sprite`) to get instant `"Did you mean ...?"` matching, exact **expected text/screen output**, what the command **does**, syntax, examples, and 1-click `+ Insert` buttons.
+  - **Verifier & Audit:** Exact byte/pool usage progress bars + static audit findings (`UNUSED_FUNC`, `CR_HAZARD`, `NO_DISPLAY_FLUSH`, `TI_DOOM_STR_LIMIT`, `TI_DOOM_POOL_LIMIT`, `SINGLE_SHOT`) + thorough plain-English error advice.
   - **`#screen & HAL`:** Chronological `#screen E(...)` console log plus live GPIO LED toggles and ADC slider injected into `O(#gpio)` / `O(#adc)`.
-  - **Registers & VM:** Live `N, X, Y, Z`, `PC`, `SP`, `CSP`, active `UWC` timers, operand stack, and array memory dump.
+  - **Registers & Silicon:** Live `N, X, Y, Z`, `PC`, `SP`, `CSP`, active `UWC` timers, operand stack, and array memory dump.
   - **Disassembler:** Complete bytecode table synchronized with the current `PC`.
-  - **UCAT Docs:** Built-in quick reference card inside the app.
+  - **Cmd Search & Docs:** Searchable UCAT command browser & complete built-in reference card.
+  - **Settings:** Switch live across **5 Themes** (*Obsidian Dark*, *Midnight Synthwave*, *Matrix Terminal*, *TI-83 Classic Light*, *Solarized Slate*), adjust editor font size (`A-` / `A+`), toggle the pre-run safety prompt, or pet the cat!
 
 ### Headless Verifier, C Exporter & Tester CLI
 

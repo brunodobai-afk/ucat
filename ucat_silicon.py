@@ -6070,7 +6070,9 @@ class NativeSiliconRunner:
 
         @ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_uint32)
         def cb_delay(_ctx, ms):
-            if not self.no_sleep and not self._closed:
+            if self.no_sleep:
+                self.wait_remaining_ms = min(1000, int(self.wait_remaining_ms) + max(0, int(ms)))
+            elif not self._closed:
                 time.sleep(min(int(ms), 120) / 1000.0)
 
         @ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int)
@@ -6322,6 +6324,7 @@ class NativeSiliconRunner:
         _ = (max_steps, yield_on_frame)
         if self._closed or self.halted:
             return self.last_err
+        self.wait_remaining_ms = 0
         # Sync host input cursor directly into native state
         self._w32(OFF_MOUSE_X, int(self.host.mouse_x))
         self._w32(OFF_MOUSE_Y, int(self.host.mouse_y))

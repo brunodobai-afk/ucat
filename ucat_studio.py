@@ -37,9 +37,166 @@ import webbrowser
 import ucat_tester as ucat
 import ucat_silicon
 
-STUDIO_VERSION = "v1.5.0"
+STUDIO_VERSION = "v1.5.1"
 GITHUB_RELEASES_API = "https://api.github.com/repos/brunodobai-afk/ucat/releases/latest"
 GITHUB_RELEASES_WEB = "https://github.com/brunodobai-afk/ucat/releases"
+
+PRE_RUN_WARNING_MSG = (
+    "ALWAYS DOUBLE CHECK YOUR WORK, SAVE YOUR PROGRESS, CRASHES COMPLETELY CORRUPT YOUR WORK."
+)
+
+STUDIO_THEMES: Dict[str, Dict[str, str]] = {
+    "Obsidian Dark": {
+        "root_bg": "#040608", "panel_bg": "#080b10", "bar_bg": "#0b1017", "hdr_bg": "#070a0f",
+        "tab_bg": "#080b10", "tab_active": "#0f151e", "tab_fg": "#7d8590", "tab_active_fg": "#f0f6fc",
+        "bezel_bg": "#020305", "btn_bg": "#141b26", "btn_fg": "#e6edf3", "btn_active": "#1e293b",
+        "accent": "#58a6ff", "accent_fg": "#040608", "fg": "#e6edf3", "text_fg": "#c9d1d9",
+        "muted": "#7d8590", "ed_bg": "#040608", "ed_fg": "#e6edf3", "ed_cursor": "#58a6ff",
+        "ed_sel": "#1c3b5e", "gutter_bg": "#070a0f", "gutter_fg": "#4d5562",
+        "ok_bg": "#09170e", "ok_fg": "#3fb950", "warn_bg": "#1a1407", "warn_fg": "#d29922",
+        "err_bg": "#1f0b0e", "err_fg": "#ff7b72", "err_line": "#361116",
+        "cur_pc_bg": "#152b44", "cur_pc_fg": "#ffffff", "detail_fg": "#7ee787",
+        "syn_comment": "#545d68", "syn_string": "#a5d6ff", "syn_dir": "#d2a8ff",
+        "syn_label": "#f2cc60", "syn_kw": "#ff7b72", "syn_reg": "#79c0ff",
+        "syn_num": "#7ee787", "syn_loop": "#ffa657", "syn_sys": "#f778ba",
+        "trough": "#040608", "is_light": "0",
+    },
+    "Midnight Synthwave": {
+        "root_bg": "#0b0517", "panel_bg": "#130a24", "bar_bg": "#1a0e33", "hdr_bg": "#140929",
+        "tab_bg": "#160c2b", "tab_active": "#261447", "tab_fg": "#a78bfa", "tab_active_fg": "#fdf4ff",
+        "bezel_bg": "#090412", "btn_bg": "#241342", "btn_fg": "#f5d0fe", "btn_active": "#3b1f69",
+        "accent": "#ff7edb", "accent_fg": "#0b0517", "fg": "#f3e8ff", "text_fg": "#e9d5ff",
+        "muted": "#a78bfa", "ed_bg": "#0c061a", "ed_fg": "#f5f3ff", "ed_cursor": "#ff7edb",
+        "ed_sel": "#3f1d73", "gutter_bg": "#130a24", "gutter_fg": "#7c5bb8",
+        "ok_bg": "#0d2622", "ok_fg": "#5eead4", "warn_bg": "#2b1b0a", "warn_fg": "#facc15",
+        "err_bg": "#360c24", "err_fg": "#ff5c8a", "err_line": "#42112a",
+        "cur_pc_bg": "#3b1c63", "cur_pc_fg": "#ffffff", "detail_fg": "#5eead4",
+        "syn_comment": "#7862a8", "syn_string": "#67e8f9", "syn_dir": "#ff7edb",
+        "syn_label": "#fde047", "syn_kw": "#fb7185", "syn_reg": "#38bdf8",
+        "syn_num": "#5eead4", "syn_loop": "#fdba74", "syn_sys": "#c084fc",
+        "trough": "#090412", "is_light": "0",
+    },
+    "Matrix Terminal": {
+        "root_bg": "#020804", "panel_bg": "#051108", "bar_bg": "#081a0c", "hdr_bg": "#040d06",
+        "tab_bg": "#061409", "tab_active": "#0e2914", "tab_fg": "#4ade80", "tab_active_fg": "#bbf7d0",
+        "bezel_bg": "#010502", "btn_bg": "#0c2411", "btn_fg": "#86efac", "btn_active": "#143d1d",
+        "accent": "#22c55e", "accent_fg": "#020804", "fg": "#bbf7d0", "text_fg": "#86efac",
+        "muted": "#3a8f54", "ed_bg": "#020804", "ed_fg": "#4ade80", "ed_cursor": "#39ff14",
+        "ed_sel": "#144522", "gutter_bg": "#040d06", "gutter_fg": "#246636",
+        "ok_bg": "#072410", "ok_fg": "#39ff14", "warn_bg": "#1f1d06", "warn_fg": "#facc15",
+        "err_bg": "#2b0909", "err_fg": "#ff6b6b", "err_line": "#360d0d",
+        "cur_pc_bg": "#144522", "cur_pc_fg": "#ffffff", "detail_fg": "#39ff14",
+        "syn_comment": "#2e6b3f", "syn_string": "#bef264", "syn_dir": "#39ff14",
+        "syn_label": "#fde047", "syn_kw": "#2dd4bf", "syn_reg": "#86efac",
+        "syn_num": "#a3e635", "syn_loop": "#fbbf24", "syn_sys": "#4ade80",
+        "trough": "#010502", "is_light": "0",
+    },
+    "TI-83 Classic Light": {
+        "root_bg": "#f3f5ef", "panel_bg": "#e7ece0", "bar_bg": "#dce3d3", "hdr_bg": "#dfe7d6",
+        "tab_bg": "#d5ddcb", "tab_active": "#f8faf5", "tab_fg": "#475569", "tab_active_fg": "#0f172a",
+        "bezel_bg": "#cbd5c0", "btn_bg": "#cfd9c3", "btn_fg": "#0f172a", "btn_active": "#b8c7a8",
+        "accent": "#0369a1", "accent_fg": "#ffffff", "fg": "#0f172a", "text_fg": "#1e293b",
+        "muted": "#4b5563", "ed_bg": "#fcfdf9", "ed_fg": "#111827", "ed_cursor": "#0369a1",
+        "ed_sel": "#bae6fd", "gutter_bg": "#e7ece0", "gutter_fg": "#64748b",
+        "ok_bg": "#dcfce7", "ok_fg": "#166534", "warn_bg": "#fef3c7", "warn_fg": "#92400e",
+        "err_bg": "#fee2e2", "err_fg": "#991b1b", "err_line": "#fecaca",
+        "cur_pc_bg": "#bae6fd", "cur_pc_fg": "#0f172a", "detail_fg": "#047857",
+        "syn_comment": "#6b7280", "syn_string": "#047857", "syn_dir": "#6d28d9",
+        "syn_label": "#b45309", "syn_kw": "#be123c", "syn_reg": "#0369a1",
+        "syn_num": "#0f766e", "syn_loop": "#c2410c", "syn_sys": "#a21caf",
+        "trough": "#d5ddcb", "is_light": "1",
+    },
+    "Solarized Slate": {
+        "root_bg": "#002b36", "panel_bg": "#073642", "bar_bg": "#0b414f", "hdr_bg": "#04252e",
+        "tab_bg": "#073642", "tab_active": "#104c5c", "tab_fg": "#93a1a1", "tab_active_fg": "#fdf6e3",
+        "bezel_bg": "#002029", "btn_bg": "#0f4957", "btn_fg": "#eee8d5", "btn_active": "#195c6e",
+        "accent": "#268bd2", "accent_fg": "#fdf6e3", "fg": "#eee8d5", "text_fg": "#93a1a1",
+        "muted": "#657b83", "ed_bg": "#002b36", "ed_fg": "#eee8d5", "ed_cursor": "#2aa198",
+        "ed_sel": "#144f5e", "gutter_bg": "#04252e", "gutter_fg": "#586e75",
+        "ok_bg": "#073828", "ok_fg": "#859900", "warn_bg": "#362b07", "warn_fg": "#b58900",
+        "err_bg": "#3b1012", "err_fg": "#dc322f", "err_line": "#421518",
+        "cur_pc_bg": "#155161", "cur_pc_fg": "#fdf6e3", "detail_fg": "#2aa198",
+        "syn_comment": "#586e75", "syn_string": "#2aa198", "syn_dir": "#6c71c4",
+        "syn_label": "#b58900", "syn_kw": "#cb4b16", "syn_reg": "#268bd2",
+        "syn_num": "#859900", "syn_loop": "#d33682", "syn_sys": "#2aa198",
+        "trough": "#002029", "is_light": "0",
+    },
+}
+
+
+def confirm_pre_run_warning(root, save_cb=None, theme: Optional[Dict[str, str]] = None) -> bool:
+    """Modal safety confirmation shown before running any UCAT program."""
+    import tkinter as tk
+
+    th = theme or STUDIO_THEMES["Obsidian Dark"]
+    result = {"ok": False}
+    dlg = tk.Toplevel(root)
+    dlg.title("UCAT Pre-Run Safety Check — developed by deepdev")
+    dlg.geometry("560x215")
+    dlg.resizable(False, False)
+    dlg.configure(bg=th["panel_bg"])
+    dlg.transient(root)
+
+    ico = os.path.join(ASSETS_DIR, "ucat_logo.ico")
+    if os.path.exists(ico):
+        try:
+            dlg.iconbitmap(ico)
+        except Exception:
+            pass
+
+    tk.Label(
+        dlg, text="PRE-RUN SAFETY WARNING", bg=th["err_bg"], fg=th["err_fg"],
+        font=("Consolas", 11, "bold"), pady=6,
+    ).pack(fill=tk.X)
+
+    tk.Label(
+        dlg, text=PRE_RUN_WARNING_MSG, bg=th["panel_bg"], fg=th["warn_fg"],
+        font=("Consolas", 10, "bold"), wraplength=520, justify=tk.CENTER, padx=16, pady=18,
+    ).pack(fill=tk.BOTH, expand=True)
+
+    btn_row = tk.Frame(dlg, bg=th["bar_bg"], pady=10, padx=12)
+    btn_row.pack(fill=tk.X)
+
+    def _save_run() -> None:
+        if save_cb is not None:
+            try:
+                save_cb()
+            except Exception:
+                pass
+        result["ok"] = True
+        dlg.destroy()
+
+    def _cont() -> None:
+        result["ok"] = True
+        dlg.destroy()
+
+    def _cancel() -> None:
+        result["ok"] = False
+        dlg.destroy()
+
+    if save_cb is not None:
+        tk.Button(
+            btn_row, text="Save & Run", command=_save_run, bg="#12386b", fg="#ffffff",
+            relief=tk.FLAT, font=("Segoe UI", 9, "bold"), padx=12, pady=5, takefocus=0,
+        ).pack(side=tk.LEFT, padx=4)
+    tk.Button(
+        btn_row, text="Continue & Run", command=_cont, bg="#164e27", fg="#ffffff",
+        relief=tk.FLAT, font=("Segoe UI", 9, "bold"), padx=14, pady=5, takefocus=0,
+    ).pack(side=tk.LEFT, padx=4)
+    tk.Button(
+        btn_row, text="Cancel", command=_cancel, bg=th["btn_bg"], fg=th["btn_fg"],
+        relief=tk.FLAT, font=("Segoe UI", 9, "bold"), padx=12, pady=5, takefocus=0,
+    ).pack(side=tk.RIGHT, padx=4)
+
+    dlg.bind("<Return>", lambda _e: _cont())
+    dlg.bind("<Escape>", lambda _e: _cancel())
+    dlg.protocol("WM_DELETE_WINDOW", _cancel)
+    try:
+        dlg.grab_set()
+        root.wait_window(dlg)
+    except Exception:
+        result["ok"] = True
+    return bool(result["ok"])
 
 ROOT_DIR = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
 ASSETS_DIR = os.path.join(ROOT_DIR, "assets")
@@ -276,36 +433,776 @@ ALL_KEY_NAMES = [
 ]
 
 
-def suggest_corrector_items(line_before_cursor: str) -> Tuple[str, List[Tuple[str, str, int, int, str]]]:
+def _damerau_levenshtein(a: str, b: str) -> int:
+    la, lb = len(a), len(b)
+    if a == b:
+        return 0
+    if la == 0:
+        return lb
+    if lb == 0:
+        return la
+    d = [[i + j if (i == 0 or j == 0) else 0 for j in range(lb + 1)] for i in range(la + 1)]
+    for i in range(1, la + 1):
+        for j in range(1, lb + 1):
+            cost = 0 if a[i - 1] == b[j - 1] else 1
+            d[i][j] = min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + cost)
+            if i > 1 and j > 1 and a[i - 1] == b[j - 2] and a[i - 2] == b[j - 1]:
+                d[i][j] = min(d[i][j], d[i - 2][j - 2] + cost)
+    return d[la][lb]
+
+
+COMMAND_CATALOG: List[Dict[str, object]] = [
+    {"name": "#screen E(...)", "category": "Output", "syntax": '#screen E("TEXT {X}")',
+     "expected_output": 'Logs "TEXT 42" (with X=42) to BOTH PC & TI-83 screens',
+     "description": "Prints formatted text or variable value to both TI-83 CE and PC output consoles.",
+     "example": 'X = V(42)\n#screen E("SCORE={X}")', "insert": '#screen E("")', "back": 2,
+     "aliases": ["print", "println", "log", "output", "console", "echo", "text", "display"]},
+    {"name": "#screenti83 E(...)", "category": "Output", "syntax": "#screenti83 E(MSG)",
+     "expected_output": "Prints exclusively on the TI-83 CE screen banner/log (PC ignores it)",
+     "description": "Targets only the TI-83 Premium CE screen log.",
+     "example": "#screenti83 E(TI-83 READY)", "insert": "#screenti83 E()", "back": 1,
+     "aliases": ["ti83", "calc", "print", "screen"]},
+    {"name": "#screenpc E(...)", "category": "Output", "syntax": '#screenpc E("PC LOG {N}")',
+     "expected_output": 'Prints "PC LOG ..." exclusively to the PC screen/console',
+     "description": "Targets only the desktop PC output display.",
+     "example": '#screenpc E("FPS OK N={N}")', "insert": '#screenpc E("")', "back": 2,
+     "aliases": ["pc", "desktop", "print", "console", "screen"]},
+    {"name": "#w(...)", "category": "Output & LCD", "syntax": '#w(x, y, "HI {N}")',
+     "expected_output": "Draws crisp 5x7 bitmap pixels at LCD pixel (x, y) shown on U flush",
+     "description": "Renders bitmap text or numeric expression directly into the pixel framebuffer.",
+     "example": '#color(cyan)\n#w(4, 10, "HP={X}")\nU', "insert": '#w(4, 4, "")', "back": 2,
+     "aliases": ["write", "drawtext", "font", "lcd", "bitmap", "hud"]},
+    {"name": "DSP(X= Y=)", "category": "Graphics", "syntax": "DSP(X=V(10) Y=V(20))",
+     "expected_output": "Plots 1 pixel at (10, 20) & sets cursor for UH/UV",
+     "description": "Draws a single pixel and updates last_x / last_y cursor coordinates.",
+     "example": "DSP(X=V(64) Y=V(32))\nU", "insert": "DSP(X=V(0) Y=V(0))", "back": 1,
+     "aliases": ["pixel", "dot", "plot", "point", "draw"]},
+    {"name": "UH(X= Y=)", "category": "Graphics", "syntax": "UH(X=V(80) Y=V(20))",
+     "expected_output": "Draws a horizontal pixel span from (last_x, last_y) to (X, Y)",
+     "description": "Draws a horizontal line from last DSP/line endpoint and updates cursor.",
+     "example": "DSP(X=V(10) Y=V(20))\nUH(X=V(80) Y=V(20))\nU", "insert": "UH(X=V(0) Y=V(0))", "back": 1,
+     "aliases": ["hline", "line", "horizontal", "span"]},
+    {"name": "UV(X= Y=)", "category": "Graphics", "syntax": "UV(X=V(80) Y=V(60))",
+     "expected_output": "Draws a vertical pixel span from (last_x, last_y) to (X, Y)",
+     "description": "Draws a vertical line from last DSP/line endpoint and updates cursor.",
+     "example": "DSP(X=V(80) Y=V(20))\nUV(X=V(80) Y=V(60))\nU", "insert": "UV(X=V(0) Y=V(0))", "back": 1,
+     "aliases": ["vline", "line", "vertical"]},
+    {"name": "U", "category": "Graphics", "syntax": "U",
+     "expected_output": "Flushes pixel/color framebuffer to screen, increments FRAMES & updates #dt",
+     "description": "Display Until: presents the drawn frame and services active UWC/#every timers.",
+     "example": "#disc(64, 32, 8)\nU", "insert": "U", "back": 0,
+     "aliases": ["flush", "present", "flip", "render", "swap", "frame", "display"]},
+    {"name": "CRA / #cls", "category": "Graphics & Memory", "syntax": "CRA   or   #cls",
+     "expected_output": "CRA zeroes N,X,Y,Z + screen; #cls clears pixels ONLY (keeps registers)",
+     "description": "Use #cls inside loops so coordinates in N, X, Y, Z are not wiped; use CRA for full reset.",
+     "example": "#cls\n#disc(X, Y, V(6))\nU", "insert": "#cls", "back": 0,
+     "aliases": ["clear", "cls", "reset", "wipe"]},
+    {"name": "CR(label)", "category": "Memory", "syntax": "CR(boot_init)",
+     "expected_output": "Replaces @boot_init...@end bytecode with OP_CLEARED + OP_NOP",
+     "description": "Wipes a single subroutine block from VM bytecode memory once no longer needed.",
+     "example": "CR(boot_init)", "insert": "CR()", "back": 1,
+     "aliases": ["clearblock", "free", "unload"]},
+    {"name": "#rgb / #color", "category": "24-Bit Color", "syntax": "#rgb(56, 189, 248)  /  #color(cyan)",
+     "expected_output": "Sets active drawing color (#rgb true 16.7M RGB on PC + PLAYPAL on TI-83)",
+     "description": "Controls drawing color for #rect, #box, #line, #circle, #disc, and #w.",
+     "example": "#color(gold)\n#rect(8, 8, 40, 20)\nU", "insert": "#color(cyan)", "back": 1,
+     "aliases": ["color", "rgb", "palette", "cyan", "red", "gold"]},
+    {"name": "#line / #rect / #box / #circle / #disc", "category": "2D Shapes",
+     "syntax": "#rect(x, y, w, h)  #box(x, y, w, h)  #line(x0,y0,x1,y1)  #circle(x,y,r)  #disc(x,y,r)",
+     "expected_output": "Rasterizes crisp geometric shapes directly onto framebuffer",
+     "description": "Hardware-accelerated 2D primitives drawn in current #rgb / #color.",
+     "example": "#color(cyan)\n#rect(10, 10, 30, 20)\n#color(red)\n#disc(80, 40, 12)\nU",
+     "insert": "#rect(10, 10, 24, 16)", "back": 0,
+     "aliases": ["rect", "box", "line", "circle", "disc", "shape", "draw"]},
+    {"name": "#tilemap / #sprite2d", "category": "2D Engine (v6)",
+     "syntax": "#tilemap(map, tiles, cx, cy, sz, flags)  /  #sprite2d(sheet, id, x, y, sz, flags)",
+     "expected_output": "Blits scrolling tile level / scaled+flipped sprite (flags: 1=HFlip, 2=VFlip)",
+     "description": "Fast 2D tilemap and sprite renderer for platformers and top-down RPGs.",
+     "example": "#sprite2d(sheet, V(0), X, Y, V(16), V(1))\nU", "insert": "#tilemap(lvl, 0, 0, 0, 16, 0)", "back": 0,
+     "aliases": ["tile", "tilemap", "sprite", "sprite2d", "blit"]},
+    {"name": "UCW(ms) / #wait(ms)", "category": "Timing", "syntax": "UCW(125)",
+     "expected_output": "Pauses execution for ms milliseconds (yields & services timers every <=10ms)",
+     "description": "Controls game frame pacing (e.g., UCW(125) runs Snake at 8 cells/sec).",
+     "example": "((\n  U\n  UCW(125)\n))", "insert": "UCW(100)", "back": 1,
+     "aliases": ["sleep", "wait", "delay", "pause", "speed", "fps"]},
+    {"name": "UWC(ms) E J(label)", "category": "Timing (Non-Blocking)", "syntax": "UWC(500) E J(heartbeat)",
+     "expected_output": "Returns immediately; invokes @heartbeat non-blockingly after 500 ms",
+     "description": "Until Wait Clock: non-blocking one-shot timer (requires 'E' or 'F' before J(...)).",
+     "example": "@heartbeat\n  Z = Z W V(1)\n  UWC(500) E J(heartbeat)\n@end\nUWC(500) E J(heartbeat)",
+     "insert": "UWC(500) E J()", "back": 1,
+     "aliases": ["timer", "uwc", "schedule", "timeout", "async", "clock"]},
+    {"name": "#every(ms, fn) / #stoptimer(fn)", "category": "Timing (v7)",
+     "syntax": "#every(1000, tick_fn)  ...  #stoptimer(tick_fn)",
+     "expected_output": "Calls @tick_fn repeatedly every ms ms (returns 1 on start/stop)",
+     "description": "Starts or stops a repeating non-blocking millisecond timer.",
+     "example": "@sec\n  Y = Y W V(1)\n@end\n#every(1000, sec)", "insert": "#every(1000, )", "back": 1,
+     "aliases": ["interval", "every", "timer", "stoptimer", "repeat", "tick"]},
+    {"name": "#dt / #time / #clock(part)", "category": "Timing & Clock (v7)",
+     "syntax": "#dt   #time   #clock(0..6)",
+     "expected_output": "#dt->frame ms; #time->elapsed VM ms; #clock(0..6)->Yr,Mo,Day,Hr,Min,Sec,Epoch",
+     "description": "Reads frame delta time for smooth physics, VM uptime, and real wall clock.",
+     "example": '#screen E("YR={#clock(0)} DT={#dt}ms")', "insert": "#dt", "back": 0,
+     "aliases": ["delta", "dt", "time", "clock", "date", "year", "hour"]},
+    {"name": "IUC(Key)", "category": "Input", "syntax": "IUC(Right) If( X = X W V(2) )",
+     "expected_output": "Pushes 1 if key is pressed/latched, else 0 (and updates #lastkey)",
+     "description": "Reads keys: Up/Down/Left/Right/Enter/Space/Esc/Back/Del/Shift/Ctrl/Alt/F1-F12/2nd/Alpha/Mode/Clear/Click/RClick/Any/A-Z/0-9.",
+     "example": "IUC(Space) If( #sfx(3) )", "insert": "IUC(Right)", "back": 1,
+     "aliases": ["key", "input", "keyboard", "mouse", "click", "press", "button"]},
+    {"name": "#mousex / #mousey / #lastkey", "category": "Input", "syntax": "X = #mousex  Y = #mousey",
+     "expected_output": "Pushes logical cursor X, Y inside screen canvas, or last key ID",
+     "description": "Tracks mouse pointer position and latest key pressed.",
+     "example": "#disc(#mousex, #mousey, V(4))\nU", "insert": "#mousex", "back": 0,
+     "aliases": ["mouse", "pointer", "cursor", "key", "lastkey"]},
+    {"name": "#IUCAT0 / #IUCAT1", "category": "Interrupts", "syntax": "#IUCAT0\n  Z = Z W V(1)\n@end",
+     "expected_output": "Hardware ISR vector called asynchronously on IRQ0 / IRQ1 trigger",
+     "description": "Defines hardware interrupt routines (can also use #IUCAT0 J(fn)).",
+     "example": "#IUCAT0\n  #screen E(IRQ0 FIRED)\n@end", "insert": "#IUCAT0\n    \n@end", "back": 5,
+     "aliases": ["irq", "interrupt", "isr", "iucat0", "iucat1"]},
+    {"name": "V(x)", "category": "Math", "syntax": "V(12.5)  or  -V(4)",
+     "expected_output": "Pushes literal numeric constant onto evaluation stack",
+     "description": "Literal number wrapper (bare integers like 10 also work in expressions).",
+     "example": "N = V(3.5) M V(2)", "insert": "V()", "back": 1,
+     "aliases": ["value", "number", "const", "literal"]},
+    {"name": "W / A / M / R / Mo", "category": "Math", "syntax": "N = (X W Y) M V(2) A Z R V(4) Mo V(10)",
+     "expected_output": "W:Add(+), A:Sub(-), M:Mul(*), R:Div(/), Mo:Mod(%) — returns numeric result",
+     "description": "Core arithmetic operators using standard precedence + parentheses ( ).",
+     "example": "X = (V(2) W V(3)) M V(4)", "insert": " W ", "back": 0,
+     "aliases": ["add", "sub", "mul", "div", "mod", "math", "plus", "minus", "divide", "multiply"]},
+    {"name": "R(x) / Sq(x) / I(x) / Fl / Ab", "category": "Math",
+     "syntax": "Sq(V(81))  I(V(3.9))  Fl(V(2.8))  Ab(-V(5))",
+     "expected_output": "Sq(81)->9, I(3.9)->3, Fl(2.8)->2, Ab(-5)->5 (Sq/R traps negative domain)",
+     "description": "Square root, integer truncation, floor, and absolute value.",
+     "example": "N = Sq(V(25)) W Ab(-V(4))", "insert": "Sq()", "back": 1,
+     "aliases": ["sqrt", "root", "int", "trunc", "floor", "abs", "math"]},
+    {"name": "Si / Co / Ta / As / Ac / At / At2", "category": "Trigonometry (v7)",
+     "syntax": "Si(x)  Co(x)  Ta(x)  As(x)  Ac(x)  At(x)  At2(y, x)",
+     "expected_output": "Returns trig / inverse-trig value in radians (As/Ac trap |x|>1 in TRY)",
+     "description": "Full sine/cosine/tangent and arcsin/arccos/arctan/atan2 math functions.",
+     "example": "N = At2(V(1), V(1))", "insert": "Si()", "back": 1,
+     "aliases": ["sin", "cos", "tan", "asin", "acos", "atan", "atan2", "trig"]},
+    {"name": "Pw / Ln / Lg / Ex / RND / CEL / SGN", "category": "Extended Math (v7)",
+     "syntax": "Pw(b, e)  Ln(x)  Lg(x)  Ex(x)  RND(x)  CEL(x)  SGN(x)",
+     "expected_output": "Pw(2,3)->8, Ln->ln, Lg->log10, Ex->e^x, RND(2.6)->3, CEL(2.1)->3, SGN(-5)->-1",
+     "description": "Power, logarithms, exponential, round, ceil, and signum.",
+     "example": "N = Pw(V(2), V(8)) W RND(V(3.6))", "insert": "Pw(V(2), V(3))", "back": 0,
+     "aliases": ["pow", "power", "exp", "log", "ln", "round", "ceil", "sign"]},
+    {"name": "MIN / MAX / CLP / LRP", "category": "Extended Math (v7)",
+     "syntax": "MIN(a, b)  MAX(a, b)  CLP(x, lo, hi)  LRP(a, b, t)",
+     "expected_output": "CLP(15,0,10)->10, LRP(0,10,0.5)->5, MIN(9,4)->4, MAX(9,4)->9",
+     "description": "Minimum, maximum, range clamp, and linear interpolation.",
+     "example": "X = CLP(X W V(5), V(0), V(120))", "insert": "CLP(X, V(0), V(100))", "back": 0,
+     "aliases": ["min", "max", "clamp", "lerp", "mix", "bound"]},
+    {"name": "AND / OR / NOR / XOR / SHL / SHR / BNT / NOT", "category": "Bitwise & Logic (v7)",
+     "syntax": "V(6) AND V(3)   V(5) XOR V(3)   V(1) SHL V(2)   BNT(x)   NOT(x)",
+     "expected_output": "6 AND 3->2, 5 XOR 3->6, 1 SHL 2->4, BNT(0)->-1, NOT(0)->1",
+     "description": "32-bit signed bitwise operators plus logical NOT(x) (complementing E/Ne/St/Bt/An/Or).",
+     "example": "Z = (V(6) AND V(3)) W (V(1) SHL V(2))", "insert": " AND ", "back": 0,
+     "aliases": ["bitwise", "and", "or", "nor", "xor", "shift", "shl", "shr", "not", "bnt"]},
+    {"name": "E / Ne / St / Bt / An / Or", "category": "Comparisons",
+     "syntax": "(X E V(10))  (X Ne V(0))  (X St V(5))  (X Bt V(1))  An  Or",
+     "expected_output": "Pushes 1.0 when comparison holds, else 0.0",
+     "description": "Equal (==), Not Equal (!=), Smaller (<), Bigger (>), Logical AND (&&), OR (||).",
+     "example": "(X Bt V(0) An Y St V(64)) If( X = X A V(1) )", "insert": " E ", "back": 0,
+     "aliases": ["equal", "neq", "lt", "gt", "less", "greater", "compare", "logic"]},
+    {"name": "If / Elf / Els", "category": "Control Flow (v7)",
+     "syntax": "If(cond)( ... ) Elf(cond2)( ... ) Els( ... )   or   (cond) If( ... )",
+     "expected_output": "Executes only the first branch whose condition evaluates non-zero",
+     "description": "Conditional if / else-if / else blocks (Else / Elif aliases also supported).",
+     "example": "If(X St V(10))(\n  N = V(1)\n) Elf(X E V(10))(\n  N = V(2)\n) Els(\n  N = V(3)\n)",
+     "insert": "If(X E V(0))(\n    \n)", "back": 2,
+     "aliases": ["if", "else", "elif", "branch", "condition"]},
+    {"name": "For(v, start, end[, step])(...)", "category": "Control Flow (v7)",
+     "syntax": "For(Y, V(0), V(10))( ... )",
+     "expected_output": "Loops Y = 0..9 (step defaults to 1); stops cleanly on Brk, skips on Cnt",
+     "description": "Counted loop. Counter MUST be N/X/Y/Z or a #loc variable (not array element).",
+     "example": "X = V(0)\nFor(Y, V(0), V(5))(\n  X = X W Y\n)", "insert": "For(Y, V(0), V(5))(\n    \n)", "back": 2,
+     "aliases": ["for", "loop", "iterate", "range", "counter"]},
+    {"name": "RUL(cond)(...)", "category": "Control Flow (v7)",
+     "syntax": "RUL(Y E V(5))( Y = Y W V(1) )",
+     "expected_output": "Runs body repeatedly UNTIL cond becomes non-zero (always >=1 pass)",
+     "description": "Repeat-Until Loop (stops early with Brk, restarts condition check with Cnt).",
+     "example": "Y = V(0)\nRUL(Y E V(3))( Y = Y W V(1) )", "insert": "RUL(Y E V(5))(\n    \n)", "back": 2,
+     "aliases": ["while", "until", "repeat", "loop", "do"]},
+    {"name": "Swt(expr)( Cas(...) Def(...) )", "category": "Control Flow (v7)",
+     "syntax": "Swt(X)( Cas(V(1))( ... ) Cas(V(2))( ... ) Def( ... ) )",
+     "expected_output": "Jumps directly to matching Cas(...) branch or Def(...) without fallthrough",
+     "description": "Switch/Case/Default multi-way branch statement.",
+     "example": "Swt(N)(\n  Cas(V(1))( X = V(10) )\n  Def( X = V(0) )\n)",
+     "insert": "Swt(N)(\n    Cas(V(1))(  )\n    Def(  )\n)", "back": 10,
+     "aliases": ["switch", "case", "default", "match", "dispatch"]},
+    {"name": "Brk / Cnt", "category": "Control Flow (v7)",
+     "syntax": "(X E V(4)) If( Brk )   or   (X E V(2)) If( Cnt )",
+     "expected_output": "Brk exits innermost For/RUL/Swt/((; Cnt skips to next loop iteration",
+     "description": "Loop break and continue control keywords.",
+     "example": "For(Y, V(0), V(10))( (Y E V(5)) If( Brk ) )", "insert": "Brk", "back": 0,
+     "aliases": ["break", "continue", "exit", "skip"]},
+    {"name": "@fn(args) ... Ret(v) @end / J(...)", "category": "Subroutines",
+     "syntax": "@add2(a, b)\n  #loc(tmp)\n  tmp = a W b\n  Ret(tmp)\n@end\nN = J(add2(V(3), V(4)))",
+     "expected_output": "Pushes return value from Ret(v) when called as J(fn(...)) in expression",
+     "description": "Defines parameterized subroutines (up to 8 args + #loc up to 12 total locals).",
+     "example": "@sq(a)\n  Ret(a M a)\n@end\nN = J(sq(V(5)))",
+     "insert": "@myfunc(a, b)\n    Ret(a W b)\n@end\n", "back": 0,
+     "aliases": ["func", "function", "def", "sub", "call", "return", "jump", "label"]},
+    {"name": "(( ... )) / #halt", "category": "Control Flow",
+     "syntax": "((\n  _ game loop _\n  IUC(Esc) If( #halt )\n))",
+     "expected_output": "(( )) loops forever cleanly until #halt terminates program with UCAT_OK",
+     "description": "Main infinite execution scope and clean stop directive.",
+     "example": "#screen E(DONE)\n#halt", "insert": "((\n    U\n    UCW(30)\n))\n", "back": 0,
+     "aliases": ["loop", "main", "forever", "halt", "stop", "exit"]},
+    {"name": "#ARY / #DATA / #De", "category": "Memory & Tables",
+     "syntax": "#ARY(arr) X=V(16) Y=V(1)   #DATA(tbl) X=V(3) Y=V(1) { 10, 20, 30 }",
+     "expected_output": "Allocates arr[0..15] in RAM or packs #DATA ROM table into init_data",
+     "description": "Static array allocation, compile-time ROM lookup tables, and zero-RAM #De aliases.",
+     "example": "#DATA(t) X=V(3) Y=V(1) { 10, 20, 30 }\nN = t[1]", "insert": "#ARY(arr) X=V(16) Y=V(1)", "back": 0,
+     "aliases": ["array", "list", "table", "data", "rom", "alias"]},
+    {"name": "#STRUCT(T) { ... }", "category": "Structs & Enums (v7)",
+     "syntax": "#STRUCT(Hero) { x, y, hp }\n#ARY(h) X=V(4) as Hero\nh[0].hp = V(100)",
+     "expected_output": "Maps named dot fields (.x, .y, .hp) cleanly onto 2D array stride",
+     "description": "Structured record fields accessed via arr[idx].field syntax.",
+     "example": "#STRUCT(Pt) { x, y }\n#ARY(pts) X=V(2) as Pt\npts[0].x = V(9)",
+     "insert": "#STRUCT(Obj) { x, y, hp }\n#ARY(objs) X=V(8) as Obj", "back": 0,
+     "aliases": ["struct", "record", "object", "class", "field"]},
+    {"name": "#ENUM(E) { ... }", "category": "Structs & Enums (v7)",
+     "syntax": "#ENUM(State) { IDLE, RUN = 10, DEAD }",
+     "expected_output": "Defines integer constants IDLE=0, RUN=10, DEAD=11 (or State.RUN)",
+     "description": "Compile-time named integer constants usable qualified or unqualified.",
+     "example": "#ENUM(St) { BOOT, OK = 10 }\nN = St.OK", "insert": "#ENUM(State) { IDLE, RUN = 10 }", "back": 0,
+     "aliases": ["enum", "constant", "state", "flag"]},
+    {"name": "#loc(...)", "category": "Subroutines (v7)",
+     "syntax": "#loc(tmp, acc = V(1))",
+     "expected_output": "Declares frame-local scratch variables (up to 12 params + locals total)",
+     "description": "Recursive-safe local variables scoped inside an @fn...@end subroutine.",
+     "example": "@sum2(a, b)\n  #loc(s = V(0))\n  s = a W b\n  Ret(s)\n@end", "insert": "#loc(tmp)", "back": 0,
+     "aliases": ["local", "var", "let", "scratch"]},
+    {"name": "FILL / COPY / LENGTH / FIND / SORT", "category": "Array Utilities (v7)",
+     "syntax": "FILL(a, V(0))  SORT(a)  COPY(dst, src, n)  FIND(a, val)  LENGTH(a)",
+     "expected_output": "LENGTH->size; FIND->index or -1; SORT sorts ascending in-place; FILL/COPY->count",
+     "description": "Built-in C-speed array manipulation utilities.",
+     "example": "FILL(a, V(5))\na[0] = V(1)\nSORT(a)\nN = FIND(a, V(5))", "insert": "SORT(arr)", "back": 0,
+     "aliases": ["fill", "copy", "length", "len", "find", "search", "sort"]},
+    {"name": "#STR(s) / FMT / INPUT / {expr}", "category": "Strings (v7)",
+     "syntax": '#STR(s) = "UCAT"  FMT(dst, "{s} X={X}")  INPUT(dst, "NAME?")',
+     "expected_output": 'Formats "UCAT X=42" into dst (16 str vars x 128 chars)',
+     "description": "String declaration, {expr} interpolation formatting, and interactive console input.",
+     "example": '#STR(s) = "HP"\n#screen E("{s}={X}")', "insert": '#STR(msg) = ""', "back": 1,
+     "aliases": ["string", "str", "format", "fmt", "interpolate", "input", "prompt"]},
+    {"name": "STRCAT / STRLEN / SUBSTR / STRFIND / STRCMP / CHR / ORD / TOSTR / TONUM",
+     "category": "Strings (v7)",
+     "syntax": 'STRCAT(s, "!")  STRLEN(s)  SUBSTR(dst, src, i, n)  TOSTR(s, X)  TONUM(s)',
+     "expected_output": "Returns string length / comparison (-1,0,1) / char code / parsed float",
+     "description": "Complete string manipulation, substring slicing, char/code & number conversion.",
+     "example": '#STR(a) = "42"\nN = TONUM(a) W STRLEN(a)', "insert": 'STRCAT(s, "")', "back": 2,
+     "aliases": ["concat", "strlen", "substr", "strfind", "strcmp", "chr", "ord", "tostr", "tonum"]},
+    {"name": "#define / #if / #elif / #else / #endif", "category": "Preprocessor (v7)",
+     "syntax": "#if TI83\n  UCW(80)\n#else\n  UCW(30)\n#endif",
+     "expected_output": "Compiles only the matching target branch (TI83 / PC / user #define)",
+     "description": "Conditional compilation for TI-83 CE vs PC vs custom flags.",
+     "example": "#define DEBUG\n#ifdef DEBUG\n  #screen E(DBG)\n#endif", "insert": "#if PC\n    \n#else\n    \n#endif", "back": 0,
+     "aliases": ["define", "undef", "if", "ifdef", "ifndef", "elif", "else", "endif", "macro"]},
+    {"name": "TRY / CATCH / #throw", "category": "Error Handling (v7)",
+     "syntax": "TRY( X = V(10) R V(0) ) CATCH(Z)( #screen E(ERR={Z}) )",
+     "expected_output": "Catches div/0 (20), domain error (21), or #throw(code) into var Z without crashing",
+     "description": "Structured exception recovery up to 8 nested TRY levels.",
+     "example": "TRY( #throw(7) ) CATCH(Z)( N = Z )", "insert": "TRY(\n    \n) CATCH(Z)(\n    \n)", "back": 0,
+     "aliases": ["try", "catch", "throw", "error", "exception"]},
+    {"name": "#fopen / #fread / #fwrite / #fclose / #fexists / #fdelete", "category": "File & AppVar I/O (v7)",
+     "syntax": '#fopen(0, "appvar:save", "w")  #fwrite(0, s, V(32))  #fclose(0)',
+     "expected_output": "Returns 1 on open/close/exists/delete, bytes count on read/write (handles 0..3)",
+     "description": 'Persistent storage supporting real host files and virtual TI "appvar:name" slots.',
+     "example": '#fopen(0, "appvar:hi", "w")\n#fwrite(0, s, V(8))\n#fclose(0)',
+     "insert": '#fopen(0, "appvar:save", "w")', "back": 0,
+     "aliases": ["file", "fopen", "fread", "fwrite", "fclose", "fexists", "fdelete", "appvar", "save", "load"]},
+    {"name": "#pack8 / #pack16 / #pack32 / #unpack8 / #unpack16 / #unpack32", "category": "Binary Packing (v7)",
+     "syntax": "#pack16(buf, V(0), V(2026))   N = #unpack16(buf, V(0))",
+     "expected_output": "Packs little-endian bytes into buf[off..] (#pack->1, #unpack->restored int)",
+     "description": "Compact byte/16-bit/32-bit packing for files & network packets.",
+     "example": "#pack16(pkt, V(0), V(1234))\nN = #unpack16(pkt, V(0))", "insert": "#pack16(pkt, V(0), X)", "back": 0,
+     "aliases": ["pack", "unpack", "binary", "bytes", "packet"]},
+    {"name": "#tcp / #http / #json / #net / #ser / O(#cmd)", "category": "Network & Hardware",
+     "syntax": '#http(2, req, path)  #json(src, "key", dst)  O(#gpio)',
+     "expected_output": "#json returns parsed num/1 & copies value to dst; O(#cmd) calls C/HAL hook",
+     "description": "Sockets, HTTP parsing, JSON field extraction, UDP/UART packet buffers, and hardware bridge.",
+     "example": '#json(cfg, "score", val)', "insert": '#json(src, "key", dst)', "back": 0,
+     "aliases": ["tcp", "http", "json", "net", "ser", "wlan", "gpio", "adc", "uart", "hardware", "syscall"]},
+    {"name": "#fixed / #qmul / #qdiv / #imul / #idiv / #rand / #argc / #argv", "category": "System & Fixed-Point",
+     "syntax": "#fixed(on)  #imul(X, Y)  #rand(100)  #argc  #argv(0, s)",
+     "expected_output": "#rand(n)->0..n-1 (or 0..1 float if n=0); #argc->CLI arg count",
+     "description": "Fast integer/Q16.16 fixed-point mode, PRNG, and command-line argument access.",
+     "example": "N = #rand(V(100))", "insert": "#rand(100)", "back": 0,
+     "aliases": ["fixed", "qmul", "qdiv", "imul", "idiv", "rand", "random", "argc", "argv", "cli"]},
+    {"name": "#mml / #sfx / #beep / #tone / #mus", "category": "Audio & Chiptune",
+     "syntax": '#mml("t140 o4 c e g")  #sfx(1)  #beep(440, 120)  #tone(660, 140, 2)  #mus(1)',
+     "expected_output": "Plays synthesized sound effects, waveforms (0..4), MML tracks, or MIDI OST",
+     "description": "In-engine synth SFX (1..8), multi-voice MML chiptune tracker, and looping tracks.",
+     "example": '#mml("t140 o4 c e g")\n#sfx(2)', "insert": "#sfx(1)", "back": 0,
+     "aliases": ["sound", "audio", "sfx", "music", "mml", "beep", "tone", "mus"]},
+    {"name": "Cf / Cl / Bg / Rc / Sp / Bl / #pack / #fog / #scare", "category": "256-Color PPU & 3D",
+     "syntax": "Cf(c)  Cl(x,y,h,tex,l)  Bg(pa,mode,tint)  Rc(map,zb,px,py,pa,anim)  Sp(...)  Bl(...)",
+     "expected_output": "Renders 256-color Doom PLAYPAL sky/walls/raycast/3D sprites onto 160x120 / 640x360 PPU",
+     "description": "Hardware-style raycaster PPU + atmospheric flashlight fog & true-color overlays.",
+     "example": "Bg(A, V(1), V(0))\nRc(map, zb, X, Y, A, V(0))\nU", "insert": "Rc(map, zb, X, Y, N, V(0))", "back": 0,
+     "aliases": ["doom", "raycast", "3d", "ppu", "fog", "scare", "sprite3d", "blit"]},
+]
+
+
+def search_command_catalog(query: str) -> Tuple[Optional[str], List[Dict[str, object]]]:
+    """Search UCAT commands by name, alias, output, or description (with 'Did you mean' fuzzy fallback)."""
+    q = (query or "").strip()
+    if not q:
+        return None, list(COMMAND_CATALOG)
+    ql = q.lower().lstrip("#")
+    q_words = [w for w in re.split(r"[\s_()]+", q.lower()) if w]
+    scored: List[Tuple[int, Dict[str, object]]] = []
+    fuzzy_best: Optional[Tuple[int, str]] = None
+
+    for item in COMMAND_CATALOG:
+        name = str(item["name"])
+        nl = name.lower()
+        nl_bare = re.split(r"[\s(/]", nl.lstrip("#"))[0]
+        syn_l = str(item["syntax"]).lower()
+        aliases = [str(a).lower() for a in item["aliases"]]  # type: ignore[arg-type]
+        blob = " ".join([nl, syn_l, str(item["category"]).lower(), str(item["expected_output"]).lower(), str(item["description"]).lower(), " ".join(aliases)])
+
+        score = 0
+        if ql == nl_bare or q.lower() == nl:
+            score += 200
+        elif nl_bare.startswith(ql) or nl.startswith(q.lower()):
+            score += 140
+        if ql in aliases:
+            score += 130
+        elif any(a.startswith(ql) for a in aliases):
+            score += 95
+        if q.lower() in blob:
+            score += 75
+        if q_words and all(w in blob for w in q_words):
+            score += 65
+
+        best_dist = min(
+            [_damerau_levenshtein(ql, tok) for tok in ([nl_bare] + aliases) if tok] or [99]
+        )
+        max_allow = 1 if len(ql) <= 3 else (2 if len(ql) <= 7 else 3)
+        if best_dist <= max_allow:
+            fscore = max(20, 90 - best_dist * 24)
+            score = max(score, fscore)
+            if fuzzy_best is None or best_dist < fuzzy_best[0]:
+                fuzzy_best = (best_dist, name)
+
+        if score > 0:
+            scored.append((score, item))
+
+    scored.sort(key=lambda pair: (-pair[0], len(str(pair[1]["name"]))))
+    results = [it for _sc, it in scored]
+    did_you_mean = None
+    if fuzzy_best is not None and results and not any(
+        str(r["name"]).lower().lstrip("#").startswith(ql) or ql in [str(a).lower() for a in r["aliases"]]  # type: ignore[arg-type]
+        for r in results[:2]
+    ):
+        did_you_mean = fuzzy_best[1]
+    return did_you_mean, results
+
+
+ALL_UCAT_KEYWORDS = [
+    "CRA", "CR", "DSP", "UH", "UV", "UCW", "UWC", "IUC", "Mo", "Si", "Co", "Ta",
+    "Sq", "Fl", "Ab", "Ne", "St", "Bt", "An", "Or", "If", "Else", "Elif", "Els", "Elf",
+    "RUL", "For", "Brk", "Cnt", "Swt", "Cas", "Def", "Ret", "AND", "OR", "NOR", "XOR",
+    "SHL", "SHR", "BNT", "NOT", "Pw", "As", "Ac", "At", "At2", "Ln", "Lg", "Ex", "RND",
+    "CEL", "SGN", "MIN", "MAX", "CLP", "LRP", "STRCAT", "STRLEN", "SUBSTR", "STRFIND",
+    "STRCMP", "CHR", "ORD", "TOSTR", "TONUM", "FMT", "INPUT", "FILL", "COPY", "LENGTH",
+    "FIND", "SORT", "TRY", "CATCH", "Cf", "Cl", "Bg", "Rc", "Sp", "Bl", "V", "W", "A", "M", "R", "E", "U", "J", "O",
+]
+
+ALL_DIRECTIVE_NAMES = [
+    "ARY", "DATA", "De", "STR", "STRUCT", "ENUM", "loc", "define", "undef", "ifdef", "ifndef",
+    "if", "elif", "else", "endif", "screen", "screenti83", "screenpc", "IUCAT0", "IUCAT1",
+    "w", "cls", "rgb", "color", "rect", "box", "line", "circle", "disc", "tilemap", "sprite2d",
+    "mml", "net", "ser", "sfx", "beep", "tone", "mus", "fixed", "qmul", "qdiv", "imul", "idiv",
+    "rand", "time", "mousex", "mousey", "lastkey", "halt", "stop", "wait", "pack8", "pack16",
+    "pack32", "pack", "unpack8", "unpack16", "unpack32", "fog", "scare", "fopen", "fread",
+    "fwrite", "fclose", "fexists", "fdelete", "tcp", "http", "json", "throw", "every",
+    "stoptimer", "dt", "clock", "argc", "argv",
+]
+
+# Maps common C/Python/English terms -> UCAT idiomatic equivalents ("Did you mean ...?")
+CODE_HABIT_MAP: Dict[str, Tuple[str, str, int, str]] = {
+    "print": ("#screen E()", '#screen E("")', 2, "Print text/variables to screen in UCAT"),
+    "println": ("#screen E()", '#screen E("")', 2, "Print line to screen in UCAT"),
+    "printf": ("#screen E()", '#screen E("{X}")', 1, "Formatted print using {expr} inside quotes"),
+    "echo": ("#screen E()", '#screen E("")', 2, "Print output to BOTH PC & TI-83"),
+    "while": ("RUL(cond)(...)", "RUL( )(\n    \n)", 7, "Repeat-Until loop (UCAT runs until cond is true) or (( ... ))"),
+    "repeat": ("RUL(cond)(...)", "RUL( )(\n    \n)", 7, "Repeat-Until loop in UCAT"),
+    "for": ("For(v, start, end)(...)", "For(Y, V(0), V(5))(\n    \n)", 2, "Counted loop (counter must be N/X/Y/Z or #loc)"),
+    "else": ("Els(...)", "Els(\n    \n)", 2, "Else branch (also accepts Else(...))"),
+    "elif": ("Elf(cond)(...)", "Elf( )(\n    \n)", 7, "Else-If branch (also accepts Elif(...))"),
+    "switch": ("Swt(e)( Cas(...) Def(...) )", "Swt(N)(\n    Cas(V(1))(  )\n    Def(  )\n)", 10, "Multi-way switch/case dispatch"),
+    "case": ("Cas(v)(...)", "Cas(V(1))(  )", 2, "Case arm inside Swt(...)"),
+    "default": ("Def(...)", "Def(  )", 2, "Fallback arm inside Swt(...)"),
+    "return": ("Ret(expr)", "Ret()", 1, "Return value from @fn(...) back to J(fn(...))"),
+    "break": ("Brk", "Brk", 0, "Exit innermost For / RUL / Swt / (( loop"),
+    "continue": ("Cnt", "Cnt", 0, "Jump to next iteration of For / RUL / (("),
+    "sqrt": ("Sq(x)", "Sq()", 1, "Square root (or R(x))"),
+    "pow": ("Pw(b, e)", "Pw(V(2), V(3))", 0, "Exponentiation b^e"),
+    "power": ("Pw(b, e)", "Pw(V(2), V(3))", 0, "Exponentiation b^e"),
+    "round": ("RND(x)", "RND()", 1, "Round float to nearest integer"),
+    "ceil": ("CEL(x)", "CEL()", 1, "Round up to ceiling integer"),
+    "floor": ("Fl(x)", "Fl()", 1, "Round down to floor integer"),
+    "abs": ("Ab(x)", "Ab()", 1, "Absolute value |x|"),
+    "sign": ("SGN(x)", "SGN()", 1, "Sign (-1, 0, or +1)"),
+    "clamp": ("CLP(x, lo, hi)", "CLP(X, V(0), V(100))", 0, "Clamp x into [lo, hi]"),
+    "lerp": ("LRP(a, b, t)", "LRP(V(0), V(100), V(0.5))", 0, "Linear blend a + (b-a)*t"),
+    "min": ("MIN(a, b)", "MIN(X, Y)", 0, "Smaller of a and b"),
+    "max": ("MAX(a, b)", "MAX(X, Y)", 0, "Larger of a and b"),
+    "sleep": ("UCW(ms)", "UCW(100)", 1, "Sleep ms milliseconds (non-blocking timer-safe)"),
+    "delay": ("UCW(ms)", "UCW(100)", 1, "Delay execution by ms milliseconds"),
+    "wait": ("UCW(ms)", "UCW(100)", 1, "Wait ms milliseconds"),
+    "timer": ("UWC(ms) E J(fn)", "UWC(500) E J()", 1, "Schedule non-blocking timed call (or #every(ms, fn))"),
+    "interval": ("#every(ms, fn)", "#every(1000, tick)", 0, "Run @fn repeatedly every ms"),
+    "string": ('#STR(s) = ""', '#STR(s) = ""', 1, "Declare string variable (up to 16 vars x 128B)"),
+    "format": ('FMT(s, "{X}")', 'FMT(s, "{X}")', 1, "Format interpolated string into s"),
+    "struct": ("#STRUCT(T) { ... }", "#STRUCT(Obj) { x, y, hp }", 0, "Define named struct fields"),
+    "enum": ("#ENUM(E) { ... }", "#ENUM(State) { IDLE, RUN = 10 }", 0, "Define named integer constants"),
+    "array": ("#ARY(name) X=V(w) Y=V(1)", "#ARY(arr) X=V(16) Y=V(1)", 0, "Declare 1D/2D array"),
+    "local": ("#loc(name)", "#loc(tmp)", 0, "Declare local scratch variables inside @func"),
+    "pixel": ("DSP(X= Y=)", "DSP(X=V(64) Y=V(32))", 0, "Plot single pixel on screen"),
+    "hline": ("UH(X= Y=)", "UH(X=V(100) Y=V(32))", 0, "Draw horizontal line from last point"),
+    "vline": ("UV(X= Y=)", "UV(X=V(64) Y=V(50))", 0, "Draw vertical line from last point"),
+    "flush": ("U", "U", 0, "Display Until: flush graphics buffer to LCD/PC"),
+    "clear": ("#cls / CRA", "#cls", 0, "#cls clears screen only; CRA resets N,X,Y,Z too"),
+    "halt": ("#halt", "#halt", 0, "Stop program execution cleanly"),
+    "try": ("TRY(...) CATCH(Z)(...)", "TRY(\n    \n) CATCH(Z)(\n    \n)", 0, "Catch runtime errors / #throw(code) into Z"),
+    "catch": ("CATCH(Z)(...)", "CATCH(Z)(\n    \n)", 2, "Handle error code caught from TRY(...)"),
+    "throw": ("#throw(code)", "#throw(1)", 1, "Raise structured exception caught by TRY/CATCH"),
+    "fopen": ('#fopen(0, "appvar:s", "w")', '#fopen(0, "appvar:save", "w")', 0, "Open host file or TI AppVar stream"),
+    "len": ("LENGTH(arr) / STRLEN(s)", "LENGTH(arr)", 0, "Array length or string length (STRLEN)"),
+    "sizeof": ("LENGTH(arr)", "LENGTH(arr)", 0, "Return declared array size"),
+    "not": ("NOT(x)", "NOT()", 1, "Logical NOT (1 if x==0 else 0)"),
+    "sin": ("Si(x)", "Si()", 1, "Sine in radians"),
+    "cos": ("Co(x)", "Co()", 1, "Cosine in radians"),
+    "tan": ("Ta(x)", "Ta()", 1, "Tangent in radians"),
+    "atan2": ("At2(y, x)", "At2(Y, X)", 0, "2-argument arctangent in radians"),
+    "random": ("#rand(max)", "#rand(10)", 1, "Random integer 0..max-1 (0..1 float if max=0)"),
+    "rand": ("#rand(max)", "#rand(10)", 1, "Random integer 0..max-1 (0..1 float if max=0)"),
+    "input": ('INPUT(s, "PROMPT?")', 'INPUT(s, "?")', 2, "Prompt user for string input into #STR var s"),
+}
+
+CONSTRUCT_GUIDANCE: List[Tuple[str, str, str]] = [
+    (r"For\(\s*$", "For(var, start, end[, step])( body )",
+     "1st arg must be scalar N/X/Y/Z or #loc variable (not arr[i]). Supports Brk and Cnt inside body."),
+    (r"RUL\(\s*$", "RUL(stop_condition)( body )",
+     "Repeat-Until loop: runs body at least once until stop_condition != 0. Example: RUL(Y E V(5))( Y = Y W V(1) )."),
+    (r"UWC\([^()]*\)\s*$", "UWC(ms) E J(label)",
+     "Non-blocking timer! Always put 'E' (or 'F') before J(target): e.g. UWC(500) E J(heartbeat)."),
+    (r"#every\([^()]*$", "#every(ms, fn_name)",
+     "Starts repeating timer calling @fn_name every ms ms without blocking. Stop with #stoptimer(fn_name)."),
+    (r"Swt\([^()]*$", "Swt(expr)( Cas(v)(...) Def(...) )",
+     "Switch value with Cas(V(1))( ... ) arms and optional Def( ... ) fallback. No fallthrough!"),
+    (r"TRY\(\s*$", "TRY( ... ) CATCH(Z)( ... )",
+     "Catches div/0 (err=20), bad Sq/Ln/As domain (err=21), or #throw(code) into var Z without crashing."),
+    (r"#fopen\([^()]*$", '#fopen(handle_0_to_3, path_str, "w"|"r"|"a")',
+     'Opens real file or virtual "appvar:name". Returns 1 on success, 0 on failure.'),
+    (r"#json\([^()]*$", '#json(src_str, "key", dst_str)',
+     'Extracts JSON field "key" into dst_str and returns its numeric value (or 1 for string/true).'),
+    (r"#STRUCT\([^()]*$", "#STRUCT(TypeName) { f1, f2, ... }",
+     "Define record fields, then allocate with #ARY(objs) X=V(8) as TypeName and access objs[0].f1."),
+    (r"#ENUM\([^()]*$", "#ENUM(EnumName) { A, B = 10 }",
+     "Defines named constants (use A or EnumName.A anywhere in expressions)."),
+    (r"#tilemap\([^()]*$", "#tilemap(map_ary, tiles, cam_x, cam_y, tile_sz, flags)",
+     "Blits scrolling 2D tilemap using map array values and palette colors."),
+    (r"#sprite2d\([^()]*$", "#sprite2d(sheet_ary, id, x, y, size_px, flags)",
+     "Blits 2D sprite centered at (x,y); flags: 1=HFlip, 2=VFlip."),
+]
+
+
+def _strip_ucat_comments(src: str) -> str:
+    """Strip _comment_ blocks without misinterpreting '_' inside identifiers or strings."""
+    out: List[str] = []
+    i, n = 0, len(src)
+    while i < n:
+        ch = src[i]
+        if ch == '"':
+            j = i + 1
+            while j < n:
+                if src[j] == "\\" and j + 1 < n:
+                    j += 2
+                    continue
+                if src[j] == '"':
+                    j += 1
+                    break
+                j += 1
+            out.append(src[i:j])
+            i = j
+        elif ch.isalpha() or ch.isdigit():
+            j = i + 1
+            while j < n and (src[j].isalnum() or src[j] == "_"):
+                j += 1
+            out.append(src[i:j])
+            i = j
+        elif ch == "_":
+            end = src.find("_", i + 1)
+            if end < 0:
+                break
+            out.append(" ")
+            i = end + 1
+        else:
+            out.append(ch)
+            i += 1
+    return "".join(out)
+
+
+def extract_program_symbols(src: str) -> Dict[str, object]:
+    """Scan partial or complete UCAT source to discover declared user symbols."""
+    clean = _strip_ucat_comments(src or "")
+    labels: List[str] = []
+    funcs: Dict[str, List[str]] = {}
+    for m in re.finditer(r"@([A-Za-z][A-Za-z0-9_]*)(?:\(([^)]*)\))?", clean):
+        nm = m.group(1)
+        if nm == "end":
+            continue
+        if nm not in labels:
+            labels.append(nm)
+        if m.group(2) is not None and nm not in funcs:
+            funcs[nm] = [a.strip() for a in m.group(2).split(",") if a.strip()]
+
+    structs: Dict[str, List[str]] = {}
+    for m in re.finditer(r"#STRUCT\(\s*([A-Za-z][A-Za-z0-9_]*)\s*\)\s*\{([^}]*)\}", clean):
+        structs[m.group(1)] = [f.strip() for f in m.group(2).split(",") if f.strip()]
+
+    arrays: Dict[str, Optional[str]] = {}
+    for m in re.finditer(
+        r"#ARY\(\s*([A-Za-z][A-Za-z0-9_]*)\s*\)(?:[^\n]*?\bas\s+([A-Za-z][A-Za-z0-9_]*))?", clean
+    ):
+        arrays[m.group(1)] = m.group(2)
+    for m in re.finditer(r"#DATA\(\s*([A-Za-z][A-Za-z0-9_]*)\s*\)", clean):
+        arrays.setdefault(m.group(1), None)
+
+    enums: Dict[str, List[str]] = {}
+    enum_members: List[str] = []
+    for m in re.finditer(r"#ENUM\(\s*([A-Za-z][A-Za-z0-9_]*)\s*\)\s*\{([^}]*)\}", clean):
+        members: List[str] = []
+        for raw_m in m.group(2).split(","):
+            mn = raw_m.split("=", 1)[0].strip()
+            if mn:
+                members.append(mn)
+                if mn not in enum_members:
+                    enum_members.append(mn)
+        enums[m.group(1)] = members
+
+    strings = re.findall(r"#STR\(\s*([A-Za-z][A-Za-z0-9_]*)\s*\)", clean)
+    aliases = re.findall(r"#De\(\s*([A-Za-z][A-Za-z0-9_]*)\s*,", clean)
+    defines = re.findall(r"#define\s+([A-Za-z][A-Za-z0-9_]*)", clean)
+    locals_l: List[str] = []
+    for m in re.finditer(r"#loc\(([^)]*)\)", clean):
+        for raw_l in m.group(1).split(","):
+            lnm = raw_l.split("=", 1)[0].strip()
+            if lnm and lnm not in locals_l:
+                locals_l.append(lnm)
+
+    return {
+        "labels": labels,
+        "funcs": funcs,
+        "structs": structs,
+        "arrays": arrays,
+        "enums": enums,
+        "enum_members": enum_members,
+        "strings": list(dict.fromkeys(strings)),
+        "aliases": list(dict.fromkeys(aliases)),
+        "defines": list(dict.fromkeys(defines)),
+        "locals": locals_l,
+    }
+
+
+def _best_fuzzy_matches(token: str, candidates: List[str], limit: int = 5) -> List[str]:
+    tl = token.lower()
+    if not tl:
+        return candidates[:limit]
+    scored: List[Tuple[int, str]] = []
+    for cand in candidates:
+        cl = cand.lower()
+        if cl == tl:
+            scored.append((0, cand))
+            continue
+        if cl.startswith(tl):
+            scored.append((1, cand))
+            continue
+        dist = _damerau_levenshtein(tl, cl)
+        max_d = 1 if len(tl) <= 3 else (2 if len(tl) <= 7 else 3)
+        if dist <= max_d:
+            scored.append((2 + dist, cand))
+        elif len(tl) >= 3 and tl in cl:
+            scored.append((6, cand))
+    scored.sort(key=lambda x: (x[0], len(x[1]), x[1].lower()))
+    out: List[str] = []
+    for _, c in scored:
+        if c not in out:
+            out.append(c)
+        if len(out) >= limit:
+            break
+    return out
+
+
+def _catalog_hint_for_token(tok: str) -> str:
+    _, res = search_command_catalog(tok)
+    if res:
+        top = res[0]
+        return f"{top['syntax']}  ->  {top['expected_output']}  ({top['description']})"
+    return ""
+
+
+def suggest_code_help(
+    line_before_cursor: str,
+    source_context: str = "",
+    error: Optional[ucat.UcatError] = None,
+    full_line: str = "",
+) -> Dict[str, object]:
     """
-    Analyze text immediately before the cursor and return:
-      (hint_banner, [(pill_label, replacement_text, replace_len, cursor_back, tooltip), ...])
+    Thorough UCAT code helper providing 'Did you mean ...?' fuzzy corrections,
+    symbol-aware completions (@labels, #ARY, #STRUCT fields, #ENUM members), and syntax help.
     """
+    syms = extract_program_symbols(source_context)
+    labels: List[str] = syms["labels"]  # type: ignore[assignment]
+    funcs: Dict[str, List[str]] = syms["funcs"]  # type: ignore[assignment]
+    structs: Dict[str, List[str]] = syms["structs"]  # type: ignore[assignment]
+    arrays: Dict[str, Optional[str]] = syms["arrays"]  # type: ignore[assignment]
+    enums: Dict[str, List[str]] = syms["enums"]  # type: ignore[assignment]
+
+    # 1. IUC(Key) key completion + fuzzy "Did you mean?"
     m_iuc = re.search(r"IUC\(\s*([A-Za-z0-9_]*)$", line_before_cursor)
     if m_iuc:
-        frag = m_iuc.group(1).lower()
-        picks = [k for k in ALL_KEY_NAMES if k.lower().startswith(frag)] or ALL_KEY_NAMES
-        items = [(k, f"{k})", len(m_iuc.group(1)), 0, f"Insert key IUC({k})") for k in picks[:10]]
-        return "Keyboard / Mouse Key (IUC):", items
+        frag = m_iuc.group(1)
+        fl = frag.lower()
+        picks = [k for k in ALL_KEY_NAMES if k.lower().startswith(fl)]
+        banner = "Keyboard / Mouse Key (IUC):"
+        if not picks and frag:
+            picks = _best_fuzzy_matches(frag, ALL_KEY_NAMES, limit=8)
+            if picks:
+                banner = f"Did you mean IUC({picks[0]})?"
+        if not picks:
+            picks = ALL_KEY_NAMES
+        items = [(k, f"{k})", len(frag), 0, f"Insert key IUC({k})") for k in picks[:9]]
+        return {
+            "banner": banner,
+            "detail": "IUC(Key) evaluates to 1 while pressed/latched, else 0. Supports Arrows, WASD, Enter, Space, Esc, 2nd, Clear, Click, Any.",
+            "did_you_mean": f"IUC({picks[0]})" if ("Did you mean" in banner and picks) else None,
+            "pills": items,
+        }
 
+    # 2. #color(name) completion + fuzzy "Did you mean?"
     m_col = re.search(r"#color\(\s*([A-Za-z]*)$", line_before_cursor)
     if m_col:
-        frag = m_col.group(1).lower()
-        names = [c for c in sorted(ucat.COLOR_PRESETS) if c.startswith(frag)] or sorted(ucat.COLOR_PRESETS)
-        items = [(c, f"{c})", len(m_col.group(1)), 0, f"RGB {ucat.COLOR_PRESETS[c]}") for c in names[:10]]
-        return "Named Color (#color):", items
+        frag = m_col.group(1)
+        fl = frag.lower()
+        all_cols = sorted(ucat.COLOR_PRESETS)
+        names = [c for c in all_cols if c.startswith(fl)]
+        banner = "Named Color (#color):"
+        if not names and frag:
+            names = _best_fuzzy_matches(frag, all_cols, limit=8)
+            if names:
+                banner = f"Did you mean #color({names[0]})?"
+        if not names:
+            names = all_cols
+        items = [(c, f"{c})", len(frag), 0, f"RGB {ucat.COLOR_PRESETS[c]}") for c in names[:9]]
+        return {
+            "banner": banner,
+            "detail": "Sets active true-RGB / TI-83 PLAYPAL color for #rect, #box, #line, #circle, #disc, and #w.",
+            "did_you_mean": f"#color({names[0]})" if ("Did you mean" in banner and names) else None,
+            "pills": items,
+        }
 
+    # 3. Hardware bridge O(#cmd)
     m_sys = re.search(r"O\(#([A-Za-z0-9_]*)$", line_before_cursor)
     if m_sys:
-        frag = m_sys.group(1).lower()
-        cmds = [c for c in ("gpio", "adc", "pwm", "mus", "wlan", "i2c", "spi", "uart", "ble") if c.startswith(frag)]
-        items = [(f"#{c}", f"{c})", len(m_sys.group(1)), 0, f"Hardware syscall O(#{c})") for c in cmds]
-        return "Hardware Bridge O(#cmd):", items
+        frag = m_sys.group(1)
+        cmds_all = ["gpio", "adc", "pwm", "mus", "wlan", "i2c", "spi", "uart", "ble"]
+        cmds = [c for c in cmds_all if c.startswith(frag.lower())] or _best_fuzzy_matches(frag, cmds_all, 6) or cmds_all
+        items = [(f"#{c}", f"{c})", len(frag), 0, f"Hardware syscall O(#{c})") for c in cmds]
+        return {
+            "banner": f"Did you mean O(#{cmds[0]})?" if (frag and cmds and not cmds[0].startswith(frag.lower())) else "Hardware Bridge O(#cmd):",
+            "detail": "Passes N, X, Y, Z registers to HAL / hardware driver callback O(#cmd).",
+            "did_you_mean": None,
+            "pills": items,
+        }
 
+    # 4. Dot completion: Struct field (arr[i].fld) or Enum member (EN.MEM)
+    m_dot = re.search(r"([A-Za-z][A-Za-z0-9_]*)(?:\[[^\]]*\])?\.([A-Za-z0-9_]*)$", line_before_cursor)
+    if m_dot:
+        base, frag = m_dot.group(1), m_dot.group(2)
+        cands: List[str] = []
+        kind_desc = "Member"
+        if base in enums:
+            cands = enums[base]
+            kind_desc = f"#ENUM({base}) constant"
+        elif base in arrays and arrays[base] in structs:
+            cands = structs[arrays[base]]  # type: ignore[index]
+            kind_desc = f"#STRUCT({arrays[base]}) field on {base}[]"
+        else:
+            for fl in structs.values():
+                for fnm in fl:
+                    if fnm not in cands:
+                        cands.append(fnm)
+        if cands:
+            picks = [c for c in cands if c.lower().startswith(frag.lower())]
+            banner = f"{kind_desc} completion:"
+            if not picks and frag:
+                picks = _best_fuzzy_matches(frag, cands, 7)
+                if picks:
+                    banner = f"Did you mean '{base}.{picks[0]}'?" if base in enums else f"Did you mean '.{picks[0]}'?"
+            if not picks:
+                picks = cands
+            items = [(p, p, len(frag), 0, f"Insert {kind_desc} '{p}'") for p in picks[:8]]
+            return {
+                "banner": banner,
+                "detail": f"Valid fields/constants for '{base}': {', '.join(cands[:12])}",
+                "did_you_mean": picks[0] if picks else None,
+                "pills": items,
+            }
+
+    # 5. Label/Function completion inside J(...), #every(..., ), #stoptimer(...)
+    m_jmp = re.search(r"(?:J\(|#every\([^,]+,\s*|#stoptimer\(\s*)([A-Za-z0-9_]*)$", line_before_cursor)
+    if m_jmp and labels:
+        frag = m_jmp.group(1)
+        picks = [lb for lb in labels if lb.lower().startswith(frag.lower())]
+        banner = "Jump / Subroutine Target:"
+        if not picks and frag:
+            picks = _best_fuzzy_matches(frag, labels, 7)
+            if picks:
+                banner = f"Did you mean '{picks[0]}'?"
+        if not picks:
+            picks = labels
+        items = []
+        for lb in picks[:8]:
+            if lb in funcs and "(" in line_before_cursor.split()[-1] and "J(" in line_before_cursor:
+                args_s = ", ".join(funcs[lb])
+                lbl_s = f"{lb}({args_s})"
+                rep_s = f"{lb}()" if line_before_cursor.endswith("J(" + frag) else lb
+                items.append((lbl_s, rep_s if line_before_cursor.endswith("J(" + frag) else lb, len(frag), 0, f"Call @{lbl_s}"))
+            else:
+                items.append((lb, lb, len(frag), 0, f"Target @{lb}"))
+        return {
+            "banner": banner,
+            "detail": f"Declared @labels in file: {', '.join('@' + x for x in labels[:12])}",
+            "did_you_mean": picks[0] if ("Did you mean" in banner and picks) else None,
+            "pills": items,
+        }
+
+    # 5b. Closed J(unknown_label) right before cursor (e.g. "J(gam_ovr)" with auto-closed paren)
+    m_jmp_done = re.search(r"J\(\s*([A-Za-z][A-Za-z0-9_]*)\s*\)$", line_before_cursor)
+    if m_jmp_done and labels:
+        frag = m_jmp_done.group(1)
+        if frag not in labels:
+            picks = [lb for lb in labels if lb.lower() == frag.lower()] or _best_fuzzy_matches(frag, labels, 7)
+            if picks:
+                return {
+                    "banner": f"Did you mean '{picks[0]}' in J({picks[0]})?",
+                    "detail": f"@{frag} is not declared. Declared @labels: {', '.join('@' + x for x in labels[:12])}",
+                    "did_you_mean": picks[0],
+                    "pills": [(f"-> J({p})", f"J({p})", len(m_jmp_done.group(0)), 0, f"Fix jump target -> @{p}") for p in picks[:6]],
+                }
+
+    # 6. Directive completion & fuzzy "Did you mean #...?"
     m_hash = re.search(r"(#[A-Za-z0-9_]*)$", line_before_cursor)
     if m_hash:
         typed = m_hash.group(1)
         low = typed.lower()
+        bare = low.lstrip("#")
         if low.startswith("#scr"):
             items = [
                 ("screenti83", "#screenti83 E()", len(typed), 1, "Output to TI-83 CE Screen only"),
@@ -313,30 +1210,216 @@ def suggest_corrector_items(line_before_cursor: str) -> Tuple[str, List[Tuple[st
                 ("#screen E()", "#screen E()", len(typed), 1, "Output to BOTH screens"),
                 ("#screen #w()", "#w()", len(typed), 1, "Draw 5x7 text directly on LCD"),
             ]
-            return "Choose target screen (#screen -> screenti83 or screenpc):", items
+            return {
+                "banner": "Choose target screen (#screen -> screenti83 or screenpc):",
+                "detail": "#screen E(...) prints to BOTH PC & TI-83; #screenti83 targets calculator only; #screenpc targets desktop only.",
+                "did_you_mean": None,
+                "pills": items,
+            }
         matched = [
             it for it in ALL_DIRECTIVE_SUGGESTIONS
-            if it[0].lower().startswith(low.lstrip("#")) or it[1].lower().startswith(low)
+            if it[0].lower().lstrip("#").startswith(bare) or it[1].lower().startswith(low)
         ]
+        banner = "Directives (#):"
+        did = None
+        if not matched and bare:
+            # Fuzzy match directives AND check if user typed a keyword like #for or #while with '#'
+            if bare in CODE_HABIT_MAP:
+                cname, rep, bk, desc = CODE_HABIT_MAP[bare]
+                did = cname
+                banner = f"Did you mean '{cname}'? (no '#' needed)"
+                items = [(cname, rep, len(typed), bk, desc)]
+                return {"banner": banner, "detail": desc, "did_you_mean": did, "pills": items}
+            fdirs = _best_fuzzy_matches(bare, ALL_DIRECTIVE_NAMES, 6)
+            if fdirs:
+                did = "#" + fdirs[0]
+                banner = f"Did you mean '#{fdirs[0]}'?"
+                for fd in fdirs:
+                    for it in ALL_DIRECTIVE_SUGGESTIONS:
+                        if it[0].lower().lstrip("#").startswith(fd.lower()) and it not in matched:
+                            matched.append(it)
+                            break
+                    else:
+                        matched.append((f"#{fd}", f"#{fd}()", 1, f"Directive #{fd}"))
         if not matched:
             matched = ALL_DIRECTIVE_SUGGESTIONS
-        items = [(lbl, ins, len(typed), back, desc) for lbl, ins, back, desc in matched[:9]]
-        return "Directives (#):", items
+        items = [(lbl, ins, len(typed), back, desc) for lbl, ins, back, desc in matched[:8]]
+        top_hint = _catalog_hint_for_token(matched[0][0]) if matched else ""
+        return {
+            "banner": banner,
+            "detail": top_hint or "Use # for built-in directives (#screen, #w, #ARY, #STR, #STRUCT, #ENUM, #fopen, #every).",
+            "did_you_mean": did,
+            "pills": items,
+        }
 
-    return (
-        "Tip: Type #screen for screenti83/screenpc, #w for bitmap text, #color/#rgb, #sfx, IUC(Any)",
-        [
+    # 7. Check construct guidance when typing inside For(, RUL(, UWC(, #every(, Swt(, TRY(, #fopen(, etc.
+    for pat, syn_title, guide_txt in CONSTRUCT_GUIDANCE:
+        if re.search(pat, line_before_cursor):
+            return {"banner": f"Syntax: {syn_title}", "detail": guide_txt, "did_you_mean": None, "pills": []}
+
+    # 8. Word at cursor: detect C/Python habits, lowercase/typo keywords, or mistyped user symbols!
+    m_word = re.search(r"([A-Za-z][A-Za-z0-9_]*)$", line_before_cursor)
+    if m_word:
+        w = m_word.group(1)
+        wl = w.lower()
+        exact_known = set(ALL_UCAT_KEYWORDS) | {"N", "X", "Y", "Z", "as"} | set(labels) | set(arrays) | set(syms["strings"]) | set(syms["aliases"]) | set(syms["defines"]) | set(syms["locals"]) | set(syms["enum_members"]) | set(enums) | set(structs)  # type: ignore[arg-type]
+        if wl in CODE_HABIT_MAP and w not in exact_known:
+            cname, rep, bk, desc = CODE_HABIT_MAP[wl]
+            return {
+                "banner": f"Did you mean '{cname}'?",
+                "detail": f"Instead of '{w}', UCAT uses {cname}: {desc}.",
+                "did_you_mean": cname,
+                "pills": [(f"Did you mean {cname}", rep, len(w), bk, desc)],
+            }
+        if w not in exact_known and len(w) >= 2:
+            # Bare directive written without '#'? (e.g. screenti83, screen, every, fopen, cls)
+            if wl in [d.lower() for d in ALL_DIRECTIVE_NAMES]:
+                dname = next(d for d in ALL_DIRECTIVE_NAMES if d.lower() == wl)
+                rep = f"#{dname} E()" if dname in ("screen", "screenti83", "screenpc") else f"#{dname}()"
+                bk = 1
+                if dname in ("cls", "halt", "stop", "dt", "argc", "time", "mousex", "mousey", "lastkey"):
+                    rep, bk = f"#{dname}", 0
+                return {
+                    "banner": f"Did you mean '#{dname}'? (missing '#')",
+                    "detail": f"Add '#' before '{dname}' in UCAT. {_catalog_hint_for_token(dname)}",
+                    "did_you_mean": f"#{dname}",
+                    "pills": [(f"-> #{dname}", rep, len(w), bk, f"Insert missing '#' -> #{dname}")],
+                }
+            # Lowercase UCAT keyword?
+            lc_hit = next((k for k in ALL_UCAT_KEYWORDS if k.lower() == wl and k != w), None)
+            if lc_hit:
+                rep = f"{lc_hit}()" if lc_hit in ("DSP", "UH", "UV", "UCW", "UWC", "IUC", "If", "Else", "Elif", "Els", "Elf", "For", "RUL", "Swt", "Cas", "Def", "Ret", "TRY", "CATCH", "V", "J", "O", "Sq", "Fl", "Ab", "Si", "Co", "Ta", "Pw", "As", "Ac", "At", "At2", "Ln", "Lg", "Ex", "RND", "CEL", "SGN", "MIN", "MAX", "CLP", "LRP", "FILL", "COPY", "LENGTH", "FIND", "SORT", "STRCAT", "STRLEN", "SUBSTR", "STRFIND", "STRCMP", "CHR", "ORD", "TOSTR", "TONUM", "FMT", "INPUT", "NOT", "BNT") else lc_hit
+                bk = 1 if rep.endswith("()") else 0
+                return {
+                    "banner": f"Did you mean '{lc_hit}'? (UCAT is case-sensitive)",
+                    "detail": _catalog_hint_for_token(lc_hit) or f"UCAT keywords are case-sensitive: write '{lc_hit}' instead of '{w}'.",
+                    "did_you_mean": lc_hit,
+                    "pills": [(f"-> {rep}", rep, len(w), bk, f"Fix casing -> {lc_hit}")],
+                }
+            # Fuzzy search across UCAT keywords + directives + user symbols!
+            user_syms = list(dict.fromkeys(list(arrays.keys()) + syms["strings"] + syms["aliases"] + syms["locals"] + syms["enum_members"] + labels))  # type: ignore[arg-type]
+            f_user = _best_fuzzy_matches(w, user_syms, 3)
+            f_kw = _best_fuzzy_matches(w, ALL_UCAT_KEYWORDS, 3)
+            f_all = f_user + [k for k in f_kw if k not in f_user]
+            if f_all:
+                pills = []
+                for c in f_all[:4]:
+                    is_fn = c in ALL_UCAT_KEYWORDS and c not in ("CRA", "Brk", "Cnt", "U", "W", "A", "M", "R", "E", "Mo", "Ne", "St", "Bt", "An", "Or", "AND", "OR", "NOR", "XOR", "SHL", "SHR")
+                    rep = f"{c}()" if (is_fn and len(c) >= 2) else c
+                    pills.append((f"-> {rep}", rep, len(w), 1 if rep.endswith("()") else 0, f"Replace '{w}' with '{c}'"))
+                return {
+                    "banner": f"Did you mean '{f_all[0]}'?",
+                    "detail": _catalog_hint_for_token(f_all[0]) or f"Replace unknown '{w}' with closest match '{f_all[0]}'.",
+                    "did_you_mean": f_all[0],
+                    "pills": pills,
+                }
+
+    # 9. Active error guidance fallback
+    if error is not None:
+        exp = explain_error_thoroughly(source_context, error)
+        return {
+            "banner": exp["short_title"],
+            "detail": exp["detail"],
+            "did_you_mean": exp.get("did_you_mean"),
+            "pills": [
+                ("screenti83", "#screenti83 E()", 0, 1, "Print on TI-83 screen"),
+                ("screenpc", "#screenpc E()", 0, 1, "Print on PC screen"),
+                ("For(...)", "For(Y, V(0), V(5))(\n    \n)", 0, 2, "Counted loop template"),
+                ("UWC Timer", "UWC(500) E J()", 0, 1, "Non-blocking timer"),
+            ],
+        }
+
+    return {
+        "banner": "Helper Ready: type #screen, For(, RUL(, UWC(, or mistype any command for 'Did you mean?'",
+        "detail": "Shortcuts: Ctrl+Space or Tab accepts top pill; use Search Cmd above to check any command's output & syntax.",
+        "did_you_mean": None,
+        "pills": [
             ("screenti83", "#screenti83 E()", 0, 1, "Print on TI-83 screen"),
             ("screenpc", "#screenpc E()", 0, 1, "Print on PC screen"),
             ('#w("")', '#w("")', 0, 2, "Write text onto pixel canvas"),
             ("#color(cyan)", "#color(cyan)", 0, 0, "Set RGB color"),
             ("#sfx(1)", "#sfx(1)", 0, 1, "Play arcade SFX"),
         ],
-    )
+    }
+
+
+def suggest_corrector_items(line_before_cursor: str, source_context: str = "") -> Tuple[str, List[Tuple[str, str, int, int, str]]]:
+    """
+    Analyze text immediately before the cursor and return:
+      (hint_banner, [(pill_label, replacement_text, replace_len, cursor_back, tooltip), ...])
+    """
+    res = suggest_code_help(line_before_cursor, source_context=source_context)
+    return str(res["banner"]), list(res["pills"])  # type: ignore[arg-type]
+
+
+def explain_error_thoroughly(src: str, err: Optional[ucat.UcatError]) -> Dict[str, Optional[str]]:
+    """Produce a plain-English 'Did you mean ...?' + explanation + fix example for a compile error."""
+    if err is None:
+        return {"short_title": "Ready", "detail": "", "did_you_mean": None, "example": ""}
+    lines = src.splitlines()
+    ln = lines[err.line - 1] if 1 <= err.line <= len(lines) else ""
+    syms = extract_program_symbols(src)
+    labels: List[str] = syms["labels"]  # type: ignore[assignment]
+    arrays: Dict[str, Optional[str]] = syms["arrays"]  # type: ignore[assignment]
+    fix = compute_autofix(src, err)
+    did: Optional[str] = None
+    detail = err.message
+    example = ""
+
+    if "Expected 'E'" in err.message and "UWC(" in ln:
+        did = "UWC(ms) E J(label)"
+        detail = "UWC requires 'E' (or 'F') between UWC(ms) and J(target). UWC schedules the timer without blocking."
+        example = "UWC(500) E J(heartbeat)"
+    elif "Expected 'E'" in err.message and re.search(r"#screen", ln):
+        did = "#screen E(...)"
+        detail = "Screen print directives need 'E(...)' around the text or variable to output."
+        example = '#screen E("HELLO {X}")'
+    elif err.code == "UCAT_ERR_UNDEFINED_LABEL":
+        m = re.search(r"(?:J\(|CR\(|#every\([^,]+,\s*|#stoptimer\(\s*)([A-Za-z][A-Za-z0-9_]*)", ln)
+        bad = m.group(1) if m else ""
+        cands = _best_fuzzy_matches(bad, labels, 3) if bad and labels else []
+        if cands:
+            did = f"@{cands[0]}"
+            detail = f"Label '{bad}' is not defined. Did you mean '@{cands[0]}'?"
+        else:
+            detail = f"Jump/Call target '{bad or '?'}' has no matching '@name' definition in this file."
+        example = "@my_target\n  #screen E(HIT)\n@end"
+    elif err.code == "UCAT_ERR_UNDEFINED_ARRAY":
+        m = re.search(r"([A-Za-z][A-Za-z0-9_]*)\s*\[", ln)
+        bad = m.group(1) if m else ""
+        cands = _best_fuzzy_matches(bad, list(arrays.keys()), 3) if bad and arrays else []
+        if cands:
+            did = cands[0]
+            detail = f"Array '{bad}' is not declared. Did you mean '{cands[0]}'?"
+        else:
+            detail = f"Declare arrays with #ARY(name) X=V(size) Y=V(1) before indexing with [...]."
+        example = "#ARY(arr) X=V(16) Y=V(1)\narr[0] = V(42)"
+    elif "Use N/X/Y/Z or #loc variable as For loop counter" in err.message:
+        did = "For(Y, V(0), V(5))(...)"
+        detail = "For() loop counter must be a fast scalar register (N, X, Y, Z) or #loc variable — not an array element."
+        example = "For(Y, V(0), V(5))( X = X W Y )"
+    elif err.code == "UCAT_ERR_UNCLOSED_COMMENT":
+        did = "_comment_"
+        detail = "Comments start and end with '_' (underscores). Make sure there isn't a stray '_' without a closing partner."
+        example = "_ this is a comment _"
+    elif err.code == "UCAT_ERR_UNCLOSED_LOOP":
+        did = "))"
+        detail = "You opened a main loop with '((' without a matching closing '))'."
+        example = "((\n  U\n  UCW(30)\n))"
+    elif err.code == "UCAT_ERR_UNCLOSED_BLOCK":
+        did = "@end"
+        detail = "Subroutine block '@name' or '#IUCAT0' needs a closing '@end'."
+        example = "@tick\n  Z = Z W V(1)\n@end"
+    elif fix is not None:
+        did = fix[0]
+        detail = f"Suggested auto-repair: {fix[0]}"
+
+    short = f"Did you mean '{did}'?" if did else f"[{err.code}] {err.message}"
+    return {"short_title": short, "detail": detail, "did_you_mean": did, "example": example}
 
 
 def compute_autofix(src: str, err: Optional[ucat.UcatError]) -> Optional[Tuple[str, str]]:
-    """Suggest a concrete 1-click full-source repair when a syntax/compile error occurs."""
+    """Suggest a concrete 1-click full-source repair when a syntax/compile/symbol error occurs."""
     if err is None:
         return None
     lines = src.splitlines()
@@ -355,19 +1438,72 @@ def compute_autofix(src: str, err: Optional[ucat.UcatError]) -> Optional[Tuple[s
         return ("Append closing '@end'", src.rstrip() + "\n@end\n")
     if err.code == "UCAT_ERR_UNCLOSED_PAREN":
         return ("Add missing ')' on line", "\n".join(lines[:idx] + [ln + ")"] + lines[idx + 1:]))
+    if "Unclosed '#if'" in err.message:
+        return ("Append missing '#endif'", src.rstrip() + "\n#endif\n")
 
-    # Check common typos on the offending line
     fixed_ln = ln
-    # 0. `UWC(ms) J(...)` missing `E` or `F`
+    syms = extract_program_symbols(src)
+    labels: List[str] = syms["labels"]  # type: ignore[assignment]
+    arrays: Dict[str, Optional[str]] = syms["arrays"]  # type: ignore[assignment]
+
+    # 0. Undefined label / timer target -> fuzzy "Did you mean @label?"
+    if err.code == "UCAT_ERR_UNDEFINED_LABEL" and labels:
+        m_lbl = re.search(r"(J\(|CR\(|#every\([^,]+,\s*|#stoptimer\(\s*)([A-Za-z][A-Za-z0-9_]*)", fixed_ln)
+        if m_lbl:
+            close = _best_fuzzy_matches(m_lbl.group(2), labels, 1)
+            if close:
+                rep = fixed_ln[:m_lbl.start(2)] + close[0] + fixed_ln[m_lbl.end(2):]
+                return (f"Did you mean '@{close[0]}'?", "\n".join(lines[:idx] + [rep] + lines[idx + 1:]))
+
+    # 0b. Undefined array -> fuzzy "Did you mean arr?"
+    if err.code == "UCAT_ERR_UNDEFINED_ARRAY" and arrays:
+        m_ar = re.search(r"\b([A-Za-z][A-Za-z0-9_]*)\s*\[", fixed_ln)
+        if m_ar:
+            close = _best_fuzzy_matches(m_ar.group(1), list(arrays.keys()), 1)
+            if close:
+                rep = fixed_ln[:m_ar.start(1)] + close[0] + fixed_ln[m_ar.end(1):]
+                return (f"Did you mean '{close[0]}'?", "\n".join(lines[:idx] + [rep] + lines[idx + 1:]))
+
+    # 0c. Struct field or Enum member typo after '.'
+    if "field" in err.message.lower() or "enum" in err.message.lower():
+        m_dot = re.search(r"([A-Za-z][A-Za-z0-9_]*)(?:\[[^\]]*\])?\.([A-Za-z][A-Za-z0-9_]*)", fixed_ln)
+        if m_dot:
+            base, fld = m_dot.group(1), m_dot.group(2)
+            structs: Dict[str, List[str]] = syms["structs"]  # type: ignore[assignment]
+            enums: Dict[str, List[str]] = syms["enums"]  # type: ignore[assignment]
+            pool = enums.get(base) or (structs.get(arrays.get(base) or "", [])) or [f for fl in structs.values() for f in fl]
+            close = _best_fuzzy_matches(fld, pool, 1)
+            if close:
+                rep = fixed_ln[:m_dot.start(2)] + close[0] + fixed_ln[m_dot.end(2):]
+                return (f"Did you mean '.{close[0]}'?", "\n".join(lines[:idx] + [rep] + lines[idx + 1:]))
+
+    # 1. `UWC(ms) J(...)` missing `E` or `F`
     m_uwc = re.sub(r"\bUWC\(([^()]*)\)\s+(?=J\()", r"UWC(\1) E ", fixed_ln)
     if m_uwc != fixed_ln:
-        return ("Insert 'E' in UWC(ms) E J(label)", chr(10).join(lines[:idx] + [m_uwc] + lines[idx + 1:]))
-    # 1. `#screen(...)` / `#screenti83(...)` / `#screenpc(...)` missing `E`
+        return ("Insert 'E' in UWC(ms) E J(label)", "\n".join(lines[:idx] + [m_uwc] + lines[idx + 1:]))
+
+    # 1b. `#screen(...)` / `#screenti83(...)` / `#screenpc(...)` missing `E`
     m_scr = re.sub(r"(?<!\w)#(screen|screenti83|screenpc)\s*\(", r"#\1 E(", fixed_ln)
     if m_scr != fixed_ln:
         return ("Insert missing 'E' in #screen E(...)", "\n".join(lines[:idx] + [m_scr] + lines[idx + 1:]))
 
-    # 2. Python-style `# comment` line -> `_comment_`
+    # 2. Fuzzy directive typo `#scren` -> `#screen` or `#for` -> `For` before assuming `# comment`
+    m_hdir = re.match(r"^(\s*)#([A-Za-z][A-Za-z0-9_]*)\b(.*)$", fixed_ln)
+    if m_hdir:
+        d_raw, tail = m_hdir.group(2), m_hdir.group(3)
+        if d_raw.lower() in CODE_HABIT_MAP and d_raw not in ALL_DIRECTIVE_NAMES:
+            cname, _, _, _ = CODE_HABIT_MAP[d_raw.lower()]
+            base_kw = cname.split("(")[0]
+            rep_k = f"{m_hdir.group(1)}{base_kw}{tail}"
+            return (f"Did you mean '{base_kw}' (no '#')?", "\n".join(lines[:idx] + [rep_k] + lines[idx + 1:]))
+        if d_raw not in ALL_DIRECTIVE_NAMES:
+            close_d = _best_fuzzy_matches(d_raw, ALL_DIRECTIVE_NAMES, 1)
+            if close_d and _damerau_levenshtein(d_raw.lower(), close_d[0].lower()) <= 2:
+                fix_tail = f" E{tail}" if (close_d[0] in ("screen", "screenti83", "screenpc") and tail.lstrip().startswith("(")) else tail
+                rep_d = f"{m_hdir.group(1)}#{close_d[0]}{fix_tail}"
+                return (f"Did you mean '#{close_d[0]}'?", "\n".join(lines[:idx] + [rep_d] + lines[idx + 1:]))
+
+    # 3. Python-style `# comment` line -> `_comment_`
     m_hash_c = re.match(
         r"^(\s*)#(?!ARY|DATA|De|screen|screenti83|screenpc|IUCAT0|IUCAT1|w\b|cls\b|rgb|color|rect|box|line|circle|disc|"
         r"tilemap|sprite2d|mml|net|ser|sfx|beep|tone|mus|fixed|qmul|qdiv|imul|idiv|rand|time|mousex|mousey|lastkey|"
@@ -380,15 +1516,37 @@ def compute_autofix(src: str, err: Optional[ucat.UcatError]) -> Optional[Tuple[s
         rep_c = f"{m_hash_c.group(1)}_ {m_hash_c.group(2).strip().replace('_', '-')} _"
         return ("Convert '#' comment to UCAT _comment_", "\n".join(lines[:idx] + [rep_c] + lines[idx + 1:]))
 
-    # 3. Unknown key typo inside IUC(...)
+    # 4. Unknown key typo inside IUC(...)
     m_ik = re.search(r"IUC\(\s*([A-Za-z0-9_]+)\s*\)", fixed_ln)
     if m_ik and "Unknown key" in err.message:
-        close = difflib.get_close_matches(m_ik.group(1), ALL_KEY_NAMES, n=1, cutoff=0.45)
+        close = _best_fuzzy_matches(m_ik.group(1), ALL_KEY_NAMES, 1)
         if close:
             rep_k = fixed_ln[:m_ik.start(1)] + close[0] + fixed_ln[m_ik.end(1):]
-            return (f"Fix key typo -> IUC({close[0]})", "\n".join(lines[:idx] + [rep_k] + lines[idx + 1:]))
+            return (f"Did you mean IUC({close[0]})?", "\n".join(lines[:idx] + [rep_k] + lines[idx + 1:]))
 
-    # 4. Lowercase built-in command keywords
+    # 5. Missing '#' before bare directive name (e.g. `screen E(...)`, `every(...)`)
+    bare_dir_re = r"(?<![#\w\.])(screen|screenti83|screenpc|every|stoptimer|fopen|fread|fwrite|fclose|fexists|fdelete|pack8|pack16|pack32|unpack8|unpack16|unpack32|json|http|tcp|throw|rgb|color|rect|box|line|circle|disc|tilemap|sprite2d|mml|sfx|beep|tone|mus|cls|halt|ARY|DATA|STRUCT|ENUM|STR|loc)\b"
+    m_bd = re.search(bare_dir_re, fixed_ln)
+    if m_bd:
+        rep_bd = fixed_ln[:m_bd.start(1)] + "#" + fixed_ln[m_bd.start(1):]
+        return (f"Add missing '#' -> #{m_bd.group(1)}", "\n".join(lines[:idx] + [rep_bd] + lines[idx + 1:]))
+
+    # 6. C/Python keywords -> UCAT equivalents
+    habit_pairs = [
+        (r"\bwhile\s*\(", "RUL("), (r"\bprint\s*\(", "#screen E("),
+        (r"\bsqrt\s*\(", "Sq("), (r"\bpow\s*\(", "Pw("),
+        (r"\bround\s*\(", "RND("), (r"\bclamp\s*\(", "CLP("),
+        (r"\blerp\s*\(", "LRP("), (r"\bbreak\b", "Brk"),
+        (r"\bcontinue\b", "Cnt"), (r"\breturn\s*\(", "Ret("),
+        (r"\bswitch\s*\(", "Swt("), (r"\bcase\s+", "Cas("),
+    ]
+    fixed_hb = fixed_ln
+    for pat, rep in habit_pairs:
+        fixed_hb = re.sub(pat, rep, fixed_hb)
+    if fixed_hb != fixed_ln:
+        return ("Did you mean UCAT syntax? Convert C/Python keyword", "\n".join(lines[:idx] + [fixed_hb] + lines[idx + 1:]))
+
+    # 7. Lowercase built-in command keywords
     kw_pairs = [
         (r"\bdsp\b", "DSP"), (r"\buh\b", "UH"), (r"\buv\b", "UV"),
         (r"\bcra\b", "CRA"), (r"\bucw\b", "UCW"), (r"\buwc\b", "UWC"),
@@ -1157,6 +2315,16 @@ class UcatStudioApp:
         self.audio = ucat.UcatAudioEngine(enabled=not bool(os.environ.get("UCAT_HEADLESS")))
         self.adc_value = tk.DoubleVar(value=512.0)
         self.gpio_in = tk.IntVar(value=1)
+        self.current_theme = "Obsidian Dark"
+        self.editor_font_size = 11
+        self.theme_var = tk.StringVar(value=self.current_theme)
+        self.font_size_var = tk.IntVar(value=self.editor_font_size)
+        self.warn_before_run_var = tk.BooleanVar(value=True)
+        self.cmd_search_var = tk.StringVar(value="")
+        self.meow_count = 0
+        self._meow_job = None
+        self._theme_menus: List[object] = []
+        self._theme_targets: List[Tuple[object, str]] = []
 
         self._logo_photo = None
         self._icon_photo = None
@@ -1209,17 +2377,22 @@ class UcatStudioApp:
                 pass
 
     def _configure_ttk_style(self) -> None:
+        th = STUDIO_THEMES.get(getattr(self, "current_theme", "Obsidian Dark"), STUDIO_THEMES["Obsidian Dark"])
         style = self.ttk.Style()
         try:
             style.theme_use("clam")
         except Exception:
             pass
-        style.configure("TNotebook", background="#040608", borderwidth=0)
-        style.configure("TNotebook.Tab", background="#080b10", foreground="#7d8590", padding=[10, 5], font=("Segoe UI", 9, "bold"))
-        style.map("TNotebook.Tab", background=[("selected", "#0f151e")], foreground=[("selected", "#f0f6fc")])
-        style.configure("Green.Horizontal.TProgressbar", troughcolor="#080b10", background="#2ea043", bordercolor="#161e29")
-        style.configure("Amber.Horizontal.TProgressbar", troughcolor="#080b10", background="#d29922", bordercolor="#161e29")
-        style.configure("Red.Horizontal.TProgressbar", troughcolor="#080b10", background="#da3633", bordercolor="#161e29")
+        style.configure("TNotebook", background=th["root_bg"], borderwidth=0)
+        style.configure("TNotebook.Tab", background=th["tab_bg"], foreground=th["tab_fg"], padding=[10, 5], font=("Segoe UI", 9, "bold"))
+        style.map("TNotebook.Tab", background=[("selected", th["tab_active"])], foreground=[("selected", th["tab_active_fg"])])
+        style.configure("Green.Horizontal.TProgressbar", troughcolor=th["panel_bg"], background="#2ea043", bordercolor=th["bar_bg"])
+        style.configure("Amber.Horizontal.TProgressbar", troughcolor=th["panel_bg"], background="#d29922", bordercolor=th["bar_bg"])
+        style.configure("Red.Horizontal.TProgressbar", troughcolor=th["panel_bg"], background="#da3633", bordercolor=th["bar_bg"])
+
+    def _reg_theme(self, widget, role: str):
+        self._theme_targets.append((widget, role))
+        return widget
 
     def _build_menu(self) -> None:
         tk = self.tk
@@ -1258,7 +2431,7 @@ class UcatStudioApp:
 
         m_run = tk.Menu(mb, tearoff=0, bg="#080b10", fg="#c9d1d9", activebackground="#141b26", activeforeground="#ffffff")
         m_run.add_command(label="Verify Code        (F7)", command=lambda: self.verify_now(True))
-        m_run.add_command(label="Compile & Run      (F5)", command=self.compile_and_run)
+        m_run.add_command(label="Compile & Run      (F5)", command=self.run_with_safety_check)
         m_run.add_command(label="Pause / Resume     (F6)", command=self.toggle_pause)
         m_run.add_command(label="Step 1 Instruction (F10)", command=self.step_vm)
         m_run.add_separator()
@@ -1269,35 +2442,51 @@ class UcatStudioApp:
         mb.add_cascade(label="Run", menu=m_run)
 
         m_help = tk.Menu(mb, tearoff=0, bg="#080b10", fg="#c9d1d9", activebackground="#141b26", activeforeground="#ffffff")
-        m_help.add_command(label="Open Language Quick Reference", command=lambda: self.nb.select(self.tab_docs))
+        m_help.add_command(label="Open Command Search & Docs", command=lambda: self.nb.select(self.tab_docs))
+        m_help.add_command(label="Settings & Themes...", command=lambda: self.nb.select(self.tab_settings))
         m_help.add_command(label="About UCAT Studio (deepdev)", command=self.show_about)
         mb.add_cascade(label="Help", menu=m_help)
 
+        self._theme_menus = [mb, m_file, m_ex, m_run, m_help]
         self.root.config(menu=mb)
 
     def _build_header(self) -> None:
         tk = self.tk
-        hdr = tk.Frame(self.root, bg="#070a0f", padx=12, pady=7)
+        hdr = self._reg_theme(tk.Frame(self.root, bg="#070a0f", padx=12, pady=7), "hdr")
         hdr.pack(fill=tk.X)
 
         if self._logo_photo is not None:
-            tk.Label(hdr, image=self._logo_photo, bg="#070a0f").pack(side=tk.LEFT, padx=(0, 10))
+            self.logo_lbl = self._reg_theme(
+                tk.Label(hdr, image=self._logo_photo, bg="#070a0f", cursor="hand2"), "hdr"
+            )
+        else:
+            self.logo_lbl = self._reg_theme(
+                tk.Label(hdr, text="=^._.^=", fg="#58a6ff", bg="#070a0f", font=("Consolas", 12, "bold"), cursor="hand2", padx=4),
+                "hdr_accent",
+            )
+        self.logo_lbl.pack(side=tk.LEFT, padx=(0, 8))
+        self.logo_lbl.bind("<Button-1>", lambda _e: self.on_cat_touch())
 
-        title_col = tk.Frame(hdr, bg="#070a0f")
+        self.meow_lbl = tk.Label(
+            hdr, text="", fg="#f2cc60", bg="#070a0f", font=("Consolas", 9, "bold"), padx=0, pady=2,
+        )
+        self.meow_lbl.pack(side=tk.LEFT, padx=(0, 6))
+
+        title_col = self._reg_theme(tk.Frame(hdr, bg="#070a0f"), "hdr")
         title_col.pack(side=tk.LEFT)
-        tk.Label(
+        self._reg_theme(tk.Label(
             title_col, text="UCAT STUDIO", fg="#58a6ff", bg="#070a0f",
             font=("Consolas", 14, "bold"),
-        ).pack(anchor="w")
-        tk.Label(
+        ), "hdr_accent").pack(anchor="w")
+        self._reg_theme(tk.Label(
             title_col, text="IDE, Strict Verifier, Disassembler & TI-83 Premium CE Emulator",
             fg="#7d8590", bg="#070a0f", font=("Segoe UI", 9),
-        ).pack(anchor="w")
+        ), "hdr_muted").pack(anchor="w")
 
-        self.brand_lbl = tk.Label(
+        self.brand_lbl = self._reg_theme(tk.Label(
             hdr, text="  developed by deepdev  ", fg="#040608", bg="#38bdf8",
             font=("Consolas", 9, "bold"), padx=6, pady=3,
-        )
+        ), "brand_badge")
         self.brand_lbl.pack(side=tk.RIGHT, padx=(8, 0))
 
         self.btn_update = tk.Button(
@@ -1316,42 +2505,45 @@ class UcatStudioApp:
         self.btn_audio.pack(side=tk.RIGHT, padx=4)
 
         self.file_badge_var = tk.StringVar(value="Untitled.ucat")
-        tk.Label(
+        self._reg_theme(tk.Label(
             hdr, textvariable=self.file_badge_var, fg="#e6edf3", bg="#0e131b",
             font=("Consolas", 9), padx=10, pady=4,
-        ).pack(side=tk.RIGHT, padx=6)
+        ), "badge").pack(side=tk.RIGHT, padx=6)
 
     def _build_workspace(self) -> None:
         tk = self.tk
         ttk = self.ttk
 
-        paned = tk.PanedWindow(self.root, orient=tk.HORIZONTAL, bg="#040608", sashwidth=6, relief=tk.FLAT)
+        paned = self._reg_theme(tk.PanedWindow(self.root, orient=tk.HORIZONTAL, bg="#040608", sashwidth=6, relief=tk.FLAT), "root")
         paned.pack(fill=tk.BOTH, expand=True, padx=8, pady=(4, 8))
 
-        left = tk.Frame(paned, bg="#080b10")
-        right = tk.Frame(paned, bg="#080b10")
+        left = self._reg_theme(tk.Frame(paned, bg="#080b10"), "panel")
+        right = self._reg_theme(tk.Frame(paned, bg="#080b10"), "panel")
         paned.add(left, minsize=520)
         paned.add(right, minsize=610)
 
         # ---- Left Toolbar & Code Editor ----
-        tb = tk.Frame(left, bg="#0b1017", padx=6, pady=5)
+        tb = self._reg_theme(tk.Frame(left, bg="#0b1017", padx=6, pady=5), "bar")
         tb.pack(fill=tk.X)
 
         buttons = [
-            ("Open", self.open_file, "#141b26", "#e6edf3"),
-            ("Save", self.save_file, "#141b26", "#e6edf3"),
-            ("Verify (F7)", lambda: self.verify_now(True), "#12386b", "#ffffff"),
-            ("Run (F5)", self.compile_and_run, "#164e27", "#ffffff"),
-            ("Pause (F6)", self.toggle_pause, "#4d3308", "#ffffff"),
-            ("Step (F10)", self.step_vm, "#141b26", "#79c0ff"),
-            ("Export .h", self.export_c_dialog, "#3b2069", "#ffffff"),
+            ("Open", self.open_file, "#141b26", "#e6edf3", "btn_neutral"),
+            ("Save", self.save_file, "#141b26", "#e6edf3", "btn_neutral"),
+            ("Verify (F7)", lambda: self.verify_now(True), "#12386b", "#ffffff", "fixed"),
+            ("Run (F5)", self.run_with_safety_check, "#164e27", "#ffffff", "fixed"),
+            ("Pause (F6)", self.toggle_pause, "#4d3308", "#ffffff", "fixed"),
+            ("Step (F10)", self.step_vm, "#141b26", "#79c0ff", "btn_neutral"),
+            ("Export .h", self.export_c_dialog, "#3b2069", "#ffffff", "fixed"),
         ]
-        for lbl, cmd, bg, fg in buttons:
-            tk.Button(
+        for lbl, cmd, bg, fg, trole in buttons:
+            btn = tk.Button(
                 tb, text=lbl, command=cmd, bg=bg, fg=fg, relief=tk.FLAT,
                 activebackground="#1e293b", activeforeground="#ffffff",
                 padx=8, pady=3, font=("Segoe UI", 9, "bold"), takefocus=0,
-            ).pack(side=tk.LEFT, padx=2)
+            )
+            btn.pack(side=tk.LEFT, padx=2)
+            if trole != "fixed":
+                self._reg_theme(btn, trole)
         self.btn_silicon = tk.Button(
             tb, text="Silicon .EXE",
             command=lambda: open_silicon_dialog(self.root, lambda: self.editor.get("1.0", "end-1c"), self.filedialog),
@@ -1362,9 +2554,9 @@ class UcatStudioApp:
         self.btn_silicon.pack(side=tk.LEFT, padx=2)
 
         self.cursor_var = tk.StringVar(value="Ln 1, Col 1")
-        tk.Label(tb, textvariable=self.cursor_var, bg="#0b1017", fg="#7d8590", font=("Consolas", 9)).pack(side=tk.RIGHT, padx=6)
+        self._reg_theme(tk.Label(tb, textvariable=self.cursor_var, bg="#0b1017", fg="#7d8590", font=("Consolas", 9)), "bar_muted").pack(side=tk.RIGHT, padx=6)
 
-        ed_wrap = tk.Frame(left, bg="#040608")
+        ed_wrap = self._reg_theme(tk.Frame(left, bg="#040608"), "root")
         ed_wrap.pack(fill=tk.BOTH, expand=True)
 
         self.line_nums = tk.Text(
@@ -1378,15 +2570,15 @@ class UcatStudioApp:
             bg="#040608", fg="#e6edf3", insertbackground="#58a6ff",
             selectbackground="#1c3b5e", font=("Consolas", 11),
         )
-        sc_y = tk.Scrollbar(ed_wrap, orient=tk.VERTICAL, bg="#080b10", troughcolor="#040608", command=lambda *a: (self.editor.yview(*a), self.line_nums.yview(*a)))
-        sc_x = tk.Scrollbar(left, orient=tk.HORIZONTAL, bg="#080b10", troughcolor="#040608", command=self.editor.xview)
+        self.sc_y = tk.Scrollbar(ed_wrap, orient=tk.VERTICAL, bg="#080b10", troughcolor="#040608", command=lambda *a: (self.editor.yview(*a), self.line_nums.yview(*a)))
+        self.sc_x = tk.Scrollbar(left, orient=tk.HORIZONTAL, bg="#080b10", troughcolor="#040608", command=self.editor.xview)
         self.editor.configure(
-            yscrollcommand=lambda *a: (sc_y.set(*a), self.line_nums.yview_moveto(a[0])),
-            xscrollcommand=sc_x.set,
+            yscrollcommand=lambda *a: (self.sc_y.set(*a), self.line_nums.yview_moveto(a[0])),
+            xscrollcommand=self.sc_x.set,
         )
-        sc_y.pack(side=tk.RIGHT, fill=tk.Y)
+        self.sc_y.pack(side=tk.RIGHT, fill=tk.Y)
         self.editor.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        sc_x.pack(fill=tk.X)
+        self.sc_x.pack(fill=tk.X)
 
         # Syntax highlight tags
         self.editor.tag_configure("syn_comment", foreground="#545d68")
@@ -1400,19 +2592,19 @@ class UcatStudioApp:
         self.editor.tag_configure("syn_sys", foreground="#f778ba", font=("Consolas", 11, "bold"))
         self.editor.tag_configure("err_line", background="#361116")
 
-        # Live Corrector & Autocomplete Bar (#screen -> screenti83 / screenpc + quick fixes)
-        self.corrector_bar = tk.Frame(left, bg="#0b1017", padx=6, pady=4)
+        # Live Thorough Code Helper & Corrector ("Did you mean ...?")
+        self.corrector_bar = self._reg_theme(tk.Frame(left, bg="#0b1017", padx=6, pady=4), "bar")
         self.corrector_bar.pack(fill=tk.X)
         tk.Label(
-            self.corrector_bar, text="Corrector", bg="#3b2069", fg="#f0f6fc",
+            self.corrector_bar, text="Helper", bg="#3b2069", fg="#f0f6fc",
             font=("Consolas", 8, "bold"), padx=5, pady=1,
         ).pack(side=tk.LEFT, padx=(0, 6))
         self.corrector_hint_var = tk.StringVar(value="Type #screen -> screenti83 or screenpc")
-        tk.Label(
+        self._reg_theme(tk.Label(
             self.corrector_bar, textvariable=self.corrector_hint_var,
-            bg="#0b1017", fg="#79c0ff", font=("Segoe UI", 8),
-        ).pack(side=tk.LEFT, padx=(0, 6))
-        self.corrector_pills = tk.Frame(self.corrector_bar, bg="#0b1017")
+            bg="#0b1017", fg="#79c0ff", font=("Segoe UI", 8, "bold"),
+        ), "bar_accent").pack(side=tk.LEFT, padx=(0, 6))
+        self.corrector_pills = self._reg_theme(tk.Frame(self.corrector_bar, bg="#0b1017"), "bar")
         self.corrector_pills.pack(side=tk.LEFT, fill=tk.X, expand=True)
         self.autofix_payload: Optional[Tuple[str, str]] = None
         self.btn_autofix = tk.Button(
@@ -1421,6 +2613,16 @@ class UcatStudioApp:
             font=("Consolas", 8, "bold"), takefocus=0,
         )
 
+        self.corrector_detail_bar = self._reg_theme(tk.Frame(left, bg="#080b10", padx=8, pady=2), "panel")
+        self.corrector_detail_bar.pack(fill=tk.X)
+        self.corrector_detail_var = tk.StringVar(
+            value="Tip: Mistyped commands, @labels, #ARY, or .fields show 'Did you mean ...?' + syntax help."
+        )
+        self._reg_theme(tk.Label(
+            self.corrector_detail_bar, textvariable=self.corrector_detail_var,
+            bg="#080b10", fg="#7ee787", font=("Segoe UI", 8), anchor="w", justify=tk.LEFT, wraplength=640,
+        ), "panel_detail").pack(fill=tk.X)
+
         self.status_var = tk.StringVar(value="Ready")
         self.status_lbl = tk.Label(
             left, textvariable=self.status_var, anchor="w", padx=10, pady=6,
@@ -1428,8 +2630,8 @@ class UcatStudioApp:
         )
         self.status_lbl.pack(fill=tk.X)
 
-        # ---- Right Pane: Output Control Bar + Dual PC / TI-83 Screens + Keypad + Notebook ----
-        out_bar = tk.Frame(right, bg="#0b1017", padx=6, pady=4)
+        # ---- Right Pane: Output Control Bar + Dual PC / TI-83 Screens + Keypad + Search + Notebook ----
+        out_bar = self._reg_theme(tk.Frame(right, bg="#0b1017", padx=6, pady=4), "bar")
         out_bar.pack(fill=tk.X, padx=6, pady=(4, 2))
 
         self.btn_toggle_pc = tk.Button(
@@ -1473,7 +2675,7 @@ class UcatStudioApp:
         )
         self.which_bar_lbl.pack(fill=tk.X)
 
-        self.screens_row = tk.Frame(right, bg="#080b10")
+        self.screens_row = self._reg_theme(tk.Frame(right, bg="#080b10"), "panel")
         self.screens_row.pack(fill=tk.X, padx=6, pady=2)
 
         self.SCALE = 2
@@ -1513,12 +2715,12 @@ class UcatStudioApp:
         )
 
         self.mode_var = tk.StringVar(value="Editor Focus (Press F5 or click a screen to send keys)")
-        tk.Label(right, textvariable=self.mode_var, bg="#080b10", fg="#58a6ff", font=("Segoe UI", 9)).pack(anchor="w", padx=8)
+        self._reg_theme(tk.Label(right, textvariable=self.mode_var, bg="#080b10", fg="#58a6ff", font=("Segoe UI", 9)), "panel_accent").pack(anchor="w", padx=8)
 
         self._sync_screen_layout(render=False)
 
         # Keypad & Hardware Interrupt Strip
-        kpad = tk.Frame(right, bg="#0b1017", padx=6, pady=5)
+        kpad = self._reg_theme(tk.Frame(right, bg="#0b1017", padx=6, pady=5), "bar")
         kpad.pack(fill=tk.X, padx=6, pady=2)
 
         def bind_btn(btn, kid: int) -> None:
@@ -1571,35 +2773,61 @@ class UcatStudioApp:
         tk.Button(
             kpad, text="Run", bg="#164e27", fg="#ffffff", relief=tk.FLAT,
             activebackground="#1f6f37", activeforeground="#ffffff",
-            font=("Consolas", 10, "bold"), padx=16, pady=10, takefocus=0, command=self.compile_and_run,
+            font=("Consolas", 10, "bold"), padx=16, pady=10, takefocus=0, command=self.run_with_safety_check,
         ).pack(side=tk.RIGHT, padx=4)
+
+        # ---- Command Search Bar (live search commands by name -> shows exact output + what it does) ----
+        search_bar = self._reg_theme(tk.Frame(right, bg="#0b1017", padx=6, pady=4), "bar")
+        search_bar.pack(fill=tk.X, padx=6, pady=(2, 0))
+        self._reg_theme(tk.Label(
+            search_bar, text="Search Cmd:", bg="#0b1017", fg="#58a6ff", font=("Consolas", 9, "bold"),
+        ), "bar_accent").pack(side=tk.LEFT, padx=(0, 6))
+        self.cmd_search_entry = tk.Entry(
+            search_bar, textvariable=self.cmd_search_var, bg="#040608", fg="#e6edf3",
+            insertbackground="#58a6ff", relief=tk.FLAT, font=("Consolas", 9),
+        )
+        self.cmd_search_entry.pack(side=tk.LEFT, fill=tk.X, expand=True, ipady=3)
+        self.cmd_search_entry.bind("<KeyRelease>", lambda _e: self.render_cmd_search(focus_tab=True))
+        self.cmd_search_entry.bind("<Return>", lambda _e: self.render_cmd_search(focus_tab=True))
+        self._reg_theme(self.cmd_search_entry, "editor_box")
+        tk.Button(
+            search_bar, text="Find", command=lambda: self.render_cmd_search(focus_tab=True),
+            bg="#12386b", fg="#ffffff", relief=tk.FLAT, font=("Consolas", 8, "bold"), padx=8, pady=2, takefocus=0,
+        ).pack(side=tk.LEFT, padx=(6, 2))
+        btn_clr_s = self._reg_theme(tk.Button(
+            search_bar, text="Clear", command=lambda: (self.cmd_search_var.set(""), self.render_cmd_search(focus_tab=True)),
+            bg="#141b26", fg="#e6edf3", relief=tk.FLAT, font=("Consolas", 8), padx=7, pady=2, takefocus=0,
+        ), "btn_neutral")
+        btn_clr_s.pack(side=tk.LEFT)
 
         # ---- Inspector Notebook Tabs ----
         self.nb = ttk.Notebook(right)
         self.nb.pack(fill=tk.BOTH, expand=True, padx=6, pady=4)
 
-        self.tab_verify = tk.Frame(self.nb, bg="#040608")
-        self.tab_console = tk.Frame(self.nb, bg="#040608")
-        self.tab_regs = tk.Frame(self.nb, bg="#040608")
-        self.tab_disasm = tk.Frame(self.nb, bg="#040608")
-        self.tab_docs = tk.Frame(self.nb, bg="#040608")
+        self.tab_verify = self._reg_theme(tk.Frame(self.nb, bg="#040608"), "root")
+        self.tab_console = self._reg_theme(tk.Frame(self.nb, bg="#040608"), "root")
+        self.tab_regs = self._reg_theme(tk.Frame(self.nb, bg="#040608"), "root")
+        self.tab_disasm = self._reg_theme(tk.Frame(self.nb, bg="#040608"), "root")
+        self.tab_docs = self._reg_theme(tk.Frame(self.nb, bg="#040608"), "root")
+        self.tab_settings = self._reg_theme(tk.Frame(self.nb, bg="#040608"), "root")
 
         self.nb.add(self.tab_verify, text="Verifier & Audit")
         self.nb.add(self.tab_console, text="#screen & HAL")
         self.nb.add(self.tab_regs, text="Registers & Silicon")
         self.nb.add(self.tab_disasm, text="Disassembler")
-        self.nb.add(self.tab_docs, text="UCAT Docs")
+        self.nb.add(self.tab_docs, text="Cmd Search & Docs")
+        self.nb.add(self.tab_settings, text="Settings")
 
         # Tab 1: Verifier Meters & Report
-        meters = tk.Frame(self.tab_verify, bg="#080b10", padx=8, pady=6)
+        meters = self._reg_theme(tk.Frame(self.tab_verify, bg="#080b10", padx=8, pady=6), "panel")
         meters.pack(fill=tk.X, padx=4, pady=4)
         self.code_bar = ttk.Progressbar(meters, maximum=ucat.UCAT_MAX_CODE_SIZE, style="Green.Horizontal.TProgressbar")
         self.pool_bar = ttk.Progressbar(meters, maximum=ucat.UCAT_MAX_ARRAY_POOL, style="Green.Horizontal.TProgressbar")
         self.code_lbl = tk.StringVar(value=f"Code: 0 / {ucat.UCAT_MAX_CODE_SIZE} B")
         self.pool_lbl = tk.StringVar(value=f"Pool: 0 / {ucat.UCAT_MAX_ARRAY_POOL} floats")
-        tk.Label(meters, textvariable=self.code_lbl, bg="#080b10", fg="#c9d1d9", font=("Consolas", 9)).grid(row=0, column=0, sticky="w")
+        self._reg_theme(tk.Label(meters, textvariable=self.code_lbl, bg="#080b10", fg="#c9d1d9", font=("Consolas", 9)), "panel_text").grid(row=0, column=0, sticky="w")
         self.code_bar.grid(row=0, column=1, sticky="ew", padx=8)
-        tk.Label(meters, textvariable=self.pool_lbl, bg="#080b10", fg="#c9d1d9", font=("Consolas", 9)).grid(row=1, column=0, sticky="w", pady=(4, 0))
+        self._reg_theme(tk.Label(meters, textvariable=self.pool_lbl, bg="#080b10", fg="#c9d1d9", font=("Consolas", 9)), "panel_text").grid(row=1, column=0, sticky="w", pady=(4, 0))
         self.pool_bar.grid(row=1, column=1, sticky="ew", padx=8, pady=(4, 0))
         meters.columnconfigure(1, weight=1)
 
@@ -1611,9 +2839,9 @@ class UcatStudioApp:
         self.verify_txt.tag_configure("INFO", foreground="#79c0ff")
 
         # Tab 2: Console & Simulated HAL Controls
-        hal_bar = tk.Frame(self.tab_console, bg="#080b10", padx=8, pady=4)
+        hal_bar = self._reg_theme(tk.Frame(self.tab_console, bg="#080b10", padx=8, pady=4), "panel")
         hal_bar.pack(fill=tk.X)
-        tk.Label(hal_bar, text="Mock ADC (#adc):", bg="#080b10", fg="#7d8590", font=("Consolas", 9)).pack(side=tk.LEFT)
+        self._reg_theme(tk.Label(hal_bar, text="Mock ADC (#adc):", bg="#080b10", fg="#7d8590", font=("Consolas", 9)), "panel_muted").pack(side=tk.LEFT)
         tk.Scale(
             hal_bar, from_=0, to=4095, orient=tk.HORIZONTAL, variable=self.adc_value,
             bg="#080b10", fg="#7ee787", troughcolor="#040608", highlightthickness=0, length=120,
@@ -1638,11 +2866,85 @@ class UcatStudioApp:
         self.disasm_txt.pack(fill=tk.BOTH, expand=True)
         self.disasm_txt.tag_configure("cur_pc", background="#152b44", foreground="#ffffff")
 
-        # Tab 5: Reference Docs
-        self.docs_txt = tk.Text(self.tab_docs, bg="#040608", fg="#c9d1d9", font=("Consolas", 10), border=0, padx=8, pady=6)
-        self.docs_txt.insert("1.0", QUICK_REF_TEXT)
-        self.docs_txt.configure(state=tk.DISABLED)
+        # Tab 5: Command Search Results & Docs
+        search_hdr = self._reg_theme(tk.Frame(self.tab_docs, bg="#080b10", padx=8, pady=4), "panel")
+        search_hdr.pack(fill=tk.X)
+        self.search_summary_var = tk.StringVar(value=f"All {len(COMMAND_CATALOG)} UCAT Commands (type in Search Cmd above to filter)")
+        self._reg_theme(tk.Label(
+            search_hdr, textvariable=self.search_summary_var, bg="#080b10", fg="#7ee787", font=("Consolas", 9, "bold"), anchor="w",
+        ), "panel_detail").pack(fill=tk.X)
+        self.search_insert_bar = self._reg_theme(tk.Frame(search_hdr, bg="#080b10"), "panel")
+        self.search_insert_bar.pack(fill=tk.X, pady=(3, 0))
+
+        self.docs_txt = tk.Text(self.tab_docs, bg="#040608", fg="#c9d1d9", font=("Consolas", 9), border=0, padx=8, pady=6, wrap=tk.WORD)
         self.docs_txt.pack(fill=tk.BOTH, expand=True)
+        self.docs_txt.tag_configure("CMD_HDR", foreground="#58a6ff", font=("Consolas", 10, "bold"))
+        self.docs_txt.tag_configure("CMD_SYN", foreground="#d2a8ff", font=("Consolas", 9, "bold"))
+        self.docs_txt.tag_configure("CMD_OUT", foreground="#7ee787", font=("Consolas", 9, "bold"))
+        self.docs_txt.tag_configure("CMD_DESC", foreground="#c9d1d9", font=("Consolas", 9))
+        self.docs_txt.tag_configure("CMD_EX", foreground="#f2cc60", font=("Consolas", 9))
+        self.docs_txt.tag_configure("CMD_DID", foreground="#ffa657", font=("Consolas", 10, "bold"))
+        self.render_cmd_search(focus_tab=False)
+
+        # Tab 6: Settings & Theme Switcher
+        self.settings_box = self._reg_theme(tk.Frame(self.tab_settings, bg="#080b10", padx=12, pady=10), "panel")
+        self.settings_box.pack(fill=tk.BOTH, expand=True, padx=6, pady=6)
+        self._reg_theme(tk.Label(
+            self.settings_box, text="Appearance & Theme", bg="#080b10", fg="#58a6ff", font=("Consolas", 11, "bold"),
+        ), "panel_accent").pack(anchor="w", pady=(0, 6))
+
+        th_grid = self._reg_theme(tk.Frame(self.settings_box, bg="#080b10"), "panel")
+        th_grid.pack(fill=tk.X, pady=(0, 10))
+        self.theme_buttons: Dict[str, object] = {}
+        for ti, (tname, tpalette) in enumerate(STUDIO_THEMES.items()):
+            tb_btn = tk.Button(
+                th_grid, text=tname, width=19,
+                bg=tpalette["btn_bg"], fg=tpalette["accent"],
+                activebackground=tpalette["btn_active"], activeforeground=tpalette["fg"],
+                relief=tk.RIDGE, bd=2, font=("Consolas", 9, "bold"), takefocus=0,
+                command=lambda tn=tname: self.apply_theme(tn),
+            )
+            tb_btn.grid(row=ti // 3, column=ti % 3, padx=4, pady=4, sticky="ew")
+            self.theme_buttons[tname] = tb_btn
+
+        fnt_row = self._reg_theme(tk.Frame(self.settings_box, bg="#080b10"), "panel")
+        fnt_row.pack(fill=tk.X, pady=(4, 10))
+        self._reg_theme(tk.Label(
+            fnt_row, text="Editor Font Size:", bg="#080b10", fg="#c9d1d9", font=("Consolas", 9, "bold"),
+        ), "panel_text").pack(side=tk.LEFT, padx=(0, 8))
+        for lbl_s, delta in (("A-", -1), ("A+", 1)):
+            b_f = self._reg_theme(tk.Button(
+                fnt_row, text=lbl_s, command=lambda d=delta: self.set_font_size(self.editor_font_size + d),
+                bg="#141b26", fg="#e6edf3", relief=tk.FLAT, font=("Consolas", 9, "bold"), padx=9, pady=2, takefocus=0,
+            ), "btn_neutral")
+            b_f.pack(side=tk.LEFT, padx=3)
+        self._reg_theme(tk.Label(
+            fnt_row, textvariable=self.font_size_var, bg="#080b10", fg="#7ee787", font=("Consolas", 9, "bold"), padx=6,
+        ), "panel_detail").pack(side=tk.LEFT)
+
+        self._reg_theme(tk.Label(
+            self.settings_box, text="Safety & Interactive Controls", bg="#080b10", fg="#58a6ff", font=("Consolas", 11, "bold"),
+        ), "panel_accent").pack(anchor="w", pady=(4, 4))
+        self.chk_warn_run = tk.Checkbutton(
+            self.settings_box,
+            text="Warn before running ('ALWAYS DOUBLE CHECK YOUR WORK, SAVE YOUR PROGRESS...')",
+            variable=self.warn_before_run_var,
+            bg="#080b10", fg="#e6edf3", selectcolor="#040608", activebackground="#080b10",
+            font=("Segoe UI", 9),
+        )
+        self.chk_warn_run.pack(anchor="w", pady=3)
+
+        fun_row = self._reg_theme(tk.Frame(self.settings_box, bg="#080b10"), "panel")
+        fun_row.pack(fill=tk.X, pady=(8, 4))
+        tk.Button(
+            fun_row, text="Touch Cat Logo (Meow!)", command=self.on_cat_touch,
+            bg="#3b2069", fg="#f2cc60", relief=tk.FLAT, font=("Consolas", 9, "bold"), padx=10, pady=4, takefocus=0,
+        ).pack(side=tk.LEFT, padx=(0, 8))
+        btn_rst = self._reg_theme(tk.Button(
+            fun_row, text="Reset Defaults", command=lambda: (self.apply_theme("Obsidian Dark"), self.set_font_size(11), self.warn_before_run_var.set(True)),
+            bg="#141b26", fg="#e6edf3", relief=tk.FLAT, font=("Consolas", 9), padx=10, pady=4, takefocus=0,
+        ), "btn_neutral")
+        btn_rst.pack(side=tk.LEFT)
 
         # Lookup LUTs for TI-83 monochrome LCD and PC OLED screen rendering
         self.PPM_MONO_HDR = f"P6\n{ucat.UCAT_DISP_W} {ucat.UCAT_DISP_H}\n255\n".encode("ascii")
@@ -1883,6 +3185,175 @@ class UcatStudioApp:
             fg="#ff7b72" if self.audio.muted else "#7ee787",
         )
 
+    def on_cat_touch(self) -> None:
+        self.meow_count += 1
+        self.audio.play_meow()
+        th = STUDIO_THEMES.get(self.current_theme, STUDIO_THEMES["Obsidian Dark"])
+        self.meow_lbl.configure(
+            text="Meow! =^._.^=", bg="#3b2069", fg="#f2cc60", padx=8, pady=2,
+        )
+        if self._meow_job is not None:
+            try:
+                self.root.after_cancel(self._meow_job)
+            except Exception:
+                pass
+        def _clear_meow() -> None:
+            self._meow_job = None
+            try:
+                t = STUDIO_THEMES.get(self.current_theme, STUDIO_THEMES["Obsidian Dark"])
+                self.meow_lbl.configure(text="", bg=t["hdr_bg"], padx=0)
+            except Exception:
+                pass
+        self._meow_job = self.root.after(1500, _clear_meow)
+
+    def render_cmd_search(self, focus_tab: bool = False) -> None:
+        tk = self.tk
+        q = self.cmd_search_var.get()
+        did, hits = search_command_catalog(q)
+        for ch in self.search_insert_bar.winfo_children():
+            ch.destroy()
+        th = STUDIO_THEMES.get(self.current_theme, STUDIO_THEMES["Obsidian Dark"])
+        for it in hits[:5]:
+            tk.Button(
+                self.search_insert_bar,
+                text=f"+ {str(it['name']).split('/')[0].strip()[:20]}",
+                bg=th["btn_bg"], fg=th["accent"], activebackground=th["btn_active"], activeforeground=th["fg"],
+                relief=tk.FLAT, padx=6, pady=1, font=("Consolas", 8, "bold"), takefocus=0,
+                command=lambda ins=str(it["insert"]), bk=int(it["back"]): self._apply_suggestion(ins, 0, bk),  # type: ignore[arg-type]
+            ).pack(side=tk.LEFT, padx=2)
+
+        if q.strip():
+            msg = f"Found {len(hits)} command(s) for '{q.strip()}'"
+            if did:
+                msg = f"Did you mean '{did}'?  |  {msg}"
+        else:
+            msg = f"All {len(COMMAND_CATALOG)} UCAT Commands (type in Search Cmd above to filter)"
+        self.search_summary_var.set(msg)
+
+        self.docs_txt.configure(state=tk.NORMAL)
+        self.docs_txt.delete("1.0", tk.END)
+        if did:
+            self.docs_txt.insert(tk.END, f"Did you mean: {did} ?\n\n", "CMD_DID")
+        if not hits:
+            self.docs_txt.insert(tk.END, f"No commands matched '{q}'. Try keywords like: screen, timer, uwc, for, sort, rgb, appvar, try.\n\n", "CMD_DESC")
+        else:
+            for item in hits[:18]:
+                self.docs_txt.insert(tk.END, f"{item['name']}   ", "CMD_HDR")
+                self.docs_txt.insert(tk.END, f"[{item['category']}]\n", "CMD_DESC")
+                self.docs_txt.insert(tk.END, f"  Syntax : {item['syntax']}\n", "CMD_SYN")
+                self.docs_txt.insert(tk.END, f"  Output : {item['expected_output']}\n", "CMD_OUT")
+                self.docs_txt.insert(tk.END, f"  Does   : {item['description']}\n", "CMD_DESC")
+                ex = str(item["example"]).replace("\n", "   ")
+                self.docs_txt.insert(tk.END, f"  Example: {ex}\n\n", "CMD_EX")
+        if not q.strip():
+            self.docs_txt.insert(tk.END, "\n" + QUICK_REF_TEXT, "CMD_DESC")
+        self.docs_txt.configure(state=tk.DISABLED)
+        if focus_tab:
+            self.nb.select(self.tab_docs)
+
+    def apply_theme(self, theme_name: str) -> None:
+        if theme_name not in STUDIO_THEMES:
+            return
+        self.current_theme = theme_name
+        self.theme_var.set(theme_name)
+        th = STUDIO_THEMES[theme_name]
+        fs = self.editor_font_size
+        self.root.configure(bg=th["root_bg"])
+        self._configure_ttk_style()
+
+        role_bg = {
+            "root": th["root_bg"], "panel": th["panel_bg"], "panel_text": th["panel_bg"],
+            "panel_muted": th["panel_bg"], "panel_accent": th["panel_bg"], "panel_detail": th["panel_bg"],
+            "bar": th["bar_bg"], "bar_muted": th["bar_bg"], "bar_accent": th["bar_bg"],
+            "hdr": th["hdr_bg"], "hdr_accent": th["hdr_bg"], "hdr_muted": th["hdr_bg"],
+            "brand_badge": th["accent"], "badge": th["btn_bg"],
+            "btn_neutral": th["btn_bg"], "editor_box": th["ed_bg"],
+        }
+        role_fg = {
+            "panel_text": th["text_fg"], "panel_muted": th["muted"], "panel_accent": th["accent"],
+            "panel_detail": th["detail_fg"], "bar_muted": th["muted"], "bar_accent": th["accent"],
+            "hdr_accent": th["accent"], "hdr_muted": th["muted"], "brand_badge": th["accent_fg"],
+            "badge": th["fg"], "btn_neutral": th["btn_fg"], "editor_box": th["ed_fg"],
+        }
+        for w, role in self._theme_targets:
+            try:
+                if role in role_bg:
+                    w.configure(bg=role_bg[role])
+                if role in role_fg:
+                    w.configure(fg=role_fg[role])
+                if role == "btn_neutral":
+                    w.configure(activebackground=th["btn_active"], activeforeground=th["fg"])
+                if role == "editor_box":
+                    w.configure(insertbackground=th["ed_cursor"])
+            except Exception:
+                pass
+
+        for m in self._theme_menus:
+            try:
+                m.configure(bg=th["panel_bg"], fg=th["text_fg"], activebackground=th["btn_active"], activeforeground=th["fg"])
+            except Exception:
+                pass
+
+        self.line_nums.configure(bg=th["gutter_bg"], fg=th["gutter_fg"], font=("Consolas", fs))
+        self.editor.configure(
+            bg=th["ed_bg"], fg=th["ed_fg"], insertbackground=th["ed_cursor"],
+            selectbackground=th["ed_sel"], font=("Consolas", fs),
+        )
+        self.sc_y.configure(bg=th["panel_bg"], troughcolor=th["trough"])
+        self.sc_x.configure(bg=th["panel_bg"], troughcolor=th["trough"])
+
+        for tag, key, bold in [
+            ("syn_comment", "syn_comment", False), ("syn_string", "syn_string", False),
+            ("syn_dir", "syn_dir", True), ("syn_label", "syn_label", True),
+            ("syn_kw", "syn_kw", True), ("syn_reg", "syn_reg", True),
+            ("syn_num", "syn_num", False), ("syn_loop", "syn_loop", True),
+            ("syn_sys", "syn_sys", True),
+        ]:
+            self.editor.tag_configure(tag, foreground=th[key], font=("Consolas", fs, "bold" if bold else "normal"))
+        self.editor.tag_configure("err_line", background=th["err_line"])
+
+        for tw in (self.verify_txt, self.console_txt, self.regs_txt, self.disasm_txt, self.docs_txt):
+            tw.configure(bg=th["ed_bg"], fg=th["text_fg"])
+        self.regs_txt.configure(fg=th["accent"])
+        self.verify_txt.tag_configure("PASS", foreground=th["ok_fg"])
+        self.verify_txt.tag_configure("ERROR", foreground=th["err_fg"])
+        self.verify_txt.tag_configure("WARN", foreground=th["warn_fg"])
+        self.verify_txt.tag_configure("INFO", foreground=th["accent"])
+        self.console_txt.tag_configure("SCREEN", foreground=th["detail_fg"])
+        self.console_txt.tag_configure("ERR", foreground=th["err_fg"])
+        self.disasm_txt.tag_configure("cur_pc", background=th["cur_pc_bg"], foreground=th["cur_pc_fg"])
+        self.docs_txt.tag_configure("CMD_HDR", foreground=th["accent"])
+        self.docs_txt.tag_configure("CMD_SYN", foreground=th["syn_dir"])
+        self.docs_txt.tag_configure("CMD_OUT", foreground=th["detail_fg"])
+        self.docs_txt.tag_configure("CMD_DESC", foreground=th["text_fg"])
+        self.docs_txt.tag_configure("CMD_EX", foreground=th["syn_label"])
+        self.docs_txt.tag_configure("CMD_DID", foreground=th["syn_loop"])
+
+        try:
+            self.chk_warn_run.configure(bg=th["panel_bg"], fg=th["fg"], selectcolor=th["ed_bg"], activebackground=th["panel_bg"])
+            self.no_screens_lbl.configure(bg=th["ed_bg"], fg=th["muted"])
+            if not self._meow_job:
+                self.meow_lbl.configure(bg=th["hdr_bg"])
+            for tname, btn in self.theme_buttons.items():
+                btn.configure(relief=tk.SUNKEN if tname == theme_name else tk.RIDGE, bd=3 if tname == theme_name else 1)
+        except Exception:
+            pass
+        self._update_corrector()
+        self.render_cmd_search(focus_tab=False)
+
+    def set_font_size(self, size: int) -> None:
+        fs = max(9, min(16, int(size)))
+        self.editor_font_size = fs
+        self.font_size_var.set(fs)
+        self.apply_theme(self.current_theme)
+
+    def run_with_safety_check(self) -> None:
+        if self.warn_before_run_var.get():
+            th = STUDIO_THEMES.get(self.current_theme, STUDIO_THEMES["Obsidian Dark"])
+            if not confirm_pre_run_warning(self.root, save_cb=self.save_file, theme=th):
+                return
+        self.compile_and_run()
+
     def _apply_suggestion(self, replacement: str, replace_len: int, cursor_back: int) -> None:
         if replace_len > 0:
             self.editor.delete(f"insert-{replace_len}c", "insert")
@@ -1899,7 +3370,10 @@ class UcatStudioApp:
 
     def _on_editor_tab(self, _ev=None) -> Optional[str]:
         line_before = self.editor.get("insert linestart", "insert")
-        if re.search(r"(?:#[A-Za-z0-9_]*|IUC\(\s*[A-Za-z0-9_]*|#color\(\s*[A-Za-z]*|O\(#[A-Za-z0-9_]*)$", line_before):
+        if self.corrector_first_item is not None and re.search(
+            r"(?:#[A-Za-z0-9_]*|IUC\(\s*[A-Za-z0-9_]*|#color\(\s*[A-Za-z]*|O\(#[A-Za-z0-9_]*|\.[A-Za-z0-9_]*|J\([A-Za-z0-9_]*)$",
+            line_before,
+        ):
             self._accept_first_suggestion()
             return "break"
         return None
@@ -1907,17 +3381,24 @@ class UcatStudioApp:
     def _update_corrector(self) -> None:
         tk = self.tk
         line_before = self.editor.get("insert linestart", "insert")
-        hint, items = suggest_corrector_items(line_before)
+        full_src = self.editor.get("1.0", "end-1c")
+        err = self.last_report.error if (self.last_report and not self.last_report.ok) else None
+        res = suggest_code_help(line_before, source_context=full_src, error=err)
+        hint = str(res["banner"])
+        detail = str(res["detail"])
+        items: List[Tuple[str, str, int, int, str]] = list(res["pills"])  # type: ignore[arg-type]
         self.corrector_hint_var.set(hint)
+        self.corrector_detail_var.set(detail)
         self.corrector_first_item = items[0] if items else None
         for child in self.corrector_pills.winfo_children():
             child.destroy()
+        th = STUDIO_THEMES.get(self.current_theme, STUDIO_THEMES["Obsidian Dark"])
         for lbl, rep, rlen, back, _desc in items[:6]:
-            is_target = lbl in ("screenti83", "screenpc")
+            is_target = lbl in ("screenti83", "screenpc") or lbl.startswith("Did you mean") or lbl.startswith("-> ")
             tk.Button(
                 self.corrector_pills, text=lbl,
-                bg="#12386b" if is_target else "#141b26",
-                fg="#7ee787" if is_target else "#c9d1d9",
+                bg="#12386b" if is_target else th["btn_bg"],
+                fg="#7ee787" if is_target else th["btn_fg"],
                 activebackground="#1e4f96", activeforeground="#ffffff",
                 relief=tk.FLAT, padx=6, pady=1, font=("Consolas", 8, "bold"), takefocus=0,
                 command=lambda r=rep, rl=rlen, bk=back: self._apply_suggestion(r, rl, bk),
@@ -2013,6 +3494,12 @@ class UcatStudioApp:
             self.verify_txt.insert(tk.END, f"FAIL  [{e.code}]\n", "ERROR")
             self.verify_txt.insert(tk.END, f"Location : Line {e.line}, Column {e.col}\n")
             self.verify_txt.insert(tk.END, f"Details  : {e.message}\n")
+            exp = explain_error_thoroughly(src, e)
+            self.verify_txt.insert(tk.END, f"\nHelper   : {exp['short_title']}\n", "INFO")
+            if exp["detail"]:
+                self.verify_txt.insert(tk.END, f"Guide    : {exp['detail']}\n")
+            if exp["example"]:
+                self.verify_txt.insert(tk.END, f"Example  :\n  {str(exp['example']).replace(chr(10), chr(10) + '  ')}\n", "WARN")
             self.code_bar["value"] = 0
             self.pool_bar["value"] = 0
             self.code_lbl.set(f"Code: ERR / {ucat.UCAT_MAX_CODE_SIZE} B")
@@ -2294,9 +3781,13 @@ class UcatStudioApp:
             auto_flushed = self._flush_unbuffered_preview()
         self.render_vm_ui()
         if res == "FRAME":
-            self.tick_job = self.root.after(1, self._vm_tick)
+            dly = 1
+            if getattr(self.vm, "wait_remaining_ms", 0) > 0:
+                dly = max(1, min(int(self.vm.wait_remaining_ms), 1000))
+                self.vm.wait_remaining_ms = 0
+            self.tick_job = self.root.after(dly, self._vm_tick)
         elif res == "WAIT":
-            dly = max(1, min(self.vm.wait_remaining_ms, 200))
+            dly = max(1, min(int(self.vm.wait_remaining_ms), 1000))
             self.vm.wait_remaining_ms = 0
             self.tick_job = self.root.after(dly, self._vm_tick)
         elif res == "STEP_LIMIT":
@@ -2348,6 +3839,7 @@ class UcatStudioApp:
         self._reset_screen_preview()
         self.console_txt.configure(state=self.tk.NORMAL)
         self.console_txt.delete("1.0", self.tk.END)
+        self.console_txt.insert(self.tk.END, f"[SAFETY] {PRE_RUN_WARNING_MSG}\n", "ERR")
         self.console_txt.configure(state=self.tk.DISABLED)
         self.running = True
         self.set_play_focus(True)
@@ -2439,7 +3931,7 @@ class UcatStudioApp:
     def _on_key_down(self, ev) -> Optional[str]:
         ks = ev.keysym
         if ks == "F5":
-            self.compile_and_run()
+            self.run_with_safety_check()
             return "break"
         if ks == "F6":
             self.toggle_pause()
@@ -2577,6 +4069,36 @@ def main() -> int:
         app.stop_vm()
         v7_logs = chr(10).join(app._visible_logs_for(app.vm, "pc"))
         assert "BOOT: UCAT v7 SILICON" in v7_logs, v7_logs
+        # Verify Pre-Run Safety Notice, Snake speed UCW(125) timing, Cat Meow, Settings Theme Switch, Command Search & Code Helper
+        assert PRE_RUN_WARNING_MSG in app.console_txt.get("1.0", tk.END)
+        assert len(app.audio.build_meow()) > 1000
+        app.on_cat_touch()
+        assert app.meow_count == 1 and "Meow" in app.meow_lbl.cget("text")
+        app.apply_theme("TI-83 Classic Light")
+        assert app.current_theme == "TI-83 Classic Light" and app.editor.cget("bg") == STUDIO_THEMES["TI-83 Classic Light"]["ed_bg"]
+        app.apply_theme("Matrix Terminal")
+        app.apply_theme("Obsidian Dark")
+        did_s, res_s = search_command_catalog("scren")
+        assert res_s and (did_s is not None or "#screen" in str(res_s[0]["name"]).lower())
+        assert "Logs" in str(res_s[0]["expected_output"])
+        app.cmd_search_var.set("uwc")
+        app.render_cmd_search(focus_tab=True)
+        assert "Until Wait Clock" in app.docs_txt.get("1.0", tk.END)
+        h_lbl = suggest_code_help("J(gam_ovr)", "@game_over\nN=V(1)\n@end\n")
+        assert h_lbl["did_you_mean"] == "game_over", h_lbl
+        h_hab = suggest_code_help("while", "")
+        assert "RUL" in str(h_hab["did_you_mean"]), h_hab
+        fix_lbl = compute_autofix("J(gam_ovr)\n@game_over\n@end", ucat.UcatError("UCAT_ERR_UNDEFINED_LABEL", 1, 3, "Undefined"))
+        assert fix_lbl is not None and "game_over" in fix_lbl[1], fix_lbl
+        app.load_file(os.path.join(EXAMPLES_DIR, "snake_ti83ce.ucat"))
+        snk_p = app.verify_now(False)
+        assert snk_p is not None and len(snk_p.code) == 1079
+        app.compile_and_run()
+        app.stop_vm()
+        if getattr(app.vm, "is_native", False):
+            # Advance frame 2 so UCW(125) runs after initial U flush and sets wait_remaining_ms >= 100
+            r2 = app.vm.run(40000, yield_on_frame=True)
+            assert r2 == "FRAME" and app.vm.wait_remaining_ms >= 100, (r2, app.vm.wait_remaining_ms)
         root.update_idletasks()
         app.on_close()
         return 0

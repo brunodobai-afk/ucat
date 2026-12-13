@@ -132,7 +132,7 @@ st[V(8)] = V(37)
     st[V(8)] = N
 
     J(render_frame)
-    UCW(95)
+    UCW(125)
 
     @tick_done
 ))

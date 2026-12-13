@@ -247,6 +247,20 @@ class UcatGameStudioApp:
         self.rgb_b = tk.IntVar(value=248)
         self.autofix_payload: Optional[Tuple[str, str]] = None
         self.corrector_first_item = None
+        self.last_help: Dict[str, object] = {}
+
+        self.current_theme = "Obsidian Dark"
+        self.theme_var = tk.StringVar(value=self.current_theme)
+        self.editor_font_size = 11
+        self.font_size_var = tk.StringVar(value="11 pt")
+        self.warn_before_run_var = tk.BooleanVar(value=True)
+        self.cmd_search_var = tk.StringVar(value="")
+        self.search_summary_var = tk.StringVar(value="")
+        self.meow_count = 0
+        self._meow_job = None
+        self._theme_targets: List[Tuple[object, str]] = []
+        self._theme_menus: List[object] = []
+        self.theme_buttons: Dict[str, object] = {}
 
         self._logo_photo = None
         self._icon_photo = None
@@ -255,6 +269,7 @@ class UcatGameStudioApp:
         self._build_header()
         self._build_workspace()
         self._bind_events()
+        self.apply_theme(self.current_theme)
 
         if initial_file and os.path.exists(initial_file):
             self.load_file(initial_file)
@@ -284,35 +299,48 @@ class UcatGameStudioApp:
             except Exception:
                 pass
 
+    def _reg_theme(self, widget, role: str):
+        self._theme_targets.append((widget, role))
+        return widget
+
     def _configure_styles(self) -> None:
+        th = studio.STUDIO_THEMES.get(self.current_theme, studio.STUDIO_THEMES["Obsidian Dark"])
         s = self.ttk.Style()
         try:
             s.theme_use("clam")
         except Exception:
             pass
-        s.configure("TNotebook", background="#040608", borderwidth=0)
-        s.configure("TNotebook.Tab", background="#080b10", foreground="#7d8590", padding=[10, 5], font=("Segoe UI", 9, "bold"))
-        s.map("TNotebook.Tab", background=[("selected", "#0f151e")], foreground=[("selected", "#f0f6fc")])
+        s.configure("TNotebook", background=th["root_bg"], borderwidth=0)
+        s.configure("TNotebook.Tab", background=th["tab_bg"], foreground=th["tab_fg"], padding=[10, 5], font=("Segoe UI", 9, "bold"))
+        s.map("TNotebook.Tab", background=[("selected", th["tab_active"])], foreground=[("selected", th["tab_active_fg"])])
 
     def _build_header(self) -> None:
         tk = self.tk
-        hdr = tk.Frame(self.root, bg="#070a0f", padx=12, pady=7)
+        hdr = self._reg_theme(tk.Frame(self.root, bg="#070a0f", padx=12, pady=7), "hdr")
         hdr.pack(fill=tk.X)
         if self._logo_photo is not None:
-            tk.Label(hdr, image=self._logo_photo, bg="#070a0f").pack(side=tk.LEFT, padx=(0, 10))
+            self.logo_lbl = tk.Label(hdr, image=self._logo_photo, bg="#070a0f", cursor="hand2")
+        else:
+            self.logo_lbl = tk.Label(hdr, text="=^._.^=", fg="#38bdf8", bg="#070a0f", font=("Consolas", 11, "bold"), cursor="hand2", padx=6)
+        self._reg_theme(self.logo_lbl, "hdr")
+        self.logo_lbl.bind("<Button-1>", lambda _e: self.on_cat_touch())
+        self.logo_lbl.pack(side=tk.LEFT, padx=(0, 8))
 
-        tcol = tk.Frame(hdr, bg="#070a0f")
+        self.meow_lbl = tk.Label(hdr, text="", fg="#f2cc60", bg="#070a0f", font=("Consolas", 10, "bold"), padx=0)
+        self.meow_lbl.pack(side=tk.LEFT, padx=(0, 6))
+
+        tcol = self._reg_theme(tk.Frame(hdr, bg="#070a0f"), "hdr")
         tcol.pack(side=tk.LEFT)
-        tk.Label(tcol, text="UCAT GAME STUDIO", fg="#38bdf8", bg="#070a0f", font=("Consolas", 14, "bold")).pack(anchor="w")
-        tk.Label(
+        self._reg_theme(tk.Label(tcol, text="UCAT GAME STUDIO", fg="#38bdf8", bg="#070a0f", font=("Consolas", 14, "bold")), "hdr_accent").pack(anchor="w")
+        self._reg_theme(tk.Label(
             tcol, text="Native x64 Silicon Engine (Zero VM) · v7 Language + UWC · Tilemap & MML · True-RGB Color",
             fg="#7d8590", bg="#070a0f", font=("Segoe UI", 9),
-        ).pack(anchor="w")
+        ), "hdr_muted").pack(anchor="w")
 
-        tk.Label(
+        self._reg_theme(tk.Label(
             hdr, text="  developed by deepdev  ", fg="#040608", bg="#38bdf8",
             font=("Consolas", 9, "bold"), padx=6, pady=3,
-        ).pack(side=tk.RIGHT, padx=(8, 0))
+        ), "brand_badge").pack(side=tk.RIGHT, padx=(8, 0))
 
         self.btn_update = tk.Button(
             hdr, text="Update",
@@ -329,28 +357,29 @@ class UcatGameStudioApp:
         self.btn_audio.pack(side=tk.RIGHT, padx=4)
 
         self.file_badge_var = tk.StringVar(value="Starship Defender")
-        tk.Label(
+        self._reg_theme(tk.Label(
             hdr, textvariable=self.file_badge_var, fg="#e6edf3", bg="#0e131b",
             font=("Consolas", 9), padx=10, pady=4,
-        ).pack(side=tk.RIGHT, padx=6)
+        ), "badge").pack(side=tk.RIGHT, padx=6)
 
     def _build_workspace(self) -> None:
         tk = self.tk
         ttk = self.ttk
 
-        paned = tk.PanedWindow(self.root, orient=tk.HORIZONTAL, bg="#040608", sashwidth=6, relief=tk.FLAT)
+        paned = self._reg_theme(tk.PanedWindow(self.root, orient=tk.HORIZONTAL, bg="#040608", sashwidth=6, relief=tk.FLAT), "root")
         paned.pack(fill=tk.BOTH, expand=True, padx=8, pady=(4, 8))
-        left = tk.Frame(paned, bg="#080b10")
-        right = tk.Frame(paned, bg="#080b10")
+        left = self._reg_theme(tk.Frame(paned, bg="#080b10"), "panel")
+        right = self._reg_theme(tk.Frame(paned, bg="#080b10"), "panel")
         paned.add(left, minsize=500)
         paned.add(right, minsize=620)
 
         # ---- Left Toolbar + Editor + Corrector ----
-        tb = tk.Frame(left, bg="#0b1017", padx=6, pady=5)
+        tb = self._reg_theme(tk.Frame(left, bg="#0b1017", padx=6, pady=5), "bar")
         tb.pack(fill=tk.X)
 
-        tpl_mb = tk.Menubutton(tb, text="Games ▾", bg="#141b26", fg="#e6edf3", relief=tk.FLAT, padx=8, pady=3, font=("Segoe UI", 9, "bold"))
+        tpl_mb = self._reg_theme(tk.Menubutton(tb, text="Games ▾", bg="#141b26", fg="#e6edf3", relief=tk.FLAT, padx=8, pady=3, font=("Segoe UI", 9, "bold")), "btn_neutral")
         tpl_menu = tk.Menu(tpl_mb, tearoff=0, bg="#080b10", fg="#c9d1d9")
+        self._theme_menus.append(tpl_menu)
         for tname in GAME_TEMPLATES:
             tpl_menu.add_command(label=tname, command=lambda n=tname: self.load_template(n))
         tpl_menu.add_separator()
@@ -367,18 +396,21 @@ class UcatGameStudioApp:
         tpl_mb.configure(menu=tpl_menu)
         tpl_mb.pack(side=tk.LEFT, padx=2)
 
-        for lbl, cmd, bg, fg in [
-            ("Open", self.open_file, "#141b26", "#e6edf3"),
-            ("Save", self.save_file, "#141b26", "#e6edf3"),
-            ("Verify", lambda: self.verify_now(True), "#12386b", "#ffffff"),
-            ("Play (F5)", self.compile_and_run, "#164e27", "#ffffff"),
-            ("Pause (F6)", self.toggle_pause, "#4d3308", "#ffffff"),
-            ("Stop", self.stop_vm, "#631b21", "#ffffff"),
+        for lbl, cmd, bg, fg, role in [
+            ("Open", self.open_file, "#141b26", "#e6edf3", "btn_neutral"),
+            ("Save", self.save_file, "#141b26", "#e6edf3", "btn_neutral"),
+            ("Verify", lambda: self.verify_now(True), "#12386b", "#ffffff", None),
+            ("Play (F5)", self.run_with_safety_check, "#164e27", "#ffffff", None),
+            ("Pause (F6)", self.toggle_pause, "#4d3308", "#ffffff", None),
+            ("Stop", self.stop_vm, "#631b21", "#ffffff", None),
         ]:
-            tk.Button(
+            btn_w = tk.Button(
                 tb, text=lbl, command=cmd, bg=bg, fg=fg, relief=tk.FLAT,
                 padx=7, pady=3, font=("Segoe UI", 9, "bold"), takefocus=0,
-            ).pack(side=tk.LEFT, padx=2)
+            )
+            if role:
+                self._reg_theme(btn_w, role)
+            btn_w.pack(side=tk.LEFT, padx=2)
         self.btn_silicon = tk.Button(
             tb, text="Native .EXE",
             command=lambda: studio.open_silicon_dialog(
@@ -390,9 +422,9 @@ class UcatGameStudioApp:
         self.btn_silicon.pack(side=tk.LEFT, padx=2)
 
         self.cursor_var = tk.StringVar(value="Ln 1, Col 1")
-        tk.Label(tb, textvariable=self.cursor_var, bg="#0b1017", fg="#7d8590", font=("Consolas", 9)).pack(side=tk.RIGHT, padx=4)
+        self._reg_theme(tk.Label(tb, textvariable=self.cursor_var, bg="#0b1017", fg="#7d8590", font=("Consolas", 9)), "bar_muted").pack(side=tk.RIGHT, padx=4)
 
-        ed_wrap = tk.Frame(left, bg="#040608")
+        ed_wrap = self._reg_theme(tk.Frame(left, bg="#040608"), "root")
         ed_wrap.pack(fill=tk.BOTH, expand=True)
         self.line_nums = tk.Text(ed_wrap, width=5, padx=6, pady=6, takefocus=0, border=0, bg="#070a0f", fg="#4d5562", state=tk.DISABLED, font=("Consolas", 11))
         self.line_nums.pack(side=tk.LEFT, fill=tk.Y)
@@ -400,12 +432,12 @@ class UcatGameStudioApp:
             ed_wrap, wrap=tk.NONE, undo=True, border=0, padx=8, pady=6,
             bg="#040608", fg="#e6edf3", insertbackground="#38bdf8", selectbackground="#1c3b5e", font=("Consolas", 11),
         )
-        sc_y = tk.Scrollbar(ed_wrap, orient=tk.VERTICAL, bg="#080b10", command=lambda *a: (self.editor.yview(*a), self.line_nums.yview(*a)))
-        sc_x = tk.Scrollbar(left, orient=tk.HORIZONTAL, bg="#080b10", command=self.editor.xview)
-        self.editor.configure(yscrollcommand=lambda *a: (sc_y.set(*a), self.line_nums.yview_moveto(a[0])), xscrollcommand=sc_x.set)
-        sc_y.pack(side=tk.RIGHT, fill=tk.Y)
+        self.sc_y = tk.Scrollbar(ed_wrap, orient=tk.VERTICAL, bg="#080b10", command=lambda *a: (self.editor.yview(*a), self.line_nums.yview(*a)))
+        self.sc_x = tk.Scrollbar(left, orient=tk.HORIZONTAL, bg="#080b10", command=self.editor.xview)
+        self.editor.configure(yscrollcommand=lambda *a: (self.sc_y.set(*a), self.line_nums.yview_moveto(a[0])), xscrollcommand=self.sc_x.set)
+        self.sc_y.pack(side=tk.RIGHT, fill=tk.Y)
         self.editor.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        sc_x.pack(fill=tk.X)
+        self.sc_x.pack(fill=tk.X)
 
         for tag, col, bold in [
             ("syn_comment", "#545d68", False), ("syn_string", "#a5d6ff", False),
@@ -416,14 +448,21 @@ class UcatGameStudioApp:
             self.editor.tag_configure(tag, foreground=col, font=("Consolas", 11, "bold" if bold else "normal"))
         self.editor.tag_configure("err_line", background="#361116")
 
-        self.corrector_bar = tk.Frame(left, bg="#0b1017", padx=6, pady=4)
+        self.corrector_bar = self._reg_theme(tk.Frame(left, bg="#0b1017", padx=6, pady=4), "bar")
         self.corrector_bar.pack(fill=tk.X)
-        tk.Label(self.corrector_bar, text="Corrector", bg="#3b2069", fg="#f0f6fc", font=("Consolas", 8, "bold"), padx=5, pady=1).pack(side=tk.LEFT, padx=(0, 6))
+        corr_top = self._reg_theme(tk.Frame(self.corrector_bar, bg="#0b1017"), "bar")
+        corr_top.pack(fill=tk.X)
+        tk.Label(corr_top, text="Helper", bg="#3b2069", fg="#f0f6fc", font=("Consolas", 8, "bold"), padx=5, pady=1).pack(side=tk.LEFT, padx=(0, 6))
         self.corrector_hint_var = tk.StringVar(value="")
-        tk.Label(self.corrector_bar, textvariable=self.corrector_hint_var, bg="#0b1017", fg="#79c0ff", font=("Segoe UI", 8)).pack(side=tk.LEFT, padx=(0, 6))
-        self.corrector_pills = tk.Frame(self.corrector_bar, bg="#0b1017")
+        self._reg_theme(tk.Label(corr_top, textvariable=self.corrector_hint_var, bg="#0b1017", fg="#79c0ff", font=("Segoe UI", 8, "bold")), "bar_accent").pack(side=tk.LEFT, padx=(0, 6))
+        self.corrector_pills = self._reg_theme(tk.Frame(corr_top, bg="#0b1017"), "bar")
         self.corrector_pills.pack(side=tk.LEFT, fill=tk.X, expand=True)
-        self.btn_autofix = tk.Button(self.corrector_bar, text="Auto-Fix", command=self.apply_autofix, bg="#631b21", fg="#ffffff", relief=tk.FLAT, padx=7, pady=1, font=("Consolas", 8, "bold"), takefocus=0)
+        self.btn_autofix = tk.Button(corr_top, text="Auto-Fix", command=self.apply_autofix, bg="#631b21", fg="#ffffff", relief=tk.FLAT, padx=7, pady=1, font=("Consolas", 8, "bold"), takefocus=0)
+        self.corrector_detail_var = tk.StringVar(value="Shortcuts: Ctrl+Space or Tab accepts top pill; use Search Cmd on right.")
+        self._reg_theme(tk.Label(
+            self.corrector_bar, textvariable=self.corrector_detail_var, bg="#0b1017", fg="#7d8590",
+            font=("Segoe UI", 8), anchor="w", justify=tk.LEFT, wraplength=600,
+        ), "bar_muted").pack(fill=tk.X, pady=(2, 0))
 
         self.status_var = tk.StringVar(value="Ready")
         self.status_lbl = tk.Label(left, textvariable=self.status_var, anchor="w", padx=10, pady=6, bg="#080b10", fg="#3fb950", font=("Consolas", 10, "bold"))
@@ -459,20 +498,47 @@ class UcatGameStudioApp:
         tk.Label(vp_box, textvariable=self.banner_var, bg="#020305", fg="#7ee787", font=("Consolas", 8)).pack(anchor="w")
 
         # Studio Bottom Notebook
+        # ---- Command Search Bar ----
+        search_bar = self._reg_theme(tk.Frame(right, bg="#0b1017", padx=6, pady=4), "bar")
+        search_bar.pack(fill=tk.X, padx=6, pady=(2, 0))
+        self._reg_theme(tk.Label(
+            search_bar, text="Search Cmd:", bg="#0b1017", fg="#58a6ff", font=("Consolas", 9, "bold"),
+        ), "bar_accent").pack(side=tk.LEFT, padx=(0, 6))
+        self.cmd_search_entry = tk.Entry(
+            search_bar, textvariable=self.cmd_search_var, bg="#040608", fg="#e6edf3",
+            insertbackground="#58a6ff", relief=tk.FLAT, font=("Consolas", 9),
+        )
+        self.cmd_search_entry.pack(side=tk.LEFT, fill=tk.X, expand=True, ipady=3)
+        self.cmd_search_entry.bind("<KeyRelease>", lambda _e: self.render_cmd_search(focus_tab=True))
+        self.cmd_search_entry.bind("<Return>", lambda _e: self.render_cmd_search(focus_tab=True))
+        self._reg_theme(self.cmd_search_entry, "editor_box")
+        tk.Button(
+            search_bar, text="Find", command=lambda: self.render_cmd_search(focus_tab=True),
+            bg="#12386b", fg="#ffffff", relief=tk.FLAT, font=("Consolas", 8, "bold"), padx=8, pady=2, takefocus=0,
+        ).pack(side=tk.LEFT, padx=(6, 2))
+        self._reg_theme(tk.Button(
+            search_bar, text="Clear", command=lambda: (self.cmd_search_var.set(""), self.render_cmd_search(focus_tab=True)),
+            bg="#141b26", fg="#e6edf3", relief=tk.FLAT, font=("Consolas", 8), padx=7, pady=2, takefocus=0,
+        ), "btn_neutral").pack(side=tk.LEFT)
+
         self.nb = ttk.Notebook(right)
         self.nb.pack(fill=tk.BOTH, expand=True, padx=6, pady=4)
-        self.tab_studio = tk.Frame(self.nb, bg="#040608")
-        self.tab_console = tk.Frame(self.nb, bg="#040608")
-        self.tab_verify = tk.Frame(self.nb, bg="#040608")
+        self.tab_studio = self._reg_theme(tk.Frame(self.nb, bg="#040608"), "root")
+        self.tab_console = self._reg_theme(tk.Frame(self.nb, bg="#040608"), "root")
+        self.tab_verify = self._reg_theme(tk.Frame(self.nb, bg="#040608"), "root")
+        self.tab_docs = self._reg_theme(tk.Frame(self.nb, bg="#040608"), "root")
+        self.tab_settings = self._reg_theme(tk.Frame(self.nb, bg="#040608"), "root")
         self.nb.add(self.tab_studio, text="Palette & Synth")
         self.nb.add(self.tab_console, text="#screen & Keys")
         self.nb.add(self.tab_verify, text="Verifier & Stats")
+        self.nb.add(self.tab_docs, text="Cmd Search & Docs")
+        self.nb.add(self.tab_settings, text="Settings")
 
         # Tab 1: Palette Swatches + Custom RGB + Sound FX Pad
-        pal_frm = tk.Frame(self.tab_studio, bg="#080b10", padx=8, pady=6)
+        pal_frm = self._reg_theme(tk.Frame(self.tab_studio, bg="#080b10", padx=8, pady=6), "panel")
         pal_frm.pack(fill=tk.X, padx=4, pady=4)
-        tk.Label(pal_frm, text="Click any Color Swatch to insert #color(name) at cursor:", bg="#080b10", fg="#c9d1d9", font=("Segoe UI", 9, "bold")).pack(anchor="w", pady=(0, 4))
-        sw_grid = tk.Frame(pal_frm, bg="#080b10")
+        self._reg_theme(tk.Label(pal_frm, text="Click any Color Swatch to insert #color(name) at cursor:", bg="#080b10", fg="#c9d1d9", font=("Segoe UI", 9, "bold")), "panel_text").pack(anchor="w", pady=(0, 4))
+        sw_grid = self._reg_theme(tk.Frame(pal_frm, bg="#080b10"), "panel")
         sw_grid.pack(fill=tk.X)
         col_i = 0
         row_i = 0
@@ -536,12 +602,93 @@ class UcatGameStudioApp:
         # Tab 2: Console & Keys
         self.console_txt = tk.Text(self.tab_console, bg="#040608", fg="#7ee787", font=("Consolas", 10), state=tk.DISABLED, border=0, padx=8, pady=6)
         self.console_txt.pack(fill=tk.BOTH, expand=True)
+        self.console_txt.tag_configure("SCREEN", foreground="#7ee787")
+        self.console_txt.tag_configure("SYS", foreground="#d2a8ff")
+        self.console_txt.tag_configure("WARN", foreground="#d29922", font=("Consolas", 10, "bold"))
+        self.console_txt.tag_configure("ERR", foreground="#ff7b72")
 
         # Tab 3: Verifier
         self.verify_txt = tk.Text(self.tab_verify, bg="#040608", fg="#c9d1d9", font=("Consolas", 10), state=tk.DISABLED, border=0, padx=8, pady=6)
         self.verify_txt.pack(fill=tk.BOTH, expand=True)
         self.verify_txt.tag_configure("PASS", foreground="#3fb950", font=("Consolas", 10, "bold"))
         self.verify_txt.tag_configure("ERROR", foreground="#ff7b72", font=("Consolas", 10, "bold"))
+        self.verify_txt.tag_configure("WARN", foreground="#d29922")
+        self.verify_txt.tag_configure("INFO", foreground="#79c0ff")
+
+        # Tab 4: Command Search & Quick Reference
+        doc_hdr = self._reg_theme(tk.Frame(self.tab_docs, bg="#080b10", padx=8, pady=5), "panel")
+        doc_hdr.pack(fill=tk.X)
+        self._reg_theme(tk.Label(
+            doc_hdr, textvariable=self.search_summary_var, bg="#080b10", fg="#7ee787", font=("Consolas", 9, "bold"),
+        ), "panel_detail").pack(anchor="w")
+        self.search_insert_bar = self._reg_theme(tk.Frame(doc_hdr, bg="#080b10"), "panel")
+        self.search_insert_bar.pack(fill=tk.X, pady=(4, 0))
+        self.docs_txt = tk.Text(self.tab_docs, bg="#040608", fg="#c9d1d9", font=("Consolas", 10), state=tk.DISABLED, border=0, padx=8, pady=6, wrap=tk.WORD)
+        self.docs_txt.pack(fill=tk.BOTH, expand=True)
+        self.docs_txt.tag_configure("CMD_HDR", foreground="#58a6ff", font=("Consolas", 10, "bold"))
+        self.docs_txt.tag_configure("CMD_SYN", foreground="#d2a8ff", font=("Consolas", 9, "bold"))
+        self.docs_txt.tag_configure("CMD_OUT", foreground="#7ee787", font=("Consolas", 9, "bold"))
+        self.docs_txt.tag_configure("CMD_DESC", foreground="#c9d1d9", font=("Segoe UI", 9))
+        self.docs_txt.tag_configure("CMD_EX", foreground="#f2cc60", font=("Consolas", 9))
+        self.docs_txt.tag_configure("CMD_DID", foreground="#ffa657", font=("Consolas", 10, "bold"))
+        self.render_cmd_search(focus_tab=False)
+
+        # Tab 5: Settings & Theme Switcher
+        self.settings_box = self._reg_theme(tk.Frame(self.tab_settings, bg="#080b10", padx=12, pady=10), "panel")
+        self.settings_box.pack(fill=tk.BOTH, expand=True, padx=6, pady=6)
+        self._reg_theme(tk.Label(
+            self.settings_box, text="Appearance & Theme", bg="#080b10", fg="#38bdf8", font=("Consolas", 11, "bold"),
+        ), "panel_accent").pack(anchor="w", pady=(0, 6))
+
+        th_grid = self._reg_theme(tk.Frame(self.settings_box, bg="#080b10"), "panel")
+        th_grid.pack(fill=tk.X, pady=(0, 10))
+        for ti, (tname, tpalette) in enumerate(studio.STUDIO_THEMES.items()):
+            tb_btn = tk.Button(
+                th_grid, text=tname, width=19,
+                bg=tpalette["btn_bg"], fg=tpalette["accent"],
+                activebackground=tpalette["btn_active"], activeforeground=tpalette["fg"],
+                relief=tk.RIDGE, bd=2, font=("Consolas", 9, "bold"), takefocus=0,
+                command=lambda tn=tname: self.apply_theme(tn),
+            )
+            tb_btn.grid(row=ti // 3, column=ti % 3, padx=4, pady=4, sticky="ew")
+            self.theme_buttons[tname] = tb_btn
+
+        fnt_row = self._reg_theme(tk.Frame(self.settings_box, bg="#080b10"), "panel")
+        fnt_row.pack(fill=tk.X, pady=(4, 10))
+        self._reg_theme(tk.Label(
+            fnt_row, text="Editor Font Size:", bg="#080b10", fg="#c9d1d9", font=("Consolas", 9, "bold"),
+        ), "panel_text").pack(side=tk.LEFT, padx=(0, 8))
+        for lbl_s, delta in (("A-", -1), ("A+", 1)):
+            self._reg_theme(tk.Button(
+                fnt_row, text=lbl_s, command=lambda d=delta: self.set_font_size(self.editor_font_size + d),
+                bg="#141b26", fg="#e6edf3", relief=tk.FLAT, font=("Consolas", 9, "bold"), padx=9, pady=2, takefocus=0,
+            ), "btn_neutral").pack(side=tk.LEFT, padx=3)
+        self._reg_theme(tk.Label(
+            fnt_row, textvariable=self.font_size_var, bg="#080b10", fg="#7ee787", font=("Consolas", 9, "bold"), padx=6,
+        ), "panel_detail").pack(side=tk.LEFT)
+
+        self._reg_theme(tk.Label(
+            self.settings_box, text="Safety & Interactive Controls", bg="#080b10", fg="#38bdf8", font=("Consolas", 11, "bold"),
+        ), "panel_accent").pack(anchor="w", pady=(4, 4))
+        self.chk_warn_run = tk.Checkbutton(
+            self.settings_box,
+            text="Warn before running ('ALWAYS DOUBLE CHECK YOUR WORK, SAVE YOUR PROGRESS...')",
+            variable=self.warn_before_run_var,
+            bg="#080b10", fg="#e6edf3", selectcolor="#040608", activebackground="#080b10",
+            font=("Segoe UI", 9),
+        )
+        self.chk_warn_run.pack(anchor="w", pady=3)
+
+        fun_row = self._reg_theme(tk.Frame(self.settings_box, bg="#080b10"), "panel")
+        fun_row.pack(fill=tk.X, pady=(8, 4))
+        tk.Button(
+            fun_row, text="Touch Cat Logo (Meow!)", command=self.on_cat_touch,
+            bg="#3b2069", fg="#f2cc60", relief=tk.FLAT, font=("Consolas", 9, "bold"), padx=10, pady=4, takefocus=0,
+        ).pack(side=tk.LEFT, padx=(0, 8))
+        self._reg_theme(tk.Button(
+            fun_row, text="Reset Defaults", command=lambda: (self.apply_theme("Obsidian Dark"), self.set_font_size(11), self.warn_before_run_var.set(True)),
+            bg="#141b26", fg="#e6edf3", relief=tk.FLAT, font=("Consolas", 9), padx=10, pady=4, takefocus=0,
+        ), "btn_neutral").pack(side=tk.LEFT)
 
         self.PPM_MONO_HDR = f"P6\n{ucat.UCAT_DISP_W} {ucat.UCAT_DISP_H}\n255\n".encode("ascii")
         self.PC_MONO_LUT = studio.UcatStudioApp._build_mono_lut((5, 8, 13), (56, 189, 248))
@@ -568,6 +715,8 @@ class UcatGameStudioApp:
         self.editor.bind("<Button-1>", lambda _e: self.set_play_focus(False))
         self.editor.bind("<KeyRelease>", self._on_editor_change)
         self.editor.bind("<ButtonRelease-1>", lambda _e: self._update_corrector())
+        self.editor.bind("<Tab>", self._on_editor_tab)
+        self.editor.bind("<Control-space>", lambda _e: (self._accept_first_suggestion(), "break")[1])
         self.editor.bind("<Tab>", self._on_editor_tab)
         self.root.bind("<Control-space>", lambda _e: (self._accept_first_suggestion(), "break")[1])
 
@@ -627,10 +776,174 @@ class UcatGameStudioApp:
             _lbl, rep, rlen, back, _desc = self.corrector_first_item
             self._apply_suggestion(rep, rlen, back)
 
+    def on_cat_touch(self) -> None:
+        self.meow_count += 1
+        self.audio.play_meow()
+        self.meow_lbl.configure(text="Meow! =^._.^=", bg="#3b2069", fg="#f2cc60", padx=8, pady=2)
+        if self._meow_job is not None:
+            try:
+                self.root.after_cancel(self._meow_job)
+            except Exception:
+                pass
+        def _clear_meow() -> None:
+            self._meow_job = None
+            try:
+                t = studio.STUDIO_THEMES.get(self.current_theme, studio.STUDIO_THEMES["Obsidian Dark"])
+                self.meow_lbl.configure(text="", bg=t["hdr_bg"], padx=0)
+            except Exception:
+                pass
+        self._meow_job = self.root.after(1500, _clear_meow)
+
+    def render_cmd_search(self, focus_tab: bool = False) -> None:
+        tk = self.tk
+        q = self.cmd_search_var.get()
+        did, hits = studio.search_command_catalog(q)
+        for ch in self.search_insert_bar.winfo_children():
+            ch.destroy()
+        th = studio.STUDIO_THEMES.get(self.current_theme, studio.STUDIO_THEMES["Obsidian Dark"])
+        for it in hits[:5]:
+            tk.Button(
+                self.search_insert_bar,
+                text=f"+ {str(it['name']).split('/')[0].strip()[:20]}",
+                bg=th["btn_bg"], fg=th["accent"], activebackground=th["btn_active"], activeforeground=th["fg"],
+                relief=tk.FLAT, padx=6, pady=1, font=("Consolas", 8, "bold"), takefocus=0,
+                command=lambda ins=str(it["insert"]), bk=int(it["back"]): self._apply_suggestion(ins, 0, bk),  # type: ignore[arg-type]
+            ).pack(side=tk.LEFT, padx=2)
+        if q.strip():
+            msg = f"Found {len(hits)} command(s) for '{q.strip()}'"
+            if did:
+                msg = f"Did you mean '{did}'?  |  {msg}"
+        else:
+            msg = f"All {len(studio.COMMAND_CATALOG)} UCAT Commands (type in Search Cmd above to filter)"
+        self.search_summary_var.set(msg)
+
+        self.docs_txt.configure(state=tk.NORMAL)
+        self.docs_txt.delete("1.0", tk.END)
+        if did:
+            self.docs_txt.insert(tk.END, f"Did you mean: {did} ?\n\n", "CMD_DID")
+        if not hits:
+            self.docs_txt.insert(tk.END, f"No commands matched '{q}'. Try keywords like: screen, sprite, tilemap, uwc, for, rgb, sound.\n\n", "CMD_DESC")
+        else:
+            for item in hits[:18]:
+                self.docs_txt.insert(tk.END, f"{item['name']}   ", "CMD_HDR")
+                self.docs_txt.insert(tk.END, f"[{item['category']}]\n", "CMD_DESC")
+                self.docs_txt.insert(tk.END, f"  Syntax : {item['syntax']}\n", "CMD_SYN")
+                self.docs_txt.insert(tk.END, f"  Output : {item['expected_output']}\n", "CMD_OUT")
+                self.docs_txt.insert(tk.END, f"  Does   : {item['description']}\n", "CMD_DESC")
+                ex = str(item["example"]).replace("\n", "   ")
+                self.docs_txt.insert(tk.END, f"  Example: {ex}\n\n", "CMD_EX")
+        if not q.strip():
+            self.docs_txt.insert(tk.END, "\n" + studio.QUICK_REF_TEXT, "CMD_DESC")
+        self.docs_txt.configure(state=tk.DISABLED)
+        if focus_tab:
+            self.nb.select(self.tab_docs)
+
+    def apply_theme(self, theme_name: str) -> None:
+        if theme_name not in studio.STUDIO_THEMES:
+            return
+        self.current_theme = theme_name
+        self.theme_var.set(theme_name)
+        th = studio.STUDIO_THEMES[theme_name]
+        fs = self.editor_font_size
+        self.font_size_var.set(f"{fs} pt")
+        self.root.configure(bg=th["root_bg"])
+        self._configure_styles()
+
+        role_bg = {
+            "root": th["root_bg"], "panel": th["panel_bg"], "panel_text": th["panel_bg"],
+            "panel_accent": th["panel_bg"], "panel_detail": th["panel_bg"],
+            "bar": th["bar_bg"], "bar_muted": th["bar_bg"], "bar_accent": th["bar_bg"],
+            "hdr": th["hdr_bg"], "hdr_accent": th["hdr_bg"], "hdr_muted": th["hdr_bg"],
+            "brand_badge": th["accent"], "badge": th["btn_bg"],
+            "btn_neutral": th["btn_bg"], "editor_box": th["ed_bg"],
+        }
+        role_fg = {
+            "panel_text": th["text_fg"], "panel_accent": th["accent"],
+            "panel_detail": th["detail_fg"], "bar_muted": th["muted"], "bar_accent": th["accent"],
+            "hdr_accent": th["accent"], "hdr_muted": th["muted"], "brand_badge": th["accent_fg"],
+            "badge": th["fg"], "btn_neutral": th["btn_fg"], "editor_box": th["ed_fg"],
+        }
+        for w, role in self._theme_targets:
+            try:
+                if role in role_bg:
+                    w.configure(bg=role_bg[role])
+                if role in role_fg:
+                    w.configure(fg=role_fg[role])
+                if role == "btn_neutral":
+                    w.configure(activebackground=th["btn_active"], activeforeground=th["fg"])
+                if role == "editor_box":
+                    w.configure(insertbackground=th["ed_cursor"])
+            except Exception:
+                pass
+        for m in self._theme_menus:
+            try:
+                m.configure(bg=th["panel_bg"], fg=th["text_fg"], activebackground=th["btn_active"], activeforeground=th["fg"])
+            except Exception:
+                pass
+
+        self.line_nums.configure(bg=th["gutter_bg"], fg=th["gutter_fg"], font=("Consolas", fs))
+        self.editor.configure(
+            bg=th["ed_bg"], fg=th["ed_fg"], insertbackground=th["ed_cursor"],
+            selectbackground=th["ed_sel"], font=("Consolas", fs),
+        )
+        self.sc_y.configure(bg=th["panel_bg"], troughcolor=th["trough"])
+        self.sc_x.configure(bg=th["panel_bg"], troughcolor=th["trough"])
+        for tag, key, bold in [
+            ("syn_comment", "syn_comment", False), ("syn_string", "syn_string", False),
+            ("syn_dir", "syn_dir", True), ("syn_label", "syn_label", True),
+            ("syn_kw", "syn_kw", True), ("syn_reg", "syn_reg", True),
+            ("syn_num", "syn_num", False), ("syn_loop", "syn_loop", True), ("syn_sys", "syn_sys", True),
+        ]:
+            self.editor.tag_configure(tag, foreground=th[key], font=("Consolas", fs, "bold" if bold else "normal"))
+        self.editor.tag_configure("err_line", background=th["err_line"])
+
+        for tw in (self.console_txt, self.verify_txt, self.docs_txt):
+            tw.configure(bg=th["ed_bg"], fg=th["text_fg"])
+        self.verify_txt.tag_configure("PASS", foreground=th["ok_fg"])
+        self.verify_txt.tag_configure("ERROR", foreground=th["err_fg"])
+        self.verify_txt.tag_configure("WARN", foreground=th["warn_fg"])
+        self.verify_txt.tag_configure("INFO", foreground=th["accent"])
+        self.console_txt.tag_configure("SCREEN", foreground=th["detail_fg"])
+        self.console_txt.tag_configure("WARN", foreground=th["warn_fg"])
+        self.console_txt.tag_configure("ERR", foreground=th["err_fg"])
+        self.docs_txt.tag_configure("CMD_HDR", foreground=th["accent"])
+        self.docs_txt.tag_configure("CMD_SYN", foreground=th["syn_dir"])
+        self.docs_txt.tag_configure("CMD_OUT", foreground=th["detail_fg"])
+        self.docs_txt.tag_configure("CMD_DESC", foreground=th["text_fg"])
+        self.docs_txt.tag_configure("CMD_EX", foreground=th["syn_label"])
+        self.docs_txt.tag_configure("CMD_DID", foreground=th["syn_loop"])
+
+        try:
+            self.chk_warn_run.configure(bg=th["panel_bg"], fg=th["fg"], selectcolor=th["ed_bg"], activebackground=th["panel_bg"])
+            if not self._meow_job:
+                self.meow_lbl.configure(bg=th["hdr_bg"])
+            for tname, btn in self.theme_buttons.items():
+                btn.configure(relief=self.tk.SUNKEN if tname == theme_name else self.tk.RIDGE, bd=3 if tname == theme_name else 1)
+        except Exception:
+            pass
+        self._update_corrector()
+        self.render_cmd_search(focus_tab=False)
+
+    def set_font_size(self, size: int) -> None:
+        fs = max(9, min(16, int(size)))
+        self.editor_font_size = fs
+        self.font_size_var.set(f"{fs} pt")
+        self.apply_theme(self.current_theme)
+
+    def run_with_safety_check(self) -> None:
+        if self.warn_before_run_var.get():
+            th = studio.STUDIO_THEMES.get(self.current_theme, studio.STUDIO_THEMES["Obsidian Dark"])
+            if not studio.confirm_pre_run_warning(self.root, save_cb=self.save_file, theme=th):
+                return
+        self.compile_and_run()
+
     def _on_editor_tab(self, _ev=None) -> Optional[str]:
         import re
         lb = self.editor.get("insert linestart", "insert")
-        if re.search(r"(?:#[A-Za-z0-9_]*|IUC\(\s*[A-Za-z0-9_]*|#color\(\s*[A-Za-z]*)$", lb):
+        if self.last_help.get("did_you_mean") or re.search(
+            r"(?:#[A-Za-z0-9_]*|IUC\(\s*[A-Za-z0-9_]*|#color\(\s*[A-Za-z]*|J\(\s*[A-Za-z0-9_]*|[A-Za-z0-9_]\.[A-Za-z0-9_]*)$",
+            lb,
+        ):
             self._accept_first_suggestion()
             return "break"
         return None
@@ -638,16 +951,27 @@ class UcatGameStudioApp:
     def _update_corrector(self) -> None:
         tk = self.tk
         lb = self.editor.get("insert linestart", "insert")
-        hint, items = studio.suggest_corrector_items(lb)
+        full_ln = self.editor.get("insert linestart", "insert lineend")
+        src = self.editor.get("1.0", "end-1c")
+        err = self.last_report.error if (self.last_report is not None and not self.last_report.ok) else None
+        help_res = studio.suggest_code_help(lb, src, error=err, full_line=full_ln)
+        self.last_help = help_res
+        hint = str(help_res.get("banner") or "")
+        detail = str(help_res.get("detail") or "")
+        items = list(help_res.get("pills") or [])
         self.corrector_hint_var.set(hint)
+        self.corrector_detail_var.set(detail)
         self.corrector_first_item = items[0] if items else None
         for ch in self.corrector_pills.winfo_children():
             ch.destroy()
-        for lbl, rep, rlen, back, _desc in items[:6]:
+        th = studio.STUDIO_THEMES.get(self.current_theme, studio.STUDIO_THEMES["Obsidian Dark"])
+        did = help_res.get("did_you_mean")
+        for idx_p, (lbl, rep, rlen, back, _desc) in enumerate(items[:6]):
+            hi = (idx_p == 0 and bool(did)) or (lbl in ("screenti83", "screenpc"))
             tk.Button(
                 self.corrector_pills, text=lbl,
-                bg="#12386b" if lbl in ("screenti83", "screenpc") else "#141b26",
-                fg="#7ee787" if lbl in ("screenti83", "screenpc") else "#c9d1d9",
+                bg="#12386b" if hi else th["btn_bg"],
+                fg="#7ee787" if hi else th["btn_fg"],
                 relief=tk.FLAT, padx=6, pady=1, font=("Consolas", 8, "bold"), takefocus=0,
                 command=lambda r=rep, rl=rlen, bk=back: self._apply_suggestion(r, rl, bk),
             ).pack(side=tk.LEFT, padx=2)
@@ -698,25 +1022,29 @@ class UcatGameStudioApp:
 
     def verify_now(self, focus_tab: bool = True) -> Optional[ucat.UcatProgram]:
         tk = self.tk
-        self._update_corrector()
         self.editor.tag_remove("err_line", "1.0", tk.END)
         src = self.editor.get("1.0", "end-1c")
         rep = studio.verify_ucat_program(src)
         self.last_report = rep
+        self._update_corrector()
+        th = studio.STUDIO_THEMES.get(self.current_theme, studio.STUDIO_THEMES["Obsidian Dark"])
         self.verify_txt.configure(state=tk.NORMAL)
         self.verify_txt.delete("1.0", tk.END)
         if not rep.ok and rep.error is not None:
             e = rep.error
+            exp = studio.explain_error_thoroughly(src, e)
             self.autofix_payload = studio.compute_autofix(src, e)
             if self.autofix_payload:
                 self.btn_autofix.configure(text=f"Fix: {self.autofix_payload[0]}")
                 self.btn_autofix.pack(side=tk.RIGHT, padx=(6, 0))
             else:
                 self.btn_autofix.pack_forget()
-            self.status_lbl.configure(fg="#ff7b72", bg="#1f0b0e")
-            self.status_var.set(f"FAIL [Line {e.line}, Col {e.col}] {e.code}: {e.message}")
+            self.status_lbl.configure(fg=th["err_fg"], bg=th["err_bg"])
+            dym = f" -> Did you mean '{exp['did_you_mean']}'?" if exp.get("did_you_mean") else ""
+            self.status_var.set(f"FAIL [Line {e.line}, Col {e.col}] {e.code}: {e.message}{dym}")
             self.editor.tag_add("err_line", f"{e.line}.0", f"{e.line}.end+1c")
-            self.verify_txt.insert(tk.END, f"FAIL [{e.code}] L{e.line}:{e.col}\n{e.message}\n", "ERROR")
+            self.verify_txt.insert(tk.END, f"FAIL [{e.code}] L{e.line}:{e.col}\n{e.message}\n\n", "ERROR")
+            self.verify_txt.insert(tk.END, f"HELPER: {exp['short_title']}\n{exp['detail']}\n", "WARN")
             self.verify_txt.configure(state=tk.DISABLED)
             if focus_tab:
                 self.nb.select(self.tab_verify)
@@ -724,7 +1052,7 @@ class UcatGameStudioApp:
         self.autofix_payload = None
         self.btn_autofix.pack_forget()
         st = rep.stats
-        self.status_lbl.configure(fg="#3fb950", bg="#09170e")
+        self.status_lbl.configure(fg=th["ok_fg"], bg=th["ok_bg"])
         self.status_var.set(f"GAME READY | Code: {st['code_bytes']} B | Arrays: {st['array_pool_used']} floats | Labels: {st['labels']}")
         self.verify_txt.insert(tk.END, f"VERIFIED OK ({st['code_bytes']} bytes bytecode, {st['instructions']} ops)\n", "PASS")
         self.verify_txt.configure(state=tk.DISABLED)
@@ -832,7 +1160,10 @@ class UcatGameStudioApp:
                 self.vm.display_fb[:] = self.vm.fb
         self.render_vm_ui()
         if res == "FRAME":
-            self.tick_job = self.root.after(1, self._vm_tick)
+            dly = max(1, min(int(getattr(self.vm, "wait_remaining_ms", 0) or 0), 200))
+            if hasattr(self.vm, "wait_remaining_ms"):
+                self.vm.wait_remaining_ms = 0
+            self.tick_job = self.root.after(dly, self._vm_tick)
         elif res == "WAIT":
             dly = max(1, min(self.vm.wait_remaining_ms, 200))
             self.vm.wait_remaining_ms = 0
@@ -842,7 +1173,8 @@ class UcatGameStudioApp:
         else:
             self.running = False
             if res != "OK":
-                self.status_lbl.configure(fg="#ff7b72", bg="#1f0b0e")
+                th = studio.STUDIO_THEMES.get(self.current_theme, studio.STUDIO_THEMES["Obsidian Dark"])
+                self.status_lbl.configure(fg=th["err_fg"], bg=th["err_bg"])
                 self.status_var.set(f"RUNTIME ERROR: {res}")
 
     def compile_and_run(self) -> None:
@@ -865,6 +1197,7 @@ class UcatGameStudioApp:
         self.sys_cursor = 0
         self.console_txt.configure(state=self.tk.NORMAL)
         self.console_txt.delete("1.0", self.tk.END)
+        self.console_txt.insert(self.tk.END, f"[SAFETY] {studio.PRE_RUN_WARNING_MSG}\n", "WARN")
         self.console_txt.configure(state=self.tk.DISABLED)
         self.running = True
         self.set_play_focus(True)
@@ -909,7 +1242,7 @@ class UcatGameStudioApp:
     def _on_key_down(self, ev) -> Optional[str]:
         ks = ev.keysym
         if ks == "F5":
-            self.compile_and_run()
+            self.run_with_safety_check()
             return "break"
         if ks == "F6":
             self.toggle_pause()
@@ -970,6 +1303,15 @@ def main() -> int:
             assert getattr(app.vm, "is_native", False)
         assert app.btn_update.cget("text") == "Update"
         assert app.btn_silicon.cget("text") == "Native .EXE"
+        assert studio.PRE_RUN_WARNING_MSG in app.console_txt.get("1.0", tk.END)
+        app.on_cat_touch()
+        assert app.meow_count == 1 and "Meow" in app.meow_lbl.cget("text")
+        app.apply_theme("TI-83 Classic Light")
+        assert app.current_theme == "TI-83 Classic Light" and app.editor.cget("bg") == studio.STUDIO_THEMES["TI-83 Classic Light"]["ed_bg"]
+        app.apply_theme("Obsidian Dark")
+        app.cmd_search_var.set("sprite2d")
+        app.render_cmd_search(focus_tab=True)
+        assert "#sprite2d" in app.docs_txt.get("1.0", tk.END)
         gb = ucat_silicon.compile_to_silicon(GAME_TEMPLATES[next(iter(GAME_TEMPLATES))], target="x64-exe", subsystem=2)
         assert gb.output_bytes[:2] == b"MZ" and len(gb.native_bytes) > 256
         root.update_idletasks()
