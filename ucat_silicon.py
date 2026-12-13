@@ -6664,6 +6664,7 @@ def translate_to_c_aot(prog: ucat.UcatProgram) -> SiliconBuild:
         "typedef struct { uint16_t tgt; uint32_t fire_ms; uint32_t period_ms; uint8_t is_call; uint8_t active; uint8_t repeat; } aot_timer_t;",
         "static aot_timer_t aot_timers[8];",
         "static int aot_timers_active = 0;",
+        "static uint32_t aot_wait_end = 0U;",
         "",
         "static inline void pushf(float v) { sp_stack[sp_top++] = v; }",
         "static inline float popf(void) { return sp_stack[--sp_top]; }",
@@ -6736,6 +6737,12 @@ def translate_to_c_aot(prog: ucat.UcatProgram) -> SiliconBuild:
         "    for (int i = 0; i < 4; i++) if (!aot_vf_names[i][0]) { aot_cstrcpy(aot_vf_names[i], path, 64U); aot_vf_len[i] = 0; return i; }",
         "    return -1;",
         "}",
+        "static inline int aot_has_due_timer(uint32_t now) {",
+        "    for (int i = 0; i < 8; i++) {",
+        "        if (aot_timers[i].active && (int32_t)(now - aot_timers[i].fire_ms) >= 0) return 1;",
+        "    }",
+        "    return 0;",
+        "}",
         "static inline float aot_exec_sys_io(uint8_t sub, uint8_t arg0, uint8_t arg1) {",
         "    if (sub == 0U) {",
         "        int h = (int)popf();",
@@ -6791,7 +6798,9 @@ def translate_to_c_aot(prog: ucat.UcatProgram) -> SiliconBuild:
         "            return 1.0f;",
         "        }",
         "        if (sub == 5U) return (remove(p) == 0) ? 1.0f : 0.0f;",
-        "        FILE *tf = fopen(p, \"rb\"); if (tf) { fclose(tf); return 1.0f; } return 0.0f;",
+        "        FILE *tf = fopen(p, \"rb\");",
+        "        if (tf) { fclose(tf); return 1.0f; }",
+        "        return 0.0f;",
         "    } else if (sub == 9U) {",
         "        int m = (int)popf(); const char *u = (arg0 < 16U) ? aot_strs[arg0] : aot_fmt;",
         "        if (m == 2 && arg1 < 16U) {",
@@ -6812,13 +6821,20 @@ def translate_to_c_aot(prog: ucat.UcatProgram) -> SiliconBuild:
         "    } else if (sub == 13U) {",
         "        int part = (int)popf(); time_t nt = time(NULL); struct tm *lt = localtime(&nt);",
         "        if (!lt) return 0.0f;",
-        "        if (part == 0) return (float)(lt->tm_year + 1900); if (part == 1) return (float)(lt->tm_mon + 1); if (part == 2) return (float)lt->tm_mday; if (part == 3) return (float)lt->tm_hour; if (part == 4) return (float)lt->tm_min; if (part == 5) return (float)lt->tm_sec; return (float)(nt & 0xFFFFFFL);",
+        "        if (part == 0) return (float)(lt->tm_year + 1900);",
+        "        if (part == 1) return (float)(lt->tm_mon + 1);",
+        "        if (part == 2) return (float)lt->tm_mday;",
+        "        if (part == 3) return (float)lt->tm_hour;",
+        "        if (part == 4) return (float)lt->tm_min;",
+        "        if (part == 5) return (float)lt->tm_sec;",
+        "        return (float)(nt & 0xFFFFFFL);",
         "    } else if (sub == 14U) {",
         "        return (float)aot_argc_val;",
         "    } else if (sub == 15U) {",
         "        int idx = (int)popf();",
         "        if (arg0 < 16U && aot_argv_ptr && idx >= 0 && idx < aot_argc_val) { aot_cstrcpy(aot_strs[arg0], aot_argv_ptr[idx], 128U); return (float)strlen(aot_strs[arg0]); }",
-        "        if (arg0 < 16U) aot_strs[arg0][0] = '\\0'; return 0.0f;",
+        "        if (arg0 < 16U) aot_strs[arg0][0] = '\\0';",
+        "        return 0.0f;",
         "    } else if (sub == 8U) {",
         "        (void)popf(); (void)popf(); (void)popf(); return 0.0f;",
         "    }",
@@ -6842,8 +6858,8 @@ def translate_to_c_aot(prog: ucat.UcatProgram) -> SiliconBuild:
         "    (void)local_frames; (void)fixed_mode; (void)mml_active;",
         "    (void)aot_ret_val; (void)aot_dt_ms; (void)aot_prev_ms; (void)aot_strs; (void)aot_fmt;",
         "    (void)aot_try_pc; (void)aot_try_sp; (void)aot_try_rsp; (void)aot_try_depth; (void)aot_err_code;",
-        "    (void)aot_timers; (void)aot_timers_active; (void)aot_poll_ret; (void)aot_poll_ti;",
-        "    (void)&aot_arm_timer; (void)&aot_cancel_timer; (void)&aot_exec_sys_io; (void)&aot_clampf;",
+        "    (void)aot_timers; (void)aot_timers_active; (void)aot_wait_end; (void)aot_poll_ret; (void)aot_poll_ti;",
+        "    (void)&aot_arm_timer; (void)&aot_cancel_timer; (void)&aot_has_due_timer; (void)&aot_exec_sys_io; (void)&aot_clampf;",
         "    (void)&aot_cstrcpy; (void)&aot_cstrcat; (void)&aot_fmt_num; (void)&aot_now_ms;",
     ]
     for ary in prog.arrays:
@@ -7327,9 +7343,12 @@ def translate_to_c_aot(prog: ucat.UcatProgram) -> SiliconBuild:
         elif op == ucat.OP_UCW:
             lines.append("    a = popf();")
             if has_timers:
-                lines.append("    { uint32_t wt = aot_now_ms() + (uint32_t)(a > 0.0f ? a : 0.0f); while ((int32_t)(aot_now_ms() - wt) < 0) { if (aot_timers_active > 0) break; } }")
                 poll_id += 1
-                lines.append(f"    if (aot_timers_active > 0) {{ aot_poll_ret = {poll_id}; goto aot_poll_timers; POLL_RET_{poll_id}:; }}")
+                lines.append("    aot_wait_end = aot_now_ms() + (uint32_t)(a > 0.0f ? a : 0.0f);")
+                lines.append(
+                    f"    while ((int32_t)(aot_now_ms() - aot_wait_end) < 0) {{ "
+                    f"if (aot_has_due_timer(aot_now_ms())) {{ aot_poll_ret = {poll_id}; goto aot_poll_timers; POLL_RET_{poll_id}:; }} }}"
+                )
             pc += 1
         else:
             if op in (ucat.OP_UH, ucat.OP_UV):
