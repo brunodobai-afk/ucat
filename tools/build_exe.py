@@ -48,8 +48,8 @@ def build_app(name: str, entry_script: str, extra_datas: List[str], hidden_impor
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Build UCAT Studio, Game Studio & Spooky executables")
-    parser.add_argument("--only", choices=("studio", "game", "spooky"), help="Build only one executable")
+    parser = argparse.ArgumentParser(description="Build UCAT Studio, Game Studio, Spooky & Minecraft executables")
+    parser.add_argument("--only", choices=("studio", "game", "spooky", "minecraft"), help="Build only one executable")
     args = parser.parse_args()
 
     if args.only in (None, "studio"):
@@ -62,6 +62,8 @@ def main() -> int:
         )
     if args.only in (None, "spooky"):
         build_app("SpookyMansionUCAT", "spooky_pc.py", [], ["ucat_tester", "ucat_silicon"])
+    if args.only in (None, "minecraft"):
+        build_app("MinecraftUCAT", "minecraft_pc.py", [], ["ucat_tester", "ucat_silicon"])
     return 0
 
 

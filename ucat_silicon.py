@@ -745,6 +745,18 @@ class X64Asm:
         self.emit(b"\x0F\x11")
         self._modrm_sib_index(src, base, idx, 4, disp)
 
+    def movdqu_mem_xmm(self, base: int, disp: int, src: int) -> None:
+        self.u8(0xF3)
+        self._emit_rex(0, src, 0, base)
+        self.emit(b"\x0F\x7F")
+        self._modrm_mem(src, base, disp)
+
+    def movdqu_xmm_mem(self, dst: int, base: int, disp: int = 0) -> None:
+        self.u8(0xF3)
+        self._emit_rex(0, dst, 0, base)
+        self.emit(b"\x0F\x6F")
+        self._modrm_mem(dst, base, disp)
+
     def _sse_ss_op(self, op: int, dst: int, src: int) -> None:
         self.u8(0xF3)
         self._emit_rex(0, dst, 0, src)
@@ -6009,6 +6021,10 @@ class NativeSiliconRunner:
 
         self._init_callbacks()
         self._write_rt_pointers()
+        try:
+            self.host._mc_x64_fn = get_mc_dda_x64()
+        except Exception:
+            self.host._mc_x64_fn = None
 
     def _w64(self, off: int, val: int) -> None:
         ctypes.c_uint64.from_address(self._rt_addr + off).value = val
@@ -6119,6 +6135,9 @@ class NativeSiliconRunner:
                     h.display_rgb_fb = None
                     if pid == 1:
                         h._ensure_spooky_pack()
+                        h._init_grid_cache()
+                    elif pid == 2:
+                        h._ensure_minecraft_pack()
                         h._init_grid_cache()
                     h.audio_events.append(("pack", pid))
             elif cmd == 6:  # #fog(dist, r, g, b)
@@ -7862,6 +7881,373 @@ def run_self_tests() -> int:
     print("  [PASS] x64-asm disassembly, TI-83 eZ80 ADL assembly, and Zero-VM v7 C-AOT translation")
     print("ALL SILICON SELF-TESTS PASSED!")
     return 0
+
+
+_MC_DDA_X64_CACHE: Optional[Tuple[object, int, object]] = None
+
+
+def get_mc_dda_x64():
+    """Compile and cache bare-silicon x86-64 3D Voxel DDA raycaster kernel (~2ms for 320x180)."""
+    global _MC_DDA_X64_CACHE
+    if _MC_DDA_X64_CACHE is not None:
+        return _MC_DDA_X64_CACHE[0]
+    if not is_native_silicon_supported():
+        return None
+
+    a = X64Asm()
+    # Save nonvolatile GPRs & XMM6..XMM15 (Windows x64 ABI)
+    for r in (RBX, RBP, RSI, RDI, R12, R13, R14, R15):
+        a.push_r64(r)
+    a.sub_r64_i32(RSP, 0x100)
+    for xi, xr in enumerate((XMM6, XMM7, XMM8, XMM9, XMM10, XMM11, XMM12, XMM13, XMM14, XMM15)):
+        a.movdqu_mem_xmm(RSP, 0x40 + xi * 16, xr)
+
+    a.mov_r64_r64(R15, RCX)             # R15 = ctx
+    a.mov_r64_mem(R12, R15, 0x00)       # R12 = world float*
+    a.movss_xmm_mem(XMM12, R15, 0x58)   # XMM12 = ox
+    a.movss_xmm_mem(XMM13, R15, 0x5C)   # XMM13 = oy
+    a.movss_xmm_mem(XMM14, R15, 0x60)   # XMM14 = oz
+    a.mov_r32_i32(RAX, 0x7FFFFFFF)
+    a.movd_xmm_r32(XMM15, RAX)          # XMM15 = abs_mask
+
+    a.xor_r32_r32(R14, R14)             # idx = 0
+    a.label("pix_loop")
+    a.mov_r32_mem(RAX, R15, 0x50)       # n_pix
+    a.cmp_r32_r32(R14, RAX)
+    a.jge("pix_done")
+
+    # Initialize pixel defaults
+    a.xor_r32_r32(RCX, RCX)
+    a.mov_r64_mem(RAX, R15, 0x28)
+    a.mov_idx4_r32(RAX, R14, 0, RCX)    # out_id[idx] = 0
+    a.mov_r64_mem(RAX, R15, 0x48)
+    a.mov_idx4_r32(RAX, R14, 0, RCX)    # out_wat_uv[idx] = 0
+    a.mov_xmm_f32(XMM3, 34.0)
+    a.mov_r64_mem(RAX, R15, 0x30)
+    a.movss_idx4_xmm(RAX, R14, 0, XMM3) # out_t[idx] = 34.0
+    a.mov_r64_mem(RAX, R15, 0x40)
+    a.movss_idx4_xmm(RAX, R14, 0, XMM3) # out_wat_t[idx] = 34.0
+    a.mov_mem32_i32(RSP, 0x0C, 0)       # water_flag = 0
+
+    # Load ray (dx, dy, dz) -> XMM0..2 and save to [RSP+0x24..0x2C]
+    a.mov_r64_mem(RAX, R15, 0x10); a.movss_xmm_idx4(XMM0, RAX, R14, 0); a.movss_mem_xmm(RSP, 0x24, XMM0)
+    a.mov_r64_mem(RAX, R15, 0x18); a.movss_xmm_idx4(XMM1, RAX, R14, 0); a.movss_mem_xmm(RSP, 0x28, XMM1)
+    a.mov_r64_mem(RAX, R15, 0x20); a.movss_xmm_idx4(XMM2, RAX, R14, 0); a.movss_mem_xmm(RSP, 0x2C, XMM2)
+
+    # Compute tdx, tdy, tdz -> XMM6, XMM7, XMM8
+    for tag, dx_reg, td_reg in (("x", XMM0, XMM6), ("y", XMM1, XMM7), ("z", XMM2, XMM8)):
+        a.movss_xmm_xmm(XMM3, dx_reg)
+        a.andps(XMM3, XMM15)
+        a.movss_xmm_mem(XMM4, R15, 0x68)  # 1e-6
+        a.ucomiss(XMM3, XMM4)
+        a.ja(f"td_{tag}_nz")
+        a.movss_xmm_mem(td_reg, R15, 0x64)  # 1e12
+        a.jmp(f"td_{tag}_ok")
+        a.label(f"td_{tag}_nz")
+        a.movss_xmm_mem(td_reg, R15, 0x78)  # 1.0
+        a.divss(td_reg, XMM3)
+        a.label(f"td_{tag}_ok")
+
+    # Fast check if (ox, oy, oz) strictly inside [0.001..31.999, 0.001..13.999, 0.001..31.999]
+    a.movss_xmm_mem(XMM3, R15, 0x8C)  # 0.001
+    a.ucomiss(XMM12, XMM3); a.jb("clip_box")
+    a.ucomiss(XMM13, XMM3); a.jb("clip_box")
+    a.ucomiss(XMM14, XMM3); a.jb("clip_box")
+    a.movss_xmm_mem(XMM4, R15, 0x80)  # 31.999
+    a.ucomiss(XMM12, XMM4); a.jae("clip_box")
+    a.ucomiss(XMM14, XMM4); a.jae("clip_box")
+    a.movss_xmm_mem(XMM4, R15, 0x84)  # 13.999
+    a.ucomiss(XMM13, XMM4); a.jae("clip_box")
+    a.movss_mem_xmm(RSP, 0x10, XMM12)
+    a.movss_mem_xmm(RSP, 0x14, XMM13)
+    a.movss_mem_xmm(RSP, 0x18, XMM14)
+    a.xorps(XMM3, XMM3)
+    a.movss_mem_xmm(RSP, 0x1C, XMM3)  # t_off = 0.0
+    a.jmp("dda_init")
+
+    # Box slab clip for eyes outside / above Y=14
+    a.label("clip_box")
+    a.xorps(XMM3, XMM3)               # XMM3 = t_min = 0.0
+    a.movss_xmm_mem(XMM4, R15, 0x6C)  # XMM4 = t_max = 32.0
+    for tag, o_reg, d_off, hi_disp, td_reg in (
+        ("x", XMM12, 0x24, 0x80, XMM6),
+        ("y", XMM13, 0x28, 0x84, XMM7),
+        ("z", XMM14, 0x2C, 0x80, XMM8),
+    ):
+        a.movss_xmm_mem(XMM5, RSP, d_off)
+        a.movss_xmm_xmm(XMM9, XMM5)
+        a.andps(XMM9, XMM15)
+        a.movss_xmm_mem(XMM10, R15, 0x68)  # 1e-6
+        a.ucomiss(XMM9, XMM10)
+        a.ja(f"cb_{tag}_nz")
+        a.movss_xmm_mem(XMM9, R15, 0x8C)
+        a.ucomiss(o_reg, XMM9); a.jb("next_pix")
+        a.movss_xmm_mem(XMM9, R15, hi_disp)
+        a.ucomiss(o_reg, XMM9); a.jae("next_pix")
+        a.jmp(f"cb_{tag}_ok")
+        a.label(f"cb_{tag}_nz")
+        # inv_d signed = 1/d = td if d>=0 else -td
+        a.movss_xmm_mem(XMM9, R15, 0x8C)
+        a.subss(XMM9, o_reg)
+        a.divss(XMM9, XMM5)               # t0
+        a.movss_xmm_mem(XMM10, R15, hi_disp)
+        a.subss(XMM10, o_reg)
+        a.divss(XMM10, XMM5)              # t1
+        a.ucomiss(XMM9, XMM10)
+        a.jbe(f"cb_{tag}_ord")
+        a.movss_xmm_xmm(XMM11, XMM9); a.movss_xmm_xmm(XMM9, XMM10); a.movss_xmm_xmm(XMM10, XMM11)
+        a.label(f"cb_{tag}_ord")
+        a.maxss(XMM3, XMM9)
+        a.minss(XMM4, XMM10)
+        a.label(f"cb_{tag}_ok")
+
+    a.ucomiss(XMM4, XMM3); a.jbe("next_pix")
+    a.movss_xmm_mem(XMM5, R15, 0x6C)  # 32.0
+    a.ucomiss(XMM3, XMM5); a.jae("next_pix")
+    a.addss(XMM3, a_eps := XMM5) if False else None
+    a.movss_xmm_mem(XMM5, R15, 0x7C)  # 0.0001
+    a.addss(XMM3, XMM5)
+    a.movss_mem_xmm(RSP, 0x1C, XMM3)  # t_off
+    a.movss_xmm_xmm(XMM9, XMM0); a.mulss(XMM9, XMM3); a.addss(XMM9, XMM12); a.movss_mem_xmm(RSP, 0x10, XMM9)
+    a.movss_xmm_xmm(XMM9, XMM1); a.mulss(XMM9, XMM3); a.addss(XMM9, XMM13); a.movss_mem_xmm(RSP, 0x14, XMM9)
+    a.movss_xmm_xmm(XMM9, XMM2); a.mulss(XMM9, XMM3); a.addss(XMM9, XMM14); a.movss_mem_xmm(RSP, 0x18, XMM9)
+
+    # Init vx(RBP), vy(RSI), vz(RDI), step_x/y/z, tmx(XMM9), tmy(XMM10), tmz(XMM11)
+    a.label("dda_init")
+    for s_off, v_reg, mx_v in ((0x10, RBP, 31), (0x14, RSI, 13), (0x18, RDI, 31)):
+        a.movss_xmm_mem(XMM3, RSP, s_off)
+        a.cvttss2si(v_reg, XMM3)
+        a.cmp_r32_i32(v_reg, 0); a.jge(f"cl_hi_{v_reg}")
+        a.xor_r32_r32(v_reg, v_reg)
+        a.label(f"cl_hi_{v_reg}")
+        a.cmp_r32_i32(v_reg, mx_v); a.jle(f"cl_ok_{v_reg}")
+        a.mov_r32_i32(v_reg, mx_v)
+        a.label(f"cl_ok_{v_reg}")
+
+    for tag, d_off, s_off, v_reg, step_off, td_reg, tm_reg in (
+        ("x", 0x24, 0x10, RBP, 0x00, XMM6, XMM9),
+        ("y", 0x28, 0x14, RSI, 0x04, XMM7, XMM10),
+        ("z", 0x2C, 0x18, RDI, 0x08, XMM8, XMM11),
+    ):
+        a.movss_xmm_mem(XMM0, RSP, d_off)
+        a.movss_xmm_xmm(XMM3, XMM0); a.andps(XMM3, XMM15)
+        a.movss_xmm_mem(XMM4, R15, 0x68)
+        a.ucomiss(XMM3, XMM4); a.ja(f"tm_{tag}_nz")
+        a.mov_mem32_i32(RSP, step_off, 1)
+        a.movss_xmm_mem(tm_reg, R15, 0x64)
+        a.jmp(f"tm_{tag}_done")
+        a.label(f"tm_{tag}_nz")
+        a.cvtsi2ss(XMM4, v_reg)
+        a.movss_xmm_mem(XMM5, RSP, s_off)
+        a.movss_xmm_mem(XMM3, R15, 0x74)  # 0.0
+        a.ucomiss(XMM0, XMM3); a.jb(f"tm_{tag}_neg")
+        a.mov_mem32_i32(RSP, step_off, 1)
+        a.movss_xmm_mem(XMM3, R15, 0x78)  # 1.0
+        a.addss(XMM4, XMM3)
+        a.subss(XMM4, XMM5)
+        a.jmp(f"tm_{tag}_mul")
+        a.label(f"tm_{tag}_neg")
+        a.mov_mem32_i32(RSP, step_off, -1)
+        a.subss(XMM5, XMM4)
+        a.movss_xmm_xmm(XMM4, XMM5)
+        a.label(f"tm_{tag}_mul")
+        a.mulss(XMM4, td_reg)
+        a.movss_xmm_mem(XMM3, RSP, 0x1C)  # t_off
+        a.addss(XMM4, XMM3)
+        a.movss_xmm_xmm(tm_reg, XMM4)
+        a.label(f"tm_{tag}_done")
+
+    # Initial cell water check (if in_water == 0)
+    a.mov_r32_mem(RAX, R15, 0x54)
+    a.test_r32_r32(RAX, RAX)
+    a.jne("dda_start")
+    a.mov_r32_r32(RAX, RSI); a.shl_r32_i8(RAX, 10)
+    a.mov_r32_r32(RCX, RDI); a.shl_r32_i8(RCX, 5)
+    a.or_r32_r32(RAX, RCX); a.or_r32_r32(RAX, RBP)
+    a.movss_xmm_idx4(XMM0, R12, RAX, 0)
+    a.cvttss2si(RCX, XMM0)
+    a.cmp_r32_i32(RCX, 10)
+    a.jne("dda_start")
+    a.mov_mem32_i32(RSP, 0x0C, 1)
+    a.mov_r32_i32(RCX, 0x100)
+    a.mov_r64_mem(RAX, R15, 0x48); a.mov_idx4_r32(RAX, R14, 0, RCX)
+    a.mov_xmm_f32(XMM0, 0.05)
+    a.mov_r64_mem(RAX, R15, 0x40); a.movss_idx4_xmm(RAX, R14, 0, XMM0)
+
+    a.label("dda_start")
+    a.mov_r32_i32(R13, 44)            # step limit = 44
+    a.label("dda_loop")
+    a.test_r32_r32(R13, R13)
+    a.jle("next_pix")
+    a.add_r32_i32(R13, -1)
+
+    # Find min(tmx=XMM9, tmy=XMM10, tmz=XMM11) -> RBX=sd (0,1,2), XMM3=t_cur
+    a.xor_r32_r32(RBX, RBX)
+    a.movss_xmm_xmm(XMM3, XMM9)
+    a.ucomiss(XMM10, XMM3); a.jae("chk_z")
+    a.mov_r32_i32(RBX, 1)
+    a.movss_xmm_xmm(XMM3, XMM10)
+    a.label("chk_z")
+    a.ucomiss(XMM11, XMM3); a.jae("step_axis")
+    a.mov_r32_i32(RBX, 2)
+    a.movss_xmm_xmm(XMM3, XMM11)
+
+    a.label("step_axis")
+    a.movss_xmm_mem(XMM4, R15, 0x6C)  # t >= 32.0 -> break
+    a.ucomiss(XMM3, XMM4); a.jae("next_pix")
+
+    a.cmp_r32_i32(RBX, 0); a.jne("step_not_x")
+    a.addss(XMM9, XMM6)
+    a.mov_r32_mem(RAX, RSP, 0x00)
+    a.add_r32_r32(RBP, RAX)
+    a.cmp_r32_i32(RBP, 0); a.jl("next_pix")
+    a.cmp_r32_i32(RBP, 32); a.jge("next_pix")
+    a.jmp("sample_cell")
+
+    a.label("step_not_x")
+    a.cmp_r32_i32(RBX, 1); a.jne("step_z")
+    a.addss(XMM10, XMM7)
+    a.mov_r32_mem(RAX, RSP, 0x04)
+    a.add_r32_r32(RSI, RAX)
+    a.cmp_r32_i32(RSI, 0); a.jl("next_pix")
+    a.cmp_r32_i32(RSI, 14); a.jge("next_pix")
+    a.jmp("sample_cell")
+
+    a.label("step_z")
+    a.addss(XMM11, XMM8)
+    a.mov_r32_mem(RAX, RSP, 0x08)
+    a.add_r32_r32(RDI, RAX)
+    a.cmp_r32_i32(RDI, 0); a.jl("next_pix")
+    a.cmp_r32_i32(RDI, 32); a.jge("next_pix")
+
+    a.label("sample_cell")
+    a.mov_r32_r32(RAX, RSI); a.shl_r32_i8(RAX, 10)
+    a.mov_r32_r32(RCX, RDI); a.shl_r32_i8(RCX, 5)
+    a.or_r32_r32(RAX, RCX); a.or_r32_r32(RAX, RBP)
+    a.movss_xmm_idx4(XMM0, R12, RAX, 0)
+    a.cvttss2si(RCX, XMM0)            # RCX = cid
+    a.cmp_r32_i32(RCX, 0); a.jle("dda_loop")
+
+    # Compute exact face UV -> RAX=ui (0..15), RDX=vi (0..15)
+    # XMM4 = u_flt, XMM5 = v_flt
+    a.movss_xmm_mem(XMM0, RSP, 0x24)  # dx
+    a.movss_xmm_mem(XMM1, RSP, 0x28)  # dy
+    a.movss_xmm_mem(XMM2, RSP, 0x2C)  # dz
+
+    a.cmp_r32_i32(RBX, 1); a.je("uv_y")
+    a.cmp_r32_i32(RBX, 0); a.je("uv_x")
+    # Z face: u = ox + t*dx - vx, v = 1 - (oy + t*dy - vy)
+    a.mulss(XMM0, XMM3); a.addss(XMM0, XMM12); a.cvtsi2ss(XMM4, RBP); a.subss(XMM0, XMM4)
+    a.mulss(XMM1, XMM3); a.addss(XMM1, XMM13); a.cvtsi2ss(XMM5, RSI); a.subss(XMM1, XMM5)
+    a.movss_xmm_mem(XMM5, R15, 0x78); a.subss(XMM5, XMM1)
+    a.movss_xmm_xmm(XMM4, XMM0)
+    a.jmp("uv_quant")
+
+    a.label("uv_x")
+    # X face: u = oz + t*dz - vz, v = 1 - (oy + t*dy - vy)
+    a.mulss(XMM2, XMM3); a.addss(XMM2, XMM14); a.cvtsi2ss(XMM4, RDI); a.subss(XMM2, XMM4)
+    a.mulss(XMM1, XMM3); a.addss(XMM1, XMM13); a.cvtsi2ss(XMM5, RSI); a.subss(XMM1, XMM5)
+    a.movss_xmm_mem(XMM5, R15, 0x78); a.subss(XMM5, XMM1)
+    a.movss_xmm_xmm(XMM4, XMM2)
+    a.jmp("uv_quant")
+
+    a.label("uv_y")
+    # Y face: u = ox + t*dx - vx, v = oz + t*dz - vz
+    a.mulss(XMM0, XMM3); a.addss(XMM0, XMM12); a.cvtsi2ss(XMM4, RBP); a.subss(XMM0, XMM4)
+    a.mulss(XMM2, XMM3); a.addss(XMM2, XMM14); a.cvtsi2ss(XMM5, RDI); a.subss(XMM2, XMM5)
+    a.movss_xmm_xmm(XMM4, XMM0)
+    a.movss_xmm_xmm(XMM5, XMM2)
+
+    a.label("uv_quant")
+    a.movss_xmm_mem(XMM0, R15, 0x74)  # 0.0
+    a.movss_xmm_mem(XMM1, R15, 0x88)  # 0.9999
+    a.movss_xmm_mem(XMM2, R15, 0x70)  # 16.0
+    a.maxss(XMM4, XMM0); a.minss(XMM4, XMM1); a.mulss(XMM4, XMM2); a.cvttss2si(RAX, XMM4); a.and_r32_i32(RAX, 15)
+    a.maxss(XMM5, XMM0); a.minss(XMM5, XMM1); a.mulss(XMM5, XMM2); a.cvttss2si(RDX, XMM5); a.and_r32_i32(RDX, 15)
+
+    # Water pass-through (cid == 10)
+    a.cmp_r32_i32(RCX, 10); a.jne("not_wat")
+    a.mov_r32_mem(R8, R15, 0x54)      # in_water
+    a.test_r32_r32(R8, R8); a.jne("dda_loop")
+    a.mov_r32_mem(R8, RSP, 0x0C)      # water_flag
+    a.test_r32_r32(R8, R8); a.jne("dda_loop")
+    a.mov_mem32_i32(RSP, 0x0C, 1)
+    a.mov_r64_mem(R8, R15, 0x40); a.movss_idx4_xmm(R8, R14, 0, XMM3) # out_wat_t[idx] = t_cur
+    a.shl_r32_i8(RAX, 4); a.or_r32_r32(RAX, RDX); a.add_r32_i32(RAX, 0x100)
+    a.mov_r64_mem(R8, R15, 0x48); a.mov_idx4_r32(R8, R14, 0, RAX)
+    a.jmp("dda_loop")
+
+    a.label("not_wat")
+    # f_idx -> R8 (0=top, 1=side, 2=bot), shade_face -> R9 (0=top, 1=sideX, 2=sideZ, 3=bot)
+    a.cmp_r32_i32(RBX, 1); a.je("face_y")
+    a.mov_r32_i32(R8, 1)
+    a.cmp_r32_i32(RBX, 0); a.jne("face_z")
+    a.mov_r32_i32(R9, 1); a.jmp("chk_cut")
+    a.label("face_z")
+    a.mov_r32_i32(R9, 2); a.jmp("chk_cut")
+    a.label("face_y")
+    a.movss_xmm_mem(XMM0, RSP, 0x28)  # dy
+    a.movss_xmm_mem(XMM1, R15, 0x74)  # 0.0
+    a.ucomiss(XMM0, XMM1); a.jae("face_bot")
+    a.xor_r32_r32(R8, R8); a.xor_r32_r32(R9, R9); a.jmp("chk_cut")
+    a.label("face_bot")
+    a.mov_r32_i32(R8, 2); a.mov_r32_i32(R9, 3)
+
+    a.label("chk_cut")
+    a.cmp_r32_i32(RCX, 11); a.je("do_cut")
+    a.cmp_r32_i32(RCX, 24); a.je("do_cut")
+    a.cmp_r32_i32(RCX, 25); a.jne("commit_hit")
+    a.label("do_cut")
+    # offset = (((cid * 3 + f_idx) * 256) + v * 16 + u) * 4 + 3
+    a.imul_r32_r32_i32(R10, RCX, 3)
+    a.add_r32_r32(R10, R8)
+    a.shl_r32_i8(R10, 8)
+    a.mov_r32_r32(R11, RDX); a.shl_r32_i8(R11, 4); a.add_r32_r32(R10, R11)
+    a.add_r32_r32(R10, RAX)
+    a.shl_r32_i8(R10, 2); a.add_r32_i32(R10, 3)
+    a.mov_r64_mem(R11, R15, 0x08)     # blocks_ptr
+    a.movzx_r32_mem8_idx1(R10, R11, R10, 0)
+    a.cmp_r32_i32(R10, 100); a.jl("dda_loop")
+
+    a.label("commit_hit")
+    a.mov_r64_mem(R8, R15, 0x28); a.mov_idx4_r32(R8, R14, 0, RCX)    # out_id[idx] = cid
+    a.mov_r64_mem(R8, R15, 0x30); a.movss_idx4_xmm(R8, R14, 0, XMM3) # out_t[idx] = t_cur
+    # pack = (R9<<28) | (u<<24) | (v<<20) | (vy<<12) | (vz<<6) | vx
+    a.shl_r32_i8(R9, 28)
+    a.shl_r32_i8(RAX, 24); a.or_r32_r32(R9, RAX)
+    a.shl_r32_i8(RDX, 20); a.or_r32_r32(R9, RDX)
+    a.mov_r32_r32(RAX, RSI); a.shl_r32_i8(RAX, 12); a.or_r32_r32(R9, RAX)
+    a.mov_r32_r32(RAX, RDI); a.shl_r32_i8(RAX, 6); a.or_r32_r32(R9, RAX)
+    a.or_r32_r32(R9, RBP)
+    a.mov_r64_mem(R8, R15, 0x38); a.mov_idx4_r32(R8, R14, 0, R9)     # out_pack[idx]
+
+    a.label("next_pix")
+    a.add_r32_i32(R14, 1)
+    a.jmp("pix_loop")
+
+    a.label("pix_done")
+    for xi, xr in enumerate((XMM6, XMM7, XMM8, XMM9, XMM10, XMM11, XMM12, XMM13, XMM14, XMM15)):
+        a.movdqu_xmm_mem(xr, RSP, 0x40 + xi * 16)
+    a.add_r64_i32(RSP, 0x100)
+    for r in reversed((RBX, RBP, RSI, RDI, R12, R13, R14, R15)):
+        a.pop_r64(r)
+    a.ret()
+
+    raw = a.resolve_fixups()
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.VirtualAlloc.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_uint32, ctypes.c_uint32]
+    k32.VirtualAlloc.restype = ctypes.c_void_p
+    sz = max(4096, _align_up(len(raw), 4096))
+    ptr = k32.VirtualAlloc(None, sz, 0x3000, 0x40)
+    if not ptr:
+        return None
+    ctypes.memmove(ptr, raw, len(raw))
+    fn = ctypes.CFUNCTYPE(None, ctypes.c_void_p)(ptr)
+    _MC_DDA_X64_CACHE = (fn, ptr, k32)
+    return fn
+
+
+_MC_DDA_X64_CACHE_KEEPALIVE = True
 
 
 def main(argv: Optional[List[str]] = None) -> int:

@@ -1,0 +1,1114 @@
+_ ========================================================================= _
+_ MINECRAFT (UCAT v7 Edition) - Full 3D Voxel Sandbox & Survival/Creative   _
+_ Built for Native x64 Silicon + UCAT Pack 2 (1.20.2-compat Assets)       _
+_ Controls:                                                               _
+_   WASD = Move | Mouse / Arrows = Look | Space = Jump / 2x-Tap Fly       _
+_   Shift = Sneak (Edge-Safe) / Fly Down | Ctrl / 2x-W = Sprint           _
+_   L-Click = Break Block / Attack | R-Click = Place Block / Eat / TNT    _
+_   M-Click / B = Pick Block | 1-9 / Wheel = Hotbar | Q = Drop            _
+_   E = All-Blocks Palette | G = Survival/Creative | F = Toggle Fly       _
+_   C = Cycle Day/Night | F1 = HUD | F3 = Debug & FPS | F5 = 3rd-Person   _
+_   R = Respawn / Reset | Esc = Pause & Controls                          _
+_ developed by deepdev                                                    _
+_ ========================================================================= _
+
+#ARY(world) X=V(14336) Y=V(1)
+#ARY(v)     X=V(128)   Y=V(1)
+#ARY(inv)   X=V(36)    Y=V(1)
+#ARY(mobs)  X=V(64)    Y=V(1)
+#ARY(kp)    X=V(32)    Y=V(1)
+
+_ --- Player, Physics, Camera, Raycast & Telemetry State --- _
+#De(px,        v[0])
+#De(py,        v[1])
+#De(pz,        v[2])
+#De(yaw,       v[3])
+#De(pitch,     v[4])
+#De(eyeh,      v[5])
+#De(tod,       v[6])
+#De(hitok,     v[7])
+#De(hitx,      v[8])
+#De(hity,      v[9])
+#De(hitz,      v[10])
+#De(hitnx,     v[11])
+#De(hitny,     v[12])
+#De(hitnz,     v[13])
+#De(hitid,     v[14])
+#De(brkprog,   v[15])
+#De(mode,      v[16])
+#De(hp,        v[17])
+#De(hunger,    v[18])
+#De(air,       v[19])
+#De(slot,      v[20])
+#De(fps,       v[21])
+#De(f3on,      v[22])
+#De(hudon,     v[23])
+#De(invon,     v[24])
+#De(invcur,    v[25])
+#De(paused,    v[26])
+#De(swing,     v[27])
+#De(walkbob,   v[28])
+#De(hurtt,     v[29])
+#De(inwat,     v[30])
+#De(flying,    v[31])
+#De(sprinting, v[32])
+#De(sneaking,  v[33])
+#De(view3p,    v[34])
+#De(mobcnt,    v[35])
+#De(ticks,     v[36])
+#De(fpsfrm,    v[37])
+#De(fpsacc,    v[38])
+#De(dtms,      v[39])
+#De(vx,        v[40])
+#De(vy,        v[41])
+#De(vz,        v[42])
+#De(ongnd,     v[43])
+#De(fally,     v[44])
+#De(premx,     v[45])
+#De(premy,     v[46])
+#De(spdltm,    v[47])
+#De(wdbltm,    v[48])
+#De(wlatch,    v[49])
+#De(stepdist,  v[50])
+#De(prewat,    v[51])
+#De(digsndcd,  v[52])
+#De(plccd,     v[53])
+#De(atkcd,     v[54])
+#De(hungtm,    v[55])
+#De(lasthx,    v[56])
+#De(lasthy,    v[57])
+#De(lasthz,    v[58])
+#De(muscd,     v[59])
+#De(mustrk,    v[60])
+
+_ --- World Access Helpers --- _
+@w_get(gx, gy, gz)
+    #loc(ix, iy, iz)
+    ix = I(Fl(gx))
+    iy = I(Fl(gy))
+    iz = I(Fl(gz))
+    If((ix St V(0)) Or (ix Bt V(31)) Or (iz St V(0)) Or (iz Bt V(31)) Or (iy St V(0)) Or (iy Bt V(13)))(
+        Ret(V(0))
+    )
+    Ret(world[((iy M V(1024)) W (iz M V(32))) W ix])
+@end
+
+@w_set(gx, gy, gz, bid)
+    #loc(ix, iy, iz)
+    ix = I(Fl(gx))
+    iy = I(Fl(gy))
+    iz = I(Fl(gz))
+    If((ix Bt V(-1)) An (ix St V(32)) An (iy Bt V(-1)) An (iy St V(14)) An (iz Bt V(-1)) An (iz St V(32)))(
+        world[((iy M V(1024)) W (iz M V(32))) W ix] = bid
+    )
+@end
+
+@is_solid(gx, gy, gz)
+    #loc(ix, iy, iz, c)
+    ix = I(Fl(gx))
+    iy = I(Fl(gy))
+    iz = I(Fl(gz))
+    If((ix St V(0)) Or (ix Bt V(31)) Or (iz St V(0)) Or (iz Bt V(31)) Or (iy St V(0)))(
+        Ret(V(1))
+    )
+    If(iy Bt V(13))(
+        Ret(V(0))
+    )
+    c = world[((iy M V(1024)) W (iz M V(32))) W ix]
+    If((c E V(0)) Or (c E V(10)) Or (c E V(24)) Or (c E V(25)))(
+        Ret(V(0))
+    )
+    Ret(V(1))
+@end
+
+@box_hits(bx, by, bz, bh)
+    #loc(ix, iy, iz, x0, x1, z0, z1)
+    x0 = I(Fl(bx A V(0.28)))
+    x1 = I(Fl(bx W V(0.28)))
+    z0 = I(Fl(bz A V(0.28)))
+    z1 = I(Fl(bz W V(0.28)))
+    For(iy, I(Fl(by W V(0.04))), I(Fl(by W bh)) W V(1))(
+        For(iz, z0, z1 W V(1))(
+            For(ix, x0, x1 W V(1))(
+                If(J(is_solid(ix, iy, iz)) Bt V(0.5))(
+                    Ret(V(1))
+                )
+            )
+        )
+    )
+    Ret(V(0))
+@end
+
+@place_tree(tx, ty, tz)
+    #loc(lx, ly, lz, rad)
+    For(ly, V(0), V(3))(
+        J(w_set(tx, ty W ly, tz, V(6)))
+    )
+    For(ly, V(2), V(5))(
+        If(ly E V(4))( rad = V(1) ) Els( rad = V(2) )
+        For(lz, tz A rad, (tz W rad) W V(1))(
+            For(lx, tx A rad, (tx W rad) W V(1))(
+                If(Ab(lx A tx) W Ab(lz A tz) St V(4))(
+                    If(J(w_get(lx, ty W ly, lz)) E V(0))(
+                        J(w_set(lx, ty W ly, lz, V(7)))
+                    )
+                )
+            )
+        )
+    )
+    J(w_set(tx, ty W V(5), tz, V(7)))
+@end
+
+@spawn_mobs
+    _ 6 Mobs: type(0=Pig,1=Sheep,2=Creeper,3=Zombie), x, y, z, yaw, hp, hurtt, phase _
+    mobcnt = V(6)
+    mobs[0] = V(0)
+    mobs[1] = V(16.5)
+    mobs[2] = V(7)
+    mobs[3] = V(15.5)
+    mobs[4] = V(0.4)
+    mobs[5] = V(10)
+    mobs[6] = V(0)
+    mobs[7] = V(0)
+
+    mobs[8] = V(1)
+    mobs[9] = V(11.5)
+    mobs[10] = V(7)
+    mobs[11] = V(16.5)
+    mobs[12] = V(2.1)
+    mobs[13] = V(8)
+    mobs[14] = V(0)
+    mobs[15] = V(1.3)
+
+    mobs[16] = V(0)
+    mobs[17] = V(24.5)
+    mobs[18] = V(7)
+    mobs[19] = V(24.5)
+    mobs[20] = V(3.7)
+    mobs[21] = V(10)
+    mobs[22] = V(0)
+    mobs[23] = V(2.4)
+
+    mobs[24] = V(1)
+    mobs[25] = V(6.5)
+    mobs[26] = V(7)
+    mobs[27] = V(22.5)
+    mobs[28] = V(1.2)
+    mobs[29] = V(8)
+    mobs[30] = V(0)
+    mobs[31] = V(3.1)
+
+    mobs[32] = V(2)
+    mobs[33] = V(4.5)
+    mobs[34] = V(7)
+    mobs[35] = V(6.5)
+    mobs[36] = V(0.8)
+    mobs[37] = V(20)
+    mobs[38] = V(0)
+    mobs[39] = V(0.5)
+
+    mobs[40] = V(3)
+    mobs[41] = V(12.5)
+    mobs[42] = V(2)
+    mobs[43] = V(20.5)
+    mobs[44] = V(4.5)
+    mobs[45] = V(20)
+    mobs[46] = V(0)
+    mobs[47] = V(1.7)
+@end
+
+@init_world
+    #loc(wx, wy, wz, top_y, dpond, bid, hval)
+    FILL(world, V(0))
+    For(wz, V(0), V(32))(
+        For(wx, V(0), V(32))(
+            hval = (Si(wx M V(0.24)) W Co(wz M V(0.22))) W (V(0.55) M Si((wx W wz) M V(0.18)))
+            top_y = I(RND(V(6) W hval))
+            top_y = CLP(top_y, V(4), V(8))
+            dpond = ((wx A V(9)) M (wx A V(9))) W ((wz A V(9)) M (wz A V(9)))
+            If(dpond St V(14))(
+                top_y = V(3)
+            )
+            Els(
+                If(dpond St V(24))(
+                    top_y = V(4)
+                )
+            )
+
+            J(w_set(wx, V(0), wz, V(22)))
+            For(wy, V(1), top_y)(
+                bid = V(3)
+                If(wy E (top_y A V(1)))(
+                    If(dpond St V(25))( bid = V(8) ) Els( bid = V(2) )
+                )
+                Els(
+                    If((wy E V(1)) An (((wx M V(7)) W (wz M V(11))) Mo V(19) E V(0)))(
+                        bid = V(16)
+                    )
+                    Elf((wy E V(2)) An (((wx M V(5)) W (wz M V(13))) Mo V(13) E V(0)))(
+                        bid = V(15)
+                    )
+                    Elf(((wx M V(3)) W (wz M V(7)) W wy) Mo V(9) E V(0))(
+                        bid = V(14)
+                    )
+                    Elf(((wx W wz W (wy M V(2))) Mo V(7)) E V(0))(
+                        bid = V(13)
+                    )
+                )
+                J(w_set(wx, wy, wz, bid))
+            )
+
+            If(dpond St V(14))(
+                J(w_set(wx, V(4), wz, V(10)))
+                J(w_set(wx, V(5), wz, V(10)))
+            )
+            Els(
+                If(dpond St V(25))( bid = V(8) ) Els( bid = V(1) )
+                J(w_set(wx, top_y, wz, bid))
+                If((bid E V(1)) An (((wx M V(11)) W (wz M V(17))) Mo V(23) E V(0)))(
+                    J(w_set(wx, top_y W V(1), wz, V(25)))
+                )
+            )
+        )
+    )
+
+    _ Carve Starter Ore Cave under (x=10..15, z=19..24) with Torch lighting _
+    For(wz, V(20), V(25))(
+        For(wx, V(10), V(15))(
+            For(wy, V(2), V(5))(
+                J(w_set(wx, wy, wz, V(0)))
+            )
+        )
+    )
+    J(w_set(V(15), V(5), V(21), V(0)))
+    J(w_set(V(15), V(6), V(21), V(0)))
+    J(w_set(V(14), V(4), V(21), V(0)))
+    J(w_set(V(14), V(5), V(21), V(0)))
+    J(w_set(V(11), V(2), V(21), V(24)))
+    J(w_set(V(10), V(2), V(22), V(16)))
+    J(w_set(V(10), V(3), V(22), V(14)))
+    J(w_set(V(11), V(1), V(22), V(15)))
+
+    _ Starter Cozy Cottage at x=20..25, z=10..15 _
+    For(wz, V(10), V(16))(
+        For(wx, V(20), V(26))(
+            J(w_set(wx, V(5), wz, V(4)))
+            J(w_set(wx, V(6), wz, V(0)))
+            J(w_set(wx, V(7), wz, V(0)))
+            J(w_set(wx, V(8), wz, V(0)))
+            J(w_set(wx, V(9), wz, V(0)))
+            For(wy, V(6), V(9))(
+                If((wx E V(20)) Or (wx E V(25)) Or (wz E V(10)) Or (wz E V(15)))(
+                    If(((wx E V(20)) Or (wx E V(25))) An ((wz E V(10)) Or (wz E V(15))))( bid = V(6) ) Els( bid = V(5) )
+                    J(w_set(wx, wy, wz, bid))
+                )
+            )
+            J(w_set(wx, V(9), wz, V(5)))
+        )
+    )
+    _ Cottage Doorway (-X side), Glass Windows, Crafting Table, Furnace, Bookshelf & Glowstone _
+    J(w_set(V(20), V(6), V(12), V(0)))
+    J(w_set(V(20), V(7), V(12), V(0)))
+    J(w_set(V(19), V(6), V(13), V(24)))
+    J(w_set(V(22), V(7), V(10), V(11)))
+    J(w_set(V(23), V(7), V(10), V(11)))
+    J(w_set(V(22), V(7), V(15), V(11)))
+    J(w_set(V(23), V(7), V(15), V(11)))
+    J(w_set(V(25), V(7), V(12), V(11)))
+    J(w_set(V(25), V(7), V(13), V(11)))
+    J(w_set(V(24), V(6), V(11), V(17)))
+    J(w_set(V(24), V(6), V(12), V(18)))
+    J(w_set(V(24), V(6), V(14), V(19)))
+    J(w_set(V(24), V(7), V(14), V(19)))
+    J(w_set(V(22), V(9), V(12), V(20)))
+    J(w_set(V(23), V(9), V(13), V(20)))
+    J(w_set(V(21), V(7), V(11), V(24)))
+
+    _ Brick Arch & Obsidian + TNT Pillar near (24, z=21) _
+    For(wy, V(6), V(9))(
+        J(w_set(V(24), wy, V(21), V(12)))
+        J(w_set(V(27), wy, V(21), V(12)))
+    )
+    J(w_set(V(25), V(8), V(21), V(20)))
+    J(w_set(V(26), V(8), V(21), V(20)))
+    J(w_set(V(25), V(6), V(24), V(21)))
+    J(w_set(V(26), V(6), V(24), V(21)))
+    J(w_set(V(25), V(7), V(24), V(21)))
+
+    _ Four Oak Trees _
+    J(place_tree(V(5), V(6), V(19)))
+    J(place_tree(V(16), V(6), V(5)))
+    J(place_tree(V(27), V(6), V(6)))
+    J(place_tree(V(27), V(6), V(27)))
+
+    J(spawn_mobs)
+@end
+
+@reset_player
+    px = V(16.5)
+    py = V(8.0)
+    pz = V(23.5)
+    yaw = V(-1.28)
+    pitch = V(-0.14)
+    eyeh = V(1.62)
+    vx = V(0)
+    vy = V(0)
+    vz = V(0)
+    ongnd = V(0)
+    fally = py
+    hp = V(20)
+    hunger = V(20)
+    air = V(10)
+    hurtt = V(0)
+    flying = V(0)
+@end
+
+@edge_key(kidx, pressed)
+    #loc(prev)
+    prev = kp[kidx]
+    kp[kidx] = pressed
+    If((pressed Bt V(0.5)) An (prev St V(0.5)))(
+        Ret(V(1))
+    )
+    Ret(V(0))
+@end
+
+@raycast_target
+    #loc(cx, cy, cz, dirx, diry, dirz, px_i, py_i, pz_i, prevx, prevy, prevz)
+    dirx = Co(yaw) M Co(pitch)
+    diry = Si(pitch)
+    dirz = Si(yaw) M Co(pitch)
+    cx = px
+    cy = py W eyeh
+    cz = pz
+    prevx = I(Fl(cx))
+    prevy = I(Fl(cy))
+    prevz = I(Fl(cz))
+    hitok = V(0)
+    hitid = V(0)
+    For(Y, V(1), V(97))(
+        Z = Y M V(0.05)
+        cx = px W (dirx M Z)
+        cy = (py W eyeh) W (diry M Z)
+        cz = pz W (dirz M Z)
+        px_i = I(Fl(cx))
+        py_i = I(Fl(cy))
+        pz_i = I(Fl(cz))
+        If((px_i Bt V(-1)) An (px_i St V(32)) An (py_i Bt V(-1)) An (py_i St V(14)) An (pz_i Bt V(-1)) An (pz_i St V(32)))(
+            N = world[((py_i M V(1024)) W (pz_i M V(32))) W px_i]
+            If((N Bt V(0.5)) An (N Ne V(10)))(
+                hitok = V(1)
+                hitx = px_i
+                hity = py_i
+                hitz = pz_i
+                hitid = N
+                hitnx = CLP(prevx A px_i, V(-1), V(1))
+                hitny = CLP(prevy A py_i, V(-1), V(1))
+                hitnz = CLP(prevz A pz_i, V(-1), V(1))
+                If((Ab(hitnx) W Ab(hitny) W Ab(hitnz)) E V(0))(
+                    hitny = V(1)
+                )
+                Brk
+            )
+            prevx = px_i
+            prevy = py_i
+            prevz = pz_i
+        )
+    )
+@end
+
+@explode_tnt(ex, ey, ez)
+    #loc(lx, ly, lz, dd, dist_f, mi, base, mx, mz)
+    J(w_set(ex, ey, ez, V(0)))
+    #sfx(V(9))
+    For(ly, ey A V(2), ey W V(3))(
+        For(lz, ez A V(2), ez W V(3))(
+            For(lx, ex A V(2), ex W V(3))(
+                dd = ((lx A ex) M (lx A ex)) W ((ly A ey) M (ly A ey)) W ((lz A ez) M (lz A ez))
+                If((dd St V(5.5)) An (ly Bt V(0)))(
+                    If(J(w_get(lx, ly, lz)) Ne V(22))(
+                        J(w_set(lx, ly, lz, V(0)))
+                    )
+                )
+            )
+        )
+    )
+    dist_f = Sq(((px A ex) M (px A ex)) W ((py A ey) M (py A ey)) W ((pz A ez) M (pz A ez)))
+    If((dist_f St V(4.8)) An (mode E V(0)))(
+        hp = MAX(V(0), hp A RND(V(10) A (dist_f M V(1.6))))
+        hurtt = V(0.45)
+        vy = V(6.5)
+        #sfx(V(11))
+    )
+    For(mi, V(0), mobcnt)(
+        base = mi M V(8)
+        If(mobs[base W V(5)] Bt V(0))(
+            mx = mobs[base W V(1)]
+            mz = mobs[base W V(3)]
+            If((((mx A ex) M (mx A ex)) W ((mz A ez) M (mz A ez))) St V(20))(
+                mobs[base W V(5)] = MAX(V(0), mobs[base W V(5)] A V(12))
+                mobs[base W V(6)] = V(0.4)
+            )
+        )
+    )
+@end
+
+@give_item(gid)
+    #loc(s)
+    If(gid St V(1))(
+        Ret(V(0))
+    )
+    For(s, V(0), V(9))(
+        If((inv[s] E gid) An (inv[V(9) W s] St V(64)))(
+            inv[V(9) W s] = inv[V(9) W s] W V(1)
+            Ret(V(1))
+        )
+    )
+    For(s, V(0), V(9))(
+        If((inv[s] E V(0)) Or (inv[V(9) W s] St V(1)))(
+            inv[s] = gid
+            inv[V(9) W s] = V(1)
+            Ret(V(1))
+        )
+    )
+    Ret(V(0))
+@end
+
+@break_sfx(bid)
+    If((bid E V(3)) Or (bid E V(4)) Or (bid E V(12)) Or ((bid Bt V(12)) An (bid St V(24)) An (bid Ne V(17)) An (bid Ne V(19))))(
+        #sfx(V(6))
+    )
+    Elf((bid E V(5)) Or (bid E V(6)) Or (bid E V(17)) Or (bid E V(19)))(
+        #sfx(V(7))
+    )
+    Els(
+        #sfx(V(5))
+    )
+@end
+
+@place_sfx(bid)
+    If((bid E V(5)) Or (bid E V(6)) Or (bid E V(17)) Or (bid E V(19)))(
+        #sfx(V(3))
+    )
+    Elf((bid E V(8)) Or (bid E V(9)))(
+        #sfx(V(4))
+    )
+    Elf((bid E V(1)) Or (bid E V(7)) Or (bid E V(25)))(
+        #sfx(V(1))
+    )
+    Els(
+        #sfx(V(2))
+    )
+@end
+
+@try_place_held(held)
+    #loc(nx, ny, nz)
+    nx = hitx W hitnx
+    ny = hity W hitny
+    nz = hitz W hitnz
+    If((nx Bt V(-1)) An (nx St V(32)) An (ny Bt V(0)) An (ny St V(14)) An (nz Bt V(-1)) An (nz St V(32)))(
+        If((Ab((nx W V(0.5)) A px) Bt V(0.72)) Or (Ab((nz W V(0.5)) A pz) Bt V(0.72)) Or ((ny W V(1)) St (py W V(0.05))) Or (ny Bt (py W eyeh)))(
+            If((mode E V(1)) Or (inv[V(9) W slot] Bt V(0)))(
+                J(w_set(nx, ny, nz, held))
+                J(place_sfx(held))
+                If(mode E V(0))(
+                    inv[V(9) W slot] = inv[V(9) W slot] A V(1)
+                )
+            )
+        )
+    )
+@end
+
+@handle_move(dt)
+    #loc(fwd_in, str_in, spd, cy_a, sy_a, mvx, mvz, nl, sp_dn, w_dn)
+    fwd_in = (IUC(W) Bt V(0.5)) A (IUC(S) Bt V(0.5))
+    str_in = (IUC(D) Bt V(0.5)) A (IUC(A) Bt V(0.5))
+
+    w_dn = IUC(W)
+    If(J(edge_key(V(16), w_dn)) E V(1))(
+        If(wdbltm Bt V(0))(
+            wlatch = V(1)
+        )
+        Els(
+            wdbltm = V(0.28)
+        )
+    )
+    If(w_dn St V(0.5))(
+        wlatch = V(0)
+    )
+    wdbltm = MAX(V(0), wdbltm A dt)
+
+    sneaking = (IUC(Shift) Bt V(0.5))
+    sprinting = (((IUC(Ctrl) Bt V(0.5)) Or (wlatch E V(1))) An (fwd_in Bt V(0.1)) An (sneaking E V(0)))
+    If((sneaking E V(1)) An (flying E V(0)))( eyeh = V(1.27) ) Els( eyeh = V(1.62) )
+
+    spd = V(4.4)
+    If(sprinting E V(1))(
+        spd = V(6.4)
+    )
+    Elf(sneaking E V(1))(
+        spd = V(2.1)
+    )
+    If(flying E V(1))(
+        spd = spd M V(1.35)
+    )
+
+    cy_a = Co(yaw)
+    sy_a = Si(yaw)
+    mvx = (fwd_in M cy_a) A (str_in M sy_a)
+    mvz = (fwd_in M sy_a) W (str_in M cy_a)
+    nl = Sq((mvx M mvx) W (mvz M mvz))
+    If(nl Bt V(0.05))(
+        vx = (mvx R nl) M spd
+        vz = (mvz R nl) M spd
+    )
+    Els(
+        vx = V(0)
+        vz = V(0)
+    )
+
+    sp_dn = IUC(Space)
+    If(J(edge_key(V(17), sp_dn)) E V(1))(
+        If(spdltm Bt V(0))(
+            If(mode E V(1))(
+                flying = V(1) A flying
+                vy = V(0)
+                spdltm = V(0)
+            )
+        )
+        Els(
+            spdltm = V(0.28)
+        )
+    )
+    spdltm = MAX(V(0), spdltm A dt)
+
+    If(flying E V(1))(
+        vy = ((sp_dn Bt V(0.5)) A (sneaking Bt V(0.5))) M V(5.5)
+    )
+    Els(
+        If(inwat E V(1))(
+            If(sp_dn Bt V(0.5))(
+                vy = V(3.8)
+            )
+        )
+        Els(
+            If((sp_dn Bt V(0.5)) An (ongnd E V(1)))(
+                vy = V(8.3)
+                ongnd = V(0)
+            )
+        )
+    )
+@end
+
+@handle_interact(dt)
+    #loc(hit_mob, mi, base, mbx, mbz, dirx, dirz, md, held, hard, dig_spd)
+    J(raycast_target)
+
+    If((IUC(MClick) Bt V(0.5)) Or (J(edge_key(V(18), IUC(B))) E V(1)))(
+        If((hitok E V(1)) An (hitid Bt V(0)))(
+            inv[slot] = hitid
+            If(inv[V(9) W slot] St V(1))(
+                inv[V(9) W slot] = V(64)
+            )
+            #sfx(V(12))
+        )
+    )
+
+    digsndcd = MAX(V(0), digsndcd A dt)
+    atkcd = MAX(V(0), atkcd A dt)
+    held = inv[slot]
+    If(IUC(Click) Bt V(0.5))(
+        If(swing St V(0.05))(
+            swing = V(1.0)
+        )
+        hit_mob = V(0)
+        dirx = Co(yaw)
+        dirz = Si(yaw)
+        For(mi, V(0), mobcnt)(
+            base = mi M V(8)
+            If((mobs[base W V(5)] Bt V(0)) An (hit_mob E V(0)))(
+                mbx = mobs[base W V(1)] A px
+                mbz = mobs[base W V(3)] A pz
+                md = Sq((mbx M mbx) W (mbz M mbz))
+                If((md St V(3.4)) An (atkcd St V(0.02)))(
+                    If(((mbx M dirx) W (mbz M dirz)) R MAX(V(0.1), md) Bt V(0.75))(
+                        If(held E V(27))( N = V(7) ) Els( N = V(3) )
+                        mobs[base W V(5)] = MAX(V(0), mobs[base W V(5)] A N)
+                        mobs[base W V(6)] = V(0.35)
+                        mobs[base W V(1)] = CLP(mobs[base W V(1)] W (dirx M V(0.5)), V(1), V(30))
+                        mobs[base W V(3)] = CLP(mobs[base W V(3)] W (dirz M V(0.5)), V(1), V(30))
+                        atkcd = V(0.35)
+                        hit_mob = V(1)
+                        #sfx(V(11))
+                    )
+                )
+            )
+        )
+
+        If((hit_mob E V(0)) An (hitok E V(1)))(
+            If((hitx Ne lasthx) Or (hity Ne lasthy) Or (hitz Ne lasthz))(
+                brkprog = V(0)
+                lasthx = hitx
+                lasthy = hity
+                lasthz = hitz
+            )
+            If(mode E V(1))(
+                J(break_sfx(hitid))
+                J(w_set(hitx, hity, hitz, V(0)))
+                brkprog = V(0)
+            )
+            Els(
+                If(hitid Ne V(22))(
+                    If((hitid E V(3)) Or (hitid E V(4)) Or (hitid E V(12)) Or ((hitid Bt V(12)) An (hitid St V(17))))(
+                        hard = V(1.1)
+                    )
+                    Elf(hitid E V(23))(
+                        hard = V(3.2)
+                    )
+                    Els(
+                        hard = V(0.45)
+                    )
+                    If(held E V(26))( dig_spd = V(2.4) ) Els( dig_spd = V(0.95) )
+                    brkprog = brkprog W ((dig_spd R hard) M dt)
+                    If(digsndcd St V(0.02))(
+                        J(break_sfx(hitid))
+                        digsndcd = V(0.24)
+                    )
+                    If(brkprog Bt V(0.99))(
+                        J(break_sfx(hitid))
+                        J(w_set(hitx, hity, hitz, V(0)))
+                        J(give_item(hitid))
+                        brkprog = V(0)
+                    )
+                )
+            )
+        )
+    )
+    Els(
+        brkprog = V(0)
+    )
+
+    plccd = MAX(V(0), plccd A dt)
+    If((IUC(RClick) Bt V(0.5)) An (plccd St V(0.02)))(
+        swing = V(1.0)
+        plccd = V(0.22)
+        If((held E V(28)) Or (held E V(29)))(
+            If((hunger St V(20)) Or (hp St V(20)))(
+                hunger = MIN(V(20), hunger W V(5))
+                hp = MIN(V(20), hp W V(4))
+                If((mode E V(0)) An (inv[V(9) W slot] Bt V(0)))(
+                    inv[V(9) W slot] = inv[V(9) W slot] A V(1)
+                )
+                #sfx(V(10))
+            )
+        )
+        Elf((hitok E V(1)) An (hitid E V(21)) An (held Ne V(21)))(
+            J(explode_tnt(hitx, hity, hitz))
+        )
+        Elf((hitok E V(1)) An (held Bt V(0)) An (held St V(26)))(
+            J(try_place_held(held))
+        )
+    )
+@end
+
+@read_controls(dt)
+    #loc(mx, my, dxm, dym, sens)
+    If(J(edge_key(V(0), IUC(Esc))) E V(1))(
+        If(invon E V(1))(
+            invon = V(0)
+        )
+        Els(
+            paused = V(1) A paused
+        )
+        #sfx(V(12))
+    )
+    If(J(edge_key(V(1), IUC(R))) E V(1))(
+        J(reset_player)
+        #screenpc E(MINECRAFT: Player reset at spawn)
+    )
+    If(J(edge_key(V(2), IUC(F3))) E V(1))(
+        f3on = V(1) A f3on
+        #sfx(V(12))
+    )
+    If(J(edge_key(V(3), IUC(F1))) E V(1))(
+        hudon = V(1) A hudon
+    )
+    If(J(edge_key(V(4), IUC(F5))) E V(1))(
+        view3p = V(1) A view3p
+    )
+    If(J(edge_key(V(5), IUC(G))) E V(1))(
+        mode = V(1) A mode
+        If(mode E V(0))(
+            flying = V(0)
+        )
+        #sfx(V(12))
+        #screenpc E(MINECRAFT: Mode switched)
+    )
+    If(J(edge_key(V(6), IUC(F))) E V(1))(
+        flying = V(1) A flying
+        vy = V(0)
+        #sfx(V(12))
+    )
+    If(J(edge_key(V(7), IUC(C))) E V(1))(
+        tod = (tod W V(0.25)) Mo V(1.0)
+    )
+    If(J(edge_key(V(8), IUC(E))) E V(1))(
+        invon = V(1) A invon
+        #sfx(V(12))
+    )
+
+    mx = #mousex
+    my = #mousey
+    dxm = mx A premx
+    dym = my A premy
+    premx = mx
+    premy = my
+
+    If((paused E V(1)) Or (hp St V(0.5)))(
+        Ret(V(0))
+    )
+
+    _ Hotbar Selection 1..9 + WheelUp / WheelDown _
+    If(IUC(1) Bt V(0.5))( slot = V(0) )
+    If(IUC(2) Bt V(0.5))( slot = V(1) )
+    If(IUC(3) Bt V(0.5))( slot = V(2) )
+    If(IUC(4) Bt V(0.5))( slot = V(3) )
+    If(IUC(5) Bt V(0.5))( slot = V(4) )
+    If(IUC(6) Bt V(0.5))( slot = V(5) )
+    If(IUC(7) Bt V(0.5))( slot = V(6) )
+    If(IUC(8) Bt V(0.5))( slot = V(7) )
+    If(IUC(9) Bt V(0.5))( slot = V(8) )
+    If(J(edge_key(V(9), IUC(WheelUp))) E V(1))(
+        slot = (slot W V(8)) Mo V(9)
+    )
+    If(J(edge_key(V(10), IUC(WheelDown))) E V(1))(
+        slot = (slot W V(1)) Mo V(9)
+    )
+
+    If(invon E V(1))(
+        If(J(edge_key(V(11), IUC(Right))) E V(1))(
+            invcur = MIN(V(29), invcur W V(1))
+        )
+        If(J(edge_key(V(12), IUC(Left))) E V(1))(
+            invcur = MAX(V(1), invcur A V(1))
+        )
+        If(J(edge_key(V(13), IUC(Down))) E V(1))(
+            invcur = MIN(V(29), invcur W V(8))
+        )
+        If(J(edge_key(V(14), IUC(Up))) E V(1))(
+            invcur = MAX(V(1), invcur A V(8))
+        )
+        If((IUC(Enter) Bt V(0.5)) Or (IUC(Space) Bt V(0.5)))(
+            inv[slot] = invcur
+            If(invcur Bt V(25))( inv[V(9) W slot] = V(1) ) Els( inv[V(9) W slot] = V(64) )
+            invon = V(0)
+            #sfx(V(8))
+        )
+        Ret(V(0))
+    )
+
+    _ Mouse Look + Arrow Keys Look Fallback _
+    sens = V(0.0055)
+    If(Ab(dxm) St V(140))(
+        yaw = yaw W (dxm M sens)
+    )
+    If(Ab(dym) St V(140))(
+        pitch = CLP(pitch A (dym M sens), V(-1.45), V(1.45))
+    )
+    If(IUC(Left) Bt V(0.5))(
+        yaw = yaw A (V(2.2) M dt)
+    )
+    If(IUC(Right) Bt V(0.5))(
+        yaw = yaw W (V(2.2) M dt)
+    )
+    If(IUC(Up) Bt V(0.5))(
+        pitch = MIN(V(1.45), pitch W (V(1.7) M dt))
+    )
+    If(IUC(Down) Bt V(0.5))(
+        pitch = MAX(V(-1.45), pitch A (V(1.7) M dt))
+    )
+
+    If(J(edge_key(V(15), IUC(Q))) E V(1))(
+        If((mode E V(0)) An (inv[V(9) W slot] Bt V(0)))(
+            inv[V(9) W slot] = inv[V(9) W slot] A V(1)
+            If(inv[V(9) W slot] St V(1))(
+                inv[slot] = V(0)
+            )
+            #sfx(V(8))
+        )
+    )
+
+    J(handle_move(dt))
+    J(handle_interact(dt))
+@end
+
+@physics_tick(dt)
+    #loc(bh, nx, nz, ny, cur_blk, fall_d, spd_h)
+    If((paused E V(1)) Or (hp St V(0.5)))(
+        Ret(V(0))
+    )
+    If((sneaking E V(1)) An (flying E V(0)))( bh = V(1.38) ) Els( bh = V(1.74) )
+
+    _ Check Water Submersion & Entry Splash _
+    cur_blk = J(w_get(px, py W V(1.2), pz))
+    inwat = (cur_blk E V(10))
+    If((inwat E V(1)) An (prewat E V(0)))(
+        #sfx(V(13))
+    )
+    prewat = inwat
+
+    _ Horizontal Swept Collision + Sneak Edge-Safety _
+    nx = px W (vx M dt)
+    If(J(box_hits(nx, py, pz, bh)) E V(0))(
+        If((sneaking E V(1)) An (ongnd E V(1)) An (flying E V(0)))(
+            If(J(box_hits(nx, py A V(0.18), pz, V(0.25))) Bt V(0.5))(
+                px = nx
+            )
+        )
+        Els(
+            px = nx
+        )
+    )
+
+    nz = pz W (vz M dt)
+    If(J(box_hits(px, py, nz, bh)) E V(0))(
+        If((sneaking E V(1)) An (ongnd E V(1)) An (flying E V(0)))(
+            If(J(box_hits(px, py A V(0.18), nz, V(0.25))) Bt V(0.5))(
+                pz = nz
+            )
+        )
+        Els(
+            pz = nz
+        )
+    )
+
+    _ Vertical Gravity / Water Buoyancy / Fly Physics _
+    If(flying E V(0))(
+        If(inwat E V(1))(
+            vy = vy A (V(6.0) M dt)
+            vy = CLP(vy, V(-3.0), V(4.2))
+        )
+        Els(
+            vy = vy A (V(24.0) M dt)
+            vy = MAX(vy, V(-18.0))
+        )
+    )
+    ny = py W (vy M dt)
+    If(J(box_hits(px, ny, pz, bh)) E V(0))(
+        py = ny
+        If(ongnd E V(1))(
+            fally = py
+        )
+        ongnd = V(0)
+    )
+    Els(
+        If(vy St V(0))(
+            If(ongnd E V(0))(
+                fall_d = fally A py
+                If((fall_d Bt V(3.4)) An (mode E V(0)) An (inwat E V(0)) An (flying E V(0)))(
+                    hp = MAX(V(0), hp A RND(fall_d A V(2.6)))
+                    hurtt = V(0.35)
+                    #sfx(V(11))
+                )
+            )
+            ongnd = V(1)
+            fally = py
+        )
+        vy = V(0)
+    )
+
+    _ Footsteps Audio & View Bobbing _
+    spd_h = Sq((vx M vx) W (vz M vz))
+    If((spd_h Bt V(0.4)) An ((ongnd E V(1)) Or (inwat E V(1))))(
+        walkbob = walkbob W (dt M V(9.0))
+        stepdist = stepdist W (spd_h M dt)
+        If(stepdist Bt V(1.65))(
+            stepdist = V(0)
+            If(inwat E V(1))(
+                #sfx(V(13))
+            )
+            Els(
+                cur_blk = J(w_get(px, py A V(0.25), pz))
+                J(place_sfx(cur_blk))
+            )
+        )
+    )
+
+    _ Gentle Hunger Regen / Drain in Survival _
+    If(mode E V(0))(
+        hungtm = hungtm W dt
+        If(hungtm Bt V(4.5))(
+            hungtm = V(0)
+            If((sprinting E V(1)) An (hunger Bt V(1)))(
+                hunger = MAX(V(1), hunger A V(1))
+            )
+            Elf((hunger Bt V(15)) An (hp St V(20)))(
+                hp = MIN(V(20), hp W V(1))
+            )
+        )
+    )
+@end
+
+@update_mobs(dt)
+    #loc(mi, base, tp, mx, my, mz, myaw, mh, ph, dxp, dzp)
+    If((paused E V(1)) Or (hp St V(0.5)))(
+        Ret(V(0))
+    )
+    For(mi, V(0), mobcnt)(
+        base = mi M V(8)
+        If(mobs[base W V(5)] Bt V(0))(
+            tp = mobs[base]
+            mx = mobs[base W V(1)]
+            my = mobs[base W V(2)]
+            mz = mobs[base W V(3)]
+            myaw = mobs[base W V(4)]
+            mh = MAX(V(0), mobs[base W V(6)] A dt)
+            ph = mobs[base W V(7)] W dt
+
+            dxp = px A mx
+            dzp = pz A mz
+            Z = Sq((dxp M dxp) W (dzp M dzp))
+
+            If(((tp E V(2)) Or (tp E V(3))) An (mode E V(0)) An (Z St V(8.5)) An (Z Bt V(0.8)))(
+                myaw = At2(dzp, dxp)
+                If((tp E V(2)) An (Z St V(1.5)))(
+                    J(explode_tnt(I(Fl(mx)), I(Fl(my)), I(Fl(mz))))
+                    mobs[base W V(5)] = V(0)
+                )
+                If((tp E V(3)) An (Z St V(1.3)) An (hurtt St V(0.05)))(
+                    hp = MAX(V(0), hp A V(2))
+                    hurtt = V(0.45)
+                    #sfx(V(11))
+                )
+            )
+            Els(
+                If(ph Bt V(2.8))(
+                    ph = V(0)
+                    myaw = myaw W ((#rand(V(100)) R V(50)) A V(1.0))
+                )
+            )
+
+            dxp = mx W (Co(myaw) M dt M V(0.95))
+            dzp = mz W (Si(myaw) M dt M V(0.95))
+            If((J(is_solid(dxp, my W V(0.4), dzp)) E V(0)) An (dxp Bt V(2)) An (dxp St V(30)) An (dzp Bt V(2)) An (dzp St V(30)))(
+                mx = dxp
+                mz = dzp
+            )
+            Els(
+                myaw = myaw W V(2.1)
+            )
+
+            If(J(is_solid(mx, my A V(0.15), mz)) E V(0))(
+                my = MAX(V(1), my A (dt M V(4.0)))
+            )
+            Elf(J(is_solid(mx, my W V(0.3), mz)) Bt V(0.5))(
+                my = MIN(V(12), my W V(1))
+            )
+
+            mobs[base W V(1)] = mx
+            mobs[base W V(2)] = my
+            mobs[base W V(3)] = mz
+            mobs[base W V(4)] = myaw
+            mobs[base W V(6)] = mh
+            mobs[base W V(7)] = ph
+            If(mh Bt V(0.02))( N = V(16) ) Els( N = V(0) )
+            Sp(tp W N, mx, my, RND(mz M V(100)))
+        )
+    )
+@end
+
+@render_hud
+    #loc(hurt_sign, held)
+    If(view3p E V(1))(
+        Sp(V(3), px, py, RND(pz M V(100)))
+    )
+    If(hudon E V(1))(
+        held = inv[slot]
+        If((mode E V(0)) An (inv[V(9) W slot] St V(1)))(
+            held = V(0)
+        )
+        If(hurtt Bt V(0.02))( hurt_sign = V(-100) ) Els( hurt_sign = RND(walkbob M V(100)) )
+        Bl(V(1), held, RND(swing M V(100)), hurt_sign)
+        Bl(V(0), V(2), mode, slot)
+    )
+    Bl(V(2), fps, V(1), f3on)
+    If(invon E V(1))(
+        Bl(V(3), invcur, slot, V(2))
+    )
+    If((paused E V(1)) Or (hp St V(0.5)))(
+        Bl(V(4), paused, hp, mode)
+    )
+@end
+
+_ --- Boot Minecraft PPU Pack 2 & Initialize Starter Inventory / World --- _
+#pack(V(2))
+CRA
+#De(boot_slot_tmp, v[61])
+
+inv[0] = V(26)  inv[9]  = V(1)
+inv[1] = V(27)  inv[10] = V(1)
+inv[2] = V(1)   inv[11] = V(32)
+inv[3] = V(4)   inv[12] = V(32)
+inv[4] = V(5)   inv[13] = V(32)
+inv[5] = V(11)  inv[14] = V(16)
+inv[6] = V(24)  inv[15] = V(16)
+inv[7] = V(21)  inv[16] = V(8)
+inv[8] = V(28)  inv[17] = V(8)
+
+tod = V(0.22)
+mode = V(0)
+slot = V(2)
+hudon = V(1)
+f3on = V(0)
+invcur = V(1)
+fps = V(60)
+premx = #mousex
+premy = #mousey
+mustrk = V(1)
+
+J(init_world)
+J(reset_player)
+J(raycast_target)
+#mus(V(1))
+#screenpc E(MINECRAFT UCAT EDITION BOOTED: 32x14x32 VOXELS, 25 BLOCKS, ALL CONTROLS + FPS)
+
+((
+    _ Frame Timing & Exact Smoothed FPS Counter _
+    dtms = #dt
+    If(dtms St V(0.5))(
+        dtms = V(16.0)
+    )
+    fpsfrm = fpsfrm W V(1)
+    fpsacc = fpsacc W dtms
+    If(fpsacc Bt V(350))(
+        fps = MAX(V(1), RND((fpsfrm M V(1000)) R fpsacc))
+        fpsfrm = V(0)
+        fpsacc = V(0)
+    )
+    X = CLP(dtms, V(4), V(75)) R V(1000)
+
+    ticks = ticks W V(1)
+    If(paused E V(0))(
+        tod = (tod W (X M V(0.0022))) Mo V(1.0)
+    )
+    swing = MAX(V(0), swing A (X M V(4.8)))
+    hurtt = MAX(V(0), hurtt A X)
+
+    _ Cycle calm ambient tracks automatically every ~45s _
+    muscd = muscd W X
+    If(muscd Bt V(46.0))(
+        muscd = V(0)
+        mustrk = ((mustrk Mo V(3)) W V(1))
+        #mus(mustrk)
+    )
+
+    J(read_controls(X))
+    J(physics_tick(X))
+    J(raycast_target)
+
+    Bg(tod, view3p, hudon)
+    Rc(world, v, px, pz, yaw, ticks)
+    J(update_mobs(X))
+    J(render_hud)
+    U
+))

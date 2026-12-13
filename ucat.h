@@ -331,9 +331,12 @@ typedef enum ucat_key {
     UCAT_KEY_END    = 33,
     UCAT_KEY_PGUP   = 34,
     UCAT_KEY_PGDN   = 35,
-    UCAT_KEY_CLICK  = 36,
-    UCAT_KEY_RCLICK = 37,
-    UCAT_KEY_ANY    = 255
+    UCAT_KEY_CLICK     = 36,
+    UCAT_KEY_RCLICK    = 37,
+    UCAT_KEY_MCLICK    = 38,
+    UCAT_KEY_WHEELUP   = 39,
+    UCAT_KEY_WHEELDOWN = 40,
+    UCAT_KEY_ANY       = 255
     /* Printable ASCII '0'..'9' (48..57), 'A'..'Z' (65..90), and symbols (33..126) are also valid */
 } ucat_key_t;
 

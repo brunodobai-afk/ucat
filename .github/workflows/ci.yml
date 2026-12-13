@@ -38,6 +38,7 @@ jobs:
           python ucat_studio.py --verify examples/spooky_mansion.ucat --strict
           python ucat_studio.py --verify examples/platformer_v6.ucat --strict
           python ucat_studio.py --verify examples/v7_showcase.ucat --strict
+          python ucat_studio.py --verify examples/minecraft.ucat --strict
           python -c "import ucat_tester as ut; p = ut.compile_ucat(open('examples/platformer_v6.ucat', encoding='utf-8').read()); vm = ut.UcatVM(p); vm.sleep_ms_fn = lambda ms: None; vm.run(25000); assert vm.last_err == 'OK' and vm.fixed_mode and vm.mml_active and vm.frames >= 1 and (vm.display_rgb_fb > 0).any(); vm.close(); print('platformer_v6 VM check OK:', vm.frames, 'frames')"
           cat <<'EOF' | python -
           import ucat_tester as ut
@@ -67,12 +68,14 @@ jobs:
           /tmp/test_plat_snap
           python -c "import ucat_studio as s, ucat_game_studio as g, ucat_tester as u; assert any(x[0]=='screenti83' for x in s.suggest_corrector_items('#screen')[1]); assert s.compute_autofix('#screen(HI)', u.UcatError('UCAT_ERR_SYNTAX',1,8,'E')); assert all(s.verify_ucat_program(src).ok for src in g.GAME_TEMPLATES.values()); assert len(u.UcatAudioEngine(enabled=False).build_sfx(1)) > 44"
 
-      - name: Run Headless PC Doom & Spooky's Mansion Smoke Tests (HD & Retro)
+      - name: Run Headless PC Doom, Spooky's Mansion & Minecraft Smoke Tests (HD & Retro)
         run: |
           python doom_pc.py --headless 35
           python doom_pc.py --retro --headless 20
           python spooky_pc.py --headless 35
           python spooky_pc.py --retro --headless 20
+          python minecraft_pc.py --headless 48 --vm
+          python minecraft_pc.py --retro --headless 48 --vm
 
       - name: Verify Direct-to-Silicon Zero-VM Compiler (PE64 + eZ80 + C-AOT GCC)
         run: |

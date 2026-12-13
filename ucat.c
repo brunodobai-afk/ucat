@@ -1493,11 +1493,15 @@ static ucat_err_t parse_iuc_key(ucat_parser_t *p, uint8_t *out_key) {
         { "PageUp",     (uint8_t)UCAT_KEY_PGUP   },
         { "PgDn",       (uint8_t)UCAT_KEY_PGDN   },
         { "PageDown",   (uint8_t)UCAT_KEY_PGDN   },
-        { "Click",      (uint8_t)UCAT_KEY_CLICK  },
-        { "MouseLeft",  (uint8_t)UCAT_KEY_CLICK  },
-        { "RClick",     (uint8_t)UCAT_KEY_RCLICK },
-        { "MouseRight", (uint8_t)UCAT_KEY_RCLICK },
-        { "Any",        (uint8_t)UCAT_KEY_ANY    },
+        { "Click",      (uint8_t)UCAT_KEY_CLICK     },
+        { "MouseLeft",  (uint8_t)UCAT_KEY_CLICK     },
+        { "RClick",     (uint8_t)UCAT_KEY_RCLICK    },
+        { "MouseRight", (uint8_t)UCAT_KEY_RCLICK    },
+        { "MClick",     (uint8_t)UCAT_KEY_MCLICK    },
+        { "MouseMid",   (uint8_t)UCAT_KEY_MCLICK    },
+        { "WheelUp",    (uint8_t)UCAT_KEY_WHEELUP   },
+        { "WheelDown",  (uint8_t)UCAT_KEY_WHEELDOWN },
+        { "Any",        (uint8_t)UCAT_KEY_ANY       },
         { "Plus",       (uint8_t)'+'             },
         { "Minus",      (uint8_t)'-'             },
         { "Comma",      (uint8_t)','             },
@@ -4435,27 +4439,23 @@ static ucat_err_t parse_statement(ucat_parser_t *p, uint16_t depth) {
             err = emit_store_lval_after_idx_val(p, &lv); if (err != UCAT_OK) return err;
             err = parser_expect(p, TOK_COMMA, UCAT_ERR_SYNTAX, "Expected ',' after For start"); if (err != UCAT_OK) return err;
 
-            /* Record end token span + optional step expression */
+            /* Snapshot end & optional step lexer state so #De macros inside bounds work */
             uint8_t step_neg = 0U, has_step = 0U;
-            uint16_t end_start = (uint16_t)p->cur.offset, end_line = p->cur.line, end_col = p->cur.col;
-            uint16_t step_start = 0U, step_line = 0U, step_col = 0U, step_end = 0U;
+            ucat_lexer_t end_lex = p->lex, step_lex = p->lex;
+            ucat_token_t end_cur = p->cur, end_nxt = p->next;
+            ucat_token_t step_cur = p->cur, step_nxt = p->next;
+            uint8_t end_hn = p->has_next, step_hn = p->has_next;
             uint16_t pd = 1U;
-            uint16_t end_stop = end_start;
             while (pd > 0U) {
                 if (p->cur.type == TOK_EOF) return parse_error(p, UCAT_ERR_UNCLOSED_PAREN, hl, hc, "Unclosed '(' in For()");
                 if (p->cur.type == TOK_LPAREN) pd++;
                 else if (p->cur.type == TOK_RPAREN) {
                     pd--;
-                    if (pd == 0U) {
-                        if (!has_step) end_stop = p->cur.offset;
-                        else step_end = p->cur.offset;
-                        break;
-                    }
+                    if (pd == 0U) break;
                 } else if (p->cur.type == TOK_COMMA && pd == 1U && !has_step) {
-                    end_stop = p->cur.offset;
                     has_step = 1U;
                     err = parser_advance(p); if (err != UCAT_OK) return err;
-                    step_start = p->cur.offset; step_line = p->cur.line; step_col = p->cur.col;
+                    step_lex = p->lex; step_cur = p->cur; step_nxt = p->next; step_hn = p->has_next;
                     if (p->cur.type == TOK_MINUS) step_neg = 1U;
                     continue;
                 }
@@ -4469,11 +4469,9 @@ static ucat_err_t parse_statement(ucat_parser_t *p, uint16_t depth) {
             ucat_lexer_t slex = p->lex;
             ucat_token_t scur = p->cur, snxt = p->next;
             uint8_t shn = p->has_next;
-            parser_rewind(p, end_start, end_line, end_col);
-            p->lex.len = end_stop;
-            err = parser_advance(p);
-            if (err == UCAT_OK) err = parse_expr(p, 0, (uint16_t)(depth + 1U));
-            if (err == UCAT_OK && p->cur.type != TOK_EOF) err = parse_err_cur(p, UCAT_ERR_SYNTAX, "Invalid For end expression");
+            p->lex = end_lex; p->cur = end_cur; p->next = end_nxt; p->has_next = end_hn;
+            err = parse_expr(p, 0, (uint16_t)(depth + 1U));
+            if (err == UCAT_OK && p->cur.type != (has_step ? TOK_COMMA : TOK_RPAREN)) err = parse_err_cur(p, UCAT_ERR_SYNTAX, "Invalid For end expression");
             p->lex = slex; p->cur = scur; p->next = snxt; p->has_next = shn;
             if (err != UCAT_OK) return err;
             err = emit_u8(p, step_neg ? OP_GT : OP_LT); if (err != UCAT_OK) return err;
@@ -4489,11 +4487,9 @@ static ucat_err_t parse_statement(ucat_parser_t *p, uint16_t depth) {
             err = emit_load_lval(p, &lv); if (err != UCAT_OK) return err;
             if (has_step) {
                 slex = p->lex; scur = p->cur; snxt = p->next; shn = p->has_next;
-                parser_rewind(p, step_start, step_line, step_col);
-                p->lex.len = step_end;
-                err = parser_advance(p);
-                if (err == UCAT_OK) err = parse_expr(p, 0, (uint16_t)(depth + 1U));
-                if (err == UCAT_OK && p->cur.type != TOK_EOF) err = parse_err_cur(p, UCAT_ERR_SYNTAX, "Invalid For step expression");
+                p->lex = step_lex; p->cur = step_cur; p->next = step_nxt; p->has_next = step_hn;
+                err = parse_expr(p, 0, (uint16_t)(depth + 1U));
+                if (err == UCAT_OK && p->cur.type != TOK_RPAREN) err = parse_err_cur(p, UCAT_ERR_SYNTAX, "Invalid For step expression");
                 p->lex = slex; p->cur = scur; p->next = snxt; p->has_next = shn;
                 if (err != UCAT_OK) return err;
             } else {

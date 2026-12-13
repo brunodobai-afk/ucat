@@ -20,10 +20,13 @@ __pycache__/
 *$py.class
 .pytest_cache/
 
-# Local extracted proprietary game packs (user-owned Steam assets; never push)
+# Local extracted proprietary game packs (user-owned Steam/Minecraft assets; never push)
 assets/spooky_pack.npz
 assets/spooky_audio/
 assets/spooky_manifest.json
+assets/minecraft_pack.npz
+assets/minecraft_audio/
+assets/minecraft_manifest.json
 
 # Local scratch / IDE noise
 .vscode/

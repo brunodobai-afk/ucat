@@ -30,8 +30,8 @@ The exact same `.ucat` codebase runs on bare-metal calculators and in full **108
 - **TI-83 Plus CE Real-Hardware Ports:**
   - **Snake (`1,079 B` bytecode):** [`ti83ce/bin/UCATSNAK.8xp`](ti83ce/bin/UCATSNAK.8xp) (`examples/snake_ti83ce.ucat`)
   - **DOOM E1M1 256-Color (`7,381 B` bytecode):** [`ti83ce_doom/bin/UCATDOOM.8xp`](ti83ce_doom/bin/UCATDOOM.8xp) (`examples/doom_ti83ce.ucat`) — downscaled `80x50` native 24-bit `12.12` fixed-point renderer for smooth 48 MHz eZ80 speed with crisp `160x20` STBAR HUD (`2x` on `320x240`).
-- **PC 1080p HD DOOM & Spooky's Mansion Runtimes ([`doom_pc.py`](doom_pc.py), [`spooky_pc.py`](spooky_pc.py)):**
-  - Both full games execute via **`NativeSiliconRunner` (Zero-VM raw x86-64 Silicon)** on 64-bit Windows (`--vm` optional fallback) with vectorized `640x360` widescreen `16:9` PPU upscaled pixel-sharp to **`1920x1080`** (`F11` / `--1080p`), plus `128x64` / `160x120` Retro mode (`--retro`), live HAL/telemetry console, mouse-look aim, WAV/PCM SFX (`O(#pwm)` / `#sfx`), and General MIDI / ambient audio (`O(#mus)` / `#mus`).
+- **PC 1080p HD Minecraft, DOOM & Spooky's Mansion Runtimes ([`minecraft_pc.py`](minecraft_pc.py), [`doom_pc.py`](doom_pc.py), [`spooky_pc.py`](spooky_pc.py)):**
+  - All three games execute via **`NativeSiliconRunner` (Zero-VM raw x86-64 Silicon)** on 64-bit Windows (`--vm` optional fallback) with vectorized `640x360` widescreen `16:9` True-RGB PPU upscaled pixel-sharp to **`1920x1080`** (`F11` / `--1080p`), plus Retro mode (`--retro`), live telemetry console, relative Mouse Look, and WAV/PCM/MIDI audio. **`Minecraft [UCAT]`** adds a bare-silicon x64 **3D Voxel DDA Raycaster**, all Minecraft PC controls (`WASD`, `Mouse`, `Sprint`/`2x-W`, `Sneak`, `Jump`/`2x-Space Fly`, `L/R/M-Click`, `Wheel`, `1-9`, `E`, `G`, `F`, `Q`, `C`, `F1`, `F3`, `F5`), live **FPS counter**, and real local 1.20.2 textures/OGG sounds (`tools/import_minecraft_assets.py`).
 
 ---
 
@@ -123,11 +123,12 @@ make -C ti83ce_doom    # Outputs ti83ce_doom/bin/UCATDOOM.8xp
 - `ucat_studio.py`, `ucat_studio.bat` — Official UCAT Studio IDE (Native x64 Silicon), dual PC/TI-83 outputs, Corrector, Updater, strict verifier & C exporter
 - `ucat_game_studio.py` — Dedicated PC Game Studio IDE (Native x64 Silicon) with True 24-bit RGB graphics, Palette & Synth Audio studio, and full keyboard/mouse support
 - `ucat_tester.py`, `check_ucat.bat` — Core reference Python compiler, disassembler, self-tests & headless verifier
+- `minecraft_pc.py`, `minecraft_pc.bat` — **Minecraft UCAT v7 Edition** 1080p HD Native x64 3D Voxel runtime with full controls (`MClick`/`Wheel`/Mouse Look/Hotbar/`E`/`F3`), live FPS counter, and local `.minecraft` asset pack support
 - `doom_pc.py`, `doom_pc.bat` — PC 1080p HD & Classic Retro Doom runtime + multi-track `O(#mus)` MIDI Jukebox
 - `spooky_pc.py`, `spooky_pc.bat` — **Spooky's Jump Scare Mansion** UCAT v5 True-RGB 1080p HD horror runtime with flashlight fog, room plaques, cutout scares, all 13 specimens & multi-voice stereo PCM audio
-- `examples/` — `snake_ti83ce.ucat`, `doom_ti83ce.ucat`, `spooky_mansion.ucat`, `platformer_v6.ucat` (UCAT v6 2D tilemap/sprite/MML/UDP platformer), and `v7_showcase.ucat` (UCAT v7 timers, structs, enums, FMT, TRY/CATCH & loops)
+- `examples/` — `minecraft.ucat` (UCAT v7 3D Voxel Minecraft), `snake_ti83ce.ucat`, `doom_ti83ce.ucat`, `spooky_mansion.ucat`, `platformer_v6.ucat`, and `v7_showcase.ucat`
 - `ti83ce/`, `ti83ce_doom/` — CEdev C hardware wrappers & `.8xp` calculator builds
-- `tools/` — `import_spooky_assets.py` (extracts local user-owned Spooky's Steam copy into local ignored pack), `export_precompiled.py`, `fetch_freedoom_assets.py`, `build_doom_assets.py`, `build_logo.py`, `build_exe.py`
+- `tools/` — `import_minecraft_assets.py` (extracts local `.minecraft` textures/sounds into local ignored pack), `import_spooky_assets.py` (extracts local user-owned Spooky's Steam copy into local ignored pack), `export_precompiled.py`, `fetch_freedoom_assets.py`, `build_doom_assets.py`, `build_logo.py`, `build_exe.py`
 - `assets/` — Official UCAT logo (`ucat_logo.svg/.png/.ico`), `doom_pack.py`, `doom_hd.npz`, and Freedoom BSD-3-Clause source assets (extracted Steam packs stay `.gitignore`d locally)
 
 ---

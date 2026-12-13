@@ -384,6 +384,7 @@ class UcatGameStudioApp:
             tpl_menu.add_command(label=tname, command=lambda n=tname: self.load_template(n))
         tpl_menu.add_separator()
         for label, fname in (
+            ("Minecraft (3D Voxel Sandbox + All Controls + FPS)", "minecraft.ucat"),
             ("UCAT v7 Showcase (Structs/Timers/FMT/TRY)", "v7_showcase.ucat"),
             ("Pixel Cat 2D Platformer (v6 Tilemap + MML)", "platformer_v6.ucat"),
             ("Spooky's Mansion (Horror HD)", "spooky_mansion.ucat"),
@@ -746,8 +747,13 @@ class UcatGameStudioApp:
         self.canvas.bind("<Motion>", _update_ptr)
         self.canvas.bind("<ButtonPress-1>", lambda e: _press(e, ucat.KEYS["click"]))
         self.canvas.bind("<ButtonRelease-1>", lambda e: _rel(e, ucat.KEYS["click"]))
+        self.canvas.bind("<ButtonPress-2>", lambda e: _press(e, ucat.KEYS["mclick"]))
+        self.canvas.bind("<ButtonRelease-2>", lambda e: _rel(e, ucat.KEYS["mclick"]))
         self.canvas.bind("<ButtonPress-3>", lambda e: _press(e, ucat.KEYS["rclick"]))
         self.canvas.bind("<ButtonRelease-3>", lambda e: _rel(e, ucat.KEYS["rclick"]))
+        self.canvas.bind("<MouseWheel>", lambda e: _press(e, ucat.KEYS["wheelup"] if getattr(e, "delta", 0) > 0 else ucat.KEYS["wheeldown"]))
+        self.canvas.bind("<Button-4>", lambda e: _press(e, ucat.KEYS["wheelup"]))
+        self.canvas.bind("<Button-5>", lambda e: _press(e, ucat.KEYS["wheeldown"]))
 
         self.tk_keymap = studio.build_full_tk_keymap()
         self.root.bind_all("<KeyPress>", self._on_key_down)
@@ -1150,7 +1156,8 @@ class UcatGameStudioApp:
     def _vm_tick(self) -> None:
         if not self.running or self.vm is None:
             return
-        res = self.vm.run(60000, yield_on_frame=True)
+        max_st = 0 if (not getattr(self.vm, "is_native", False) and getattr(self.vm, "frames", 0) == 0) else 60000
+        res = self.vm.run(max_st, yield_on_frame=True)
         if res in ("OK", "STEP_LIMIT") and self.vm.frames == 0:
             if self.vm.color_mode and self.vm.cfb is not None and self.vm.display_cfb is not None:
                 self.vm._np.copyto(self.vm.display_cfb, self.vm.cfb)
@@ -1182,7 +1189,11 @@ class UcatGameStudioApp:
         prog = self.verify_now(False)
         if prog is None:
             return
-        use_hd = bool(self.hd_doom.get()) and ("doom_ti83ce" in (self.file_path or "").lower() or "Rc(" in self.editor.get("1.0", "end-1c"))
+        use_hd = bool(self.hd_doom.get()) and (
+            "doom_ti83ce" in (self.file_path or "").lower()
+            or "minecraft" in (self.file_path or "").lower()
+            or "Rc(" in self.editor.get("1.0", "end-1c")
+        )
         self.prog = prog
         if ucat_silicon.is_native_silicon_supported():
             self.vm = ucat_silicon.NativeSiliconRunner(prog, hd_mode=use_hd, no_sleep=True)

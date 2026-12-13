@@ -239,6 +239,7 @@ KEYS = {
     "f5": 23, "f6": 24, "f7": 25, "f8": 26, "f9": 27, "f10": 28, "f11": 29, "f12": 30,
     "ins": 31, "insert": 31, "home": 32, "end": 33, "pgup": 34, "pageup": 34, "pgdn": 35, "pagedown": 35,
     "click": 36, "mouseleft": 36, "rclick": 37, "mouseright": 37,
+    "mclick": 38, "mousemid": 38, "wheelup": 39, "wheeldown": 40,
     "any": 255,
     "plus": ord("+"), "minus": ord("-"), "comma": ord(","), "period": ord("."), "dot": ord("."),
     "slash": ord("/"), "equal": ord("="), "semi": ord(";"),
@@ -2701,9 +2702,8 @@ class Compiler:
             self._emit_store_lval(lv)
             self.expect("COMMA", "UCAT_ERR_SYNTAX", "Expected ',' after For start")
             step_neg, has_step = False, False
-            end_s, end_l, end_c = self.cur.offset, self.cur.line, self.cur.col
-            step_s = step_l = step_c = step_e = 0
-            end_e = end_s
+            end_snap = (self.lex.clone(), self.cur, self.next_tok)
+            step_snap = None
             pd = 1
             while pd > 0:
                 if self.cur.type == "EOF":
@@ -2713,16 +2713,11 @@ class Compiler:
                 elif self.cur.type == "RPAREN":
                     pd -= 1
                     if pd == 0:
-                        if not has_step:
-                            end_e = self.cur.offset
-                        else:
-                            step_e = self.cur.offset
                         break
                 elif self.cur.type == "COMMA" and pd == 1 and not has_step:
-                    end_e = self.cur.offset
                     has_step = True
                     self.advance()
-                    step_s, step_l, step_c = self.cur.offset, self.cur.line, self.cur.col
+                    step_snap = (self.lex.clone(), self.cur, self.next_tok)
                     if self.cur.type == "MINUS":
                         step_neg = True
                     continue
@@ -2731,9 +2726,10 @@ class Compiler:
             hdr_pc = len(self.prog.code)
             self._emit_load_lval(lv)
             saved = (self.lex.clone(), self.cur, self.next_tok)
-            self.rewind(end_s, end_l, end_c); self.lex.n = end_e
-            self.advance(); self.parse_expr(False, depth + 1)
-            if self.cur.type != "EOF":
+            self.lex, self.cur, self.next_tok = end_snap[0].clone(), end_snap[1], end_snap[2]
+            self.parse_expr(False, depth + 1)
+            want_tok = "COMMA" if has_step else "RPAREN"
+            if self.cur.type != want_tok:
                 self.lex, self.cur, self.next_tok = saved
                 raise UcatError("UCAT_ERR_SYNTAX", self.cur.line, self.cur.col, "Bad For end expression")
             self.lex, self.cur, self.next_tok = saved
@@ -2744,11 +2740,11 @@ class Compiler:
             self._parse_paren_block(depth, "Unclosed '(' in For body")
             self._loop_patch_cont(len(self.prog.code))
             self._emit_load_lval(lv)
-            if has_step:
+            if has_step and step_snap is not None:
                 saved = (self.lex.clone(), self.cur, self.next_tok)
-                self.rewind(step_s, step_l, step_c); self.lex.n = step_e
-                self.advance(); self.parse_expr(False, depth + 1)
-                if self.cur.type != "EOF":
+                self.lex, self.cur, self.next_tok = step_snap[0].clone(), step_snap[1], step_snap[2]
+                self.parse_expr(False, depth + 1)
+                if self.cur.type != "RPAREN":
                     self.lex, self.cur, self.next_tok = saved
                     raise UcatError("UCAT_ERR_SYNTAX", self.cur.line, self.cur.col, "Bad For step expression")
                 self.lex, self.cur, self.next_tok = saved
@@ -3517,8 +3513,17 @@ class UcatVM:
         self._pack = None
         self._hd = None
         self._sp = None
+        self._mc = None
         self._np = None
         self._hd_zbuf = None
+        self._mc_zbuf = None
+        self._mc_tod = 0.22
+        self._mc_u = None
+        self._mc_v = None
+        self._mc_mw = 320
+        self._mc_mh = 180
+        self._mc_pt_cache = None
+        self._mc_pt_step = -1
         self.ppu_pack = 0
         self.fixed_mode = False
         self.mml_active = False
@@ -4483,15 +4488,40 @@ class UcatVM:
         np = self._np
         dp = self._pack
         is_spooky = (self.ppu_pack == 1)
-        if self.hd_mode and (self._hd is not None or is_spooky):
+        is_mc = (self.ppu_pack == 2)
+        if self.hd_mode and (self._hd is not None or is_spooky or is_mc):
             cw, ch = 640, 360
-            vp_h, vh = (360, 180) if is_spooky else (300, 150)
+            vp_h, vh = (360, 180) if (is_spooky or is_mc) else (300, 150)
             sky_h = int(self._hd_sky.shape[1]) if self._hd is not None else dp.SKY_H
         else:
             cw, ch = UCAT_DISP_CW, UCAT_DISP_CH
-            vp_h, vh = (120, 60) if is_spooky else (100, 50)
+            vp_h, vh = (120, 60) if (is_spooky or is_mc) else (100, 50)
             sky_h = dp.SKY_H
         self._cw, self._ch, self._vp_h, self._vh = cw, ch, vp_h, vh
+        has_x64 = getattr(self, "_mc_x64_fn", None) is not None
+        if cw == 640 and ch == 360:
+            self._mc_mw, self._mc_mh = (320, 180) if has_x64 else (160, 90)
+        else:
+            self._mc_mw, self._mc_mh = cw, ch
+        mw, mh = self._mc_mw, self._mc_mh
+        n_pix = mw * mh
+        asp = mw / float(max(1, mh))
+        mxs = np.linspace(-1.0, 1.0, mw, dtype=np.float32) * asp
+        mys = np.linspace(1.0, -1.0, mh, dtype=np.float32)
+        self._mc_u = np.broadcast_to(mxs[None, :], (mh, mw)).ravel().copy()
+        self._mc_v = np.broadcast_to(mys[:, None], (mh, mw)).ravel().copy()
+        self._mc_dx = np.empty(n_pix, dtype=np.float32)
+        self._mc_dy = np.empty(n_pix, dtype=np.float32)
+        self._mc_dz = np.empty(n_pix, dtype=np.float32)
+        self._mc_out_id = np.empty(n_pix, dtype=np.int32)
+        self._mc_out_t = np.empty(n_pix, dtype=np.float32)
+        self._mc_out_pack = np.empty(n_pix, dtype=np.uint32)
+        self._mc_out_wat_t = np.empty(n_pix, dtype=np.float32)
+        self._mc_out_wat_uv = np.empty(n_pix, dtype=np.uint32)
+        self._mc_x64_ctx = None
+        self._mc_lmap = None
+        self._mc_lmap_key = None
+        self._mc_hud_cache = None
         self._xs_norm = np.linspace(0.0, 1.0, cw, dtype=np.float32)
         self._cams = np.linspace(-1.0, 1.0, cw, dtype=np.float32)
         self._dy_rows = np.arange(1, vh, dtype=np.float32)[:, None]
@@ -4503,7 +4533,7 @@ class UcatVM:
         self._hd_zbuf = None
         self.cfb = np.zeros((ch, cw), dtype=np.uint8)
         self.display_cfb = np.zeros((ch, cw), dtype=np.uint8)
-        if self.pc_rgb_mode or is_spooky:
+        if self.pc_rgb_mode or is_spooky or is_mc:
             self.rgb_fb = np.zeros((ch, cw, 3), dtype=np.uint8)
             self.display_rgb_fb = np.zeros((ch, cw, 3), dtype=np.uint8)
 
@@ -4549,6 +4579,9 @@ class UcatVM:
         if self.ppu_pack == 1:
             self._sp_bg(pa, mode, tint)
             return
+        if self.ppu_pack == 2:
+            self._mc_bg(pa, mode, tint)
+            return
         self.color_mode = True
         self._ensure_color()
         dp = self._pack
@@ -4571,6 +4604,9 @@ class UcatVM:
     def _ppu_raycast(self, map_id: int, zb_id: int, px: float, py: float, pa: float, anim: int) -> None:
         if self.ppu_pack == 1:
             self._sp_raycast(map_id, zb_id, px, py, pa, anim)
+            return
+        if self.ppu_pack == 2:
+            self._mc_raycast(map_id, zb_id, px, py, pa, anim)
             return
         self.color_mode = True
         self._ensure_color()
@@ -4716,6 +4752,9 @@ class UcatVM:
         if self.ppu_pack == 1:
             self._sp_sprite3d(spr_id, wx, wy, shade_arg)
             return
+        if self.ppu_pack == 2:
+            self._mc_sprite3d(spr_id, wx, wy, shade_arg)
+            return
         self.color_mode = True
         self._ensure_color()
         dp = self._pack
@@ -4797,6 +4836,9 @@ class UcatVM:
         dst[mask] = sub_src[mask]
 
     def _ppu_blit2d(self, img_id: int, sx: int, sy: int, opt: int) -> None:
+        if self.ppu_pack == 2:
+            self._mc_blit2d(img_id, sx, sy, opt)
+            return
         self.color_mode = True
         self._ensure_color()
         use_hd = self.hd_mode and (self._hd is not None)
@@ -5276,6 +5318,911 @@ class UcatVM:
         dst[mask] = blended[mask]
         self.rgb_fb[dy0:dy1, dx0:dx1] = dst
 
+    # ------------------------------------------------------------------
+    # Minecraft Java-Compat 3D Voxel PPU (ppu_pack == 2)
+    # ------------------------------------------------------------------
+    _MC_ITEM_NAMES = (
+        "Air", "Grass Block", "Dirt", "Stone", "Cobblestone",
+        "Oak Planks", "Oak Log", "Oak Leaves", "Sand", "Gravel",
+        "Water", "Glass", "Bricks", "Coal Ore", "Iron Ore",
+        "Gold Ore", "Diamond Ore", "Crafting Table", "Furnace", "Bookshelf",
+        "Glowstone", "TNT", "Bedrock", "Obsidian", "Torch",
+        "Poppy", "Diamond Pickaxe", "Diamond Sword", "Apple", "Bread",
+    )
+
+    def _build_minecraft_fallback(self) -> Dict[str, object]:
+        """Procedural fallback voxel/HUD pack when local .minecraft pack has not been imported."""
+        np = self._np
+        blocks = np.zeros((26, 3, 16, 16, 4), dtype=np.uint8)
+        yy, xx = np.mgrid[0:16, 0:16]
+        noise = ((xx * 17 + yy * 31) ^ (xx * 7 - yy * 13)) & 15
+
+        def fill_blk(bid: int, top_rgb, side_rgb, bot_rgb, spek: int = 12, alpha: int = 255):
+            for fi, base in enumerate((top_rgb, side_rgb, bot_rgb)):
+                arr = np.zeros((16, 16, 4), dtype=np.uint8)
+                for c in range(3):
+                    arr[:, :, c] = np.clip(base[c] + (noise - 7) * (spek / 8.0), 0, 255).astype(np.uint8)
+                arr[:, :, 3] = alpha
+                blocks[bid, fi] = arr
+
+        fill_blk(1, (110, 178, 72), (126, 92, 58), (126, 92, 58), 14)
+        blocks[1, 1, :4, :, :3] = blocks[1, 0, :4, :, :3]
+        blocks[1, 1, 4, ::2, :3] = blocks[1, 0, 4, ::2, :3]
+        fill_blk(2, (134, 96, 62), (134, 96, 62), (120, 84, 52), 16)
+        fill_blk(3, (128, 128, 130), (125, 125, 128), (112, 112, 115), 14)
+        fill_blk(4, (112, 112, 116), (112, 112, 116), (100, 100, 104), 22)
+        blocks[4, :, ::4, :, :3] = (82, 82, 86)
+        fill_blk(5, (162, 130, 78), (162, 130, 78), (146, 116, 68), 10)
+        blocks[5, :, ::4, :, :3] = (120, 92, 54)
+        fill_blk(6, (176, 144, 92), (104, 82, 52), (176, 144, 92), 10)
+        blocks[6, 1, :, ::3, :3] = (78, 60, 38)
+        fill_blk(7, (76, 148, 44), (68, 136, 40), (60, 124, 34), 20)
+        fill_blk(8, (220, 208, 160), (218, 206, 158), (210, 198, 150), 10)
+        fill_blk(9, (132, 128, 130), (128, 124, 126), (120, 116, 118), 22)
+        fill_blk(10, (52, 112, 224), (52, 112, 224), (52, 112, 224), 10, alpha=175)
+        # Glass (id 11) transparent inside with icy border
+        blocks[11, :] = (0, 0, 0, 0)
+        for edge in (0, 15):
+            blocks[11, :, edge, :, :] = (195, 232, 245, 235)
+            blocks[11, :, :, edge, :] = (195, 232, 245, 235)
+        blocks[11, :, 3:6, 3:5, :] = (230, 246, 255, 210)
+        fill_blk(12, (152, 82, 66), (152, 82, 66), (140, 74, 58), 10)
+        blocks[12, :, ::4, :, :3] = (196, 190, 182)
+        for bid, spot_c in ((13, (32, 32, 36)), (14, (214, 178, 148)), (15, (248, 216, 62)), (16, (72, 232, 224))):
+            fill_blk(bid, (125, 125, 128), (125, 125, 128), (118, 118, 122), 14)
+            blocks[bid, :, 3:6, 4:7, :3] = spot_c
+            blocks[bid, :, 9:12, 9:13, :3] = spot_c
+            blocks[bid, :, 5:7, 11:13, :3] = spot_c
+        fill_blk(17, (170, 124, 72), (148, 102, 60), (156, 122, 74), 10)
+        blocks[17, 0, 3:13, 3:13, :3] = (108, 72, 40)
+        fill_blk(18, (118, 118, 122), (112, 112, 116), (112, 112, 116), 14)
+        blocks[18, 1, 9:14, 5:11, :3] = (235, 125, 36)
+        fill_blk(19, (162, 130, 78), (142, 106, 60), (162, 130, 78), 10)
+        blocks[19, 1, 2:6, 2:14, :3] = (192, 66, 62)
+        blocks[19, 1, 9:13, 2:14, :3] = (68, 118, 192)
+        fill_blk(20, (245, 206, 112), (242, 198, 98), (245, 206, 112), 20)
+        fill_blk(21, (198, 62, 52), (192, 48, 42), (170, 44, 38), 10)
+        blocks[21, 1, 5:11, :, :] = (236, 236, 236, 255)
+        fill_blk(22, (48, 48, 52), (48, 48, 52), (42, 42, 46), 34)
+        fill_blk(23, (32, 24, 48), (32, 24, 48), (28, 20, 42), 18)
+        # Torch (24) and Poppy (25) with transparent silhouettes
+        blocks[24, :, 5:15, 7:9, :] = (138, 92, 46, 255)
+        blocks[24, :, 2:6, 6:10, :] = (255, 220, 80, 255)
+        blocks[25, :, 6:16, 7:9, :] = (54, 152, 46, 255)
+        blocks[25, :, 2:7, 5:11, :] = (224, 38, 38, 255)
+
+        cracks = np.zeros((10, 16, 16, 4), dtype=np.uint8)
+        for st in range(10):
+            r = 2 + st // 2
+            cracks[st, 8 - r:8 + r, 8, :] = (15, 15, 15, 190)
+            cracks[st, 8, 8 - r:8 + r, :] = (15, 15, 15, 190)
+
+        items = np.zeros((30, 16, 16, 4), dtype=np.uint8)
+        items[1:26] = blocks[1:26, 1]
+        items[1] = blocks[1, 1]
+        # Diamond Pickaxe (26), Sword (27), Apple (28), Bread (29)
+        for idx_k in range(3, 13):
+            items[26, idx_k, 15 - idx_k, :] = (120, 84, 48, 255)
+            items[27, idx_k, 15 - idx_k, :] = (56, 232, 224, 255)
+        items[26, 2:5, 9:14, :] = (56, 232, 224, 255)
+        items[26, 5:9, 12:14, :] = (56, 232, 224, 255)
+        items[27, 10:14, 2:6, :] = (120, 84, 48, 255)
+        items[28, 4:13, 4:13, :] = (220, 42, 42, 255)
+        items[28, 2:4, 7:9, :] = (88, 162, 52, 255)
+        items[29, 5:11, 2:14, :] = (196, 138, 66, 255)
+
+        hotbar = np.full((22, 182, 4), (48, 48, 52, 215), dtype=np.uint8)
+        hotbar[0:2, :, :] = (130, 130, 136, 240)
+        hotbar[20:22, :, :] = (24, 24, 28, 240)
+        for s_i in range(10):
+            x = min(180, s_i * 20)
+            hotbar[:, x:x + 2, :] = (90, 90, 96, 235)
+        hotbar_sel = np.zeros((23, 24, 4), dtype=np.uint8)
+        hotbar_sel[0:2, :, :] = (248, 248, 252, 255)
+        hotbar_sel[21:23, :, :] = (248, 248, 252, 255)
+        hotbar_sel[:, 0:2, :] = (248, 248, 252, 255)
+        hotbar_sel[:, 22:24, :] = (248, 248, 252, 255)
+
+        crosshair = np.zeros((15, 15, 4), dtype=np.uint8)
+        crosshair[7, 3:12, :] = (245, 245, 245, 225)
+        crosshair[3:12, 7, :] = (245, 245, 245, 225)
+
+        heart_bg = np.full((9, 9, 4), (24, 24, 24, 220), dtype=np.uint8)
+        heart_full = np.full((9, 9, 4), (225, 38, 42, 255), dtype=np.uint8)
+        heart_half = heart_full.copy()
+        heart_half[:, 5:, :] = (24, 24, 24, 220)
+        food_bg = np.full((9, 9, 4), (24, 24, 24, 220), dtype=np.uint8)
+        food_full = np.full((9, 9, 4), (206, 138, 62, 255), dtype=np.uint8)
+        food_half = food_full.copy()
+        food_half[:, 5:, :] = (24, 24, 24, 220)
+
+        sun = np.full((32, 32, 4), (255, 246, 175, 255), dtype=np.uint8)
+        sun[4:28, 4:28, :] = (255, 255, 225, 255)
+        moon = np.full((32, 32, 4), (218, 226, 245, 255), dtype=np.uint8)
+        moon[6:26, 8:26, :] = (196, 206, 232, 255)
+
+        mobs = np.zeros((4, 48, 32, 4), dtype=np.uint8)
+        # 0:Pig (pink), 1:Sheep (white wool), 2:Creeper (green+face), 3:Zombie (green+cyan)
+        mobs[0, 12:44, 6:26, :] = (240, 165, 178, 255)
+        mobs[0, 16:22, 11:21, :] = (248, 195, 205, 255)
+        mobs[1, 10:42, 5:27, :] = (242, 242, 242, 255)
+        mobs[1, 12:22, 10:22, :] = (224, 196, 176, 255)
+        mobs[2, 4:46, 7:25, :] = (78, 174, 72, 255)
+        mobs[2, 8:11, 10:14, :] = (16, 16, 16, 255)
+        mobs[2, 8:11, 18:22, :] = (16, 16, 16, 255)
+        mobs[2, 12:17, 13:19, :] = (16, 16, 16, 255)
+        mobs[3, 4:16, 9:23, :] = (88, 148, 72, 255)
+        mobs[3, 16:32, 7:25, :] = (42, 152, 168, 255)
+        mobs[3, 32:47, 9:23, :] = (52, 56, 138, 255)
+
+        return {
+            "blocks": blocks, "cracks": cracks, "items": items,
+            "hotbar": hotbar, "hotbar_sel": hotbar_sel, "crosshair": crosshair,
+            "heart_full": heart_full, "heart_half": heart_half, "heart_bg": heart_bg,
+            "food_full": food_full, "food_half": food_half, "food_bg": food_bg,
+            "sun": sun, "moon": moon, "mobs": mobs,
+        }
+
+    @staticmethod
+    def _find_local_asset(*parts: str) -> str:
+        exe_dir = os.path.dirname(os.path.abspath(sys.executable))
+        for root_c in (
+            os.getcwd(),
+            exe_dir,
+            os.path.dirname(exe_dir),
+            getattr(sys, "_MEIPASS", ""),
+            os.path.dirname(os.path.abspath(__file__)),
+        ):
+            if root_c:
+                cand = os.path.join(root_c, *parts)
+                if os.path.exists(cand):
+                    return cand
+        return ""
+
+    def _ensure_minecraft_pack(self) -> Dict[str, object]:
+        self._ensure_color()
+        if self._mc is None:
+            np = self._np
+            mc_path = self._find_local_asset("assets", "minecraft_pack.npz")
+            if mc_path:
+                z = np.load(mc_path)
+                self._mc = {k: z[k] for k in z.files}
+            else:
+                self._mc = self._build_minecraft_fallback()
+        self.pc_rgb_mode = True
+        self._ensure_pc_rgb()
+        return self._mc
+
+    def _mc_draw_text(self, x: int, y: int, text: str, rgb=(255, 255, 255), scale: int = 1, shadow: bool = True) -> None:
+        if self.rgb_fb is None or not text:
+            return
+        np = self._np
+        fmask = getattr(self, "_mc_font_mask", None)
+        if fmask is None:
+            fmask = np.zeros((96, 7, 5), dtype=bool)
+            for gi, cols in enumerate(FONT_5X7):
+                for ci in range(5):
+                    bits = cols[ci]
+                    for ri in range(7):
+                        if (bits >> ri) & 1:
+                            fmask[gi, ri, ci] = True
+            self._mc_font_mask = fmask
+        ch_fb, cw_fb, _ = self.rgb_fb.shape
+        sc = 1 if cw_fb < 320 else max(1, int(scale))
+        cy = int(y)
+        sx0 = int(x)
+        s_txt = str(text)
+        g_idx = [max(0, min(95, (ord(ch.upper()) if "a" <= ch <= "z" else ord(ch)) - 32)) for ch in s_txt]
+        strip = fmask[g_idx]  # (L, 7, 5)
+        n_ch = len(g_idx)
+        pad = np.zeros((n_ch, 7, 6), dtype=bool)
+        pad[:, :, :5] = strip
+        bm = np.transpose(pad, (1, 0, 2)).reshape((7, n_ch * 6))
+        if sc > 1:
+            bm = bm.repeat(sc, axis=0).repeat(sc, axis=1)
+        bh, bw = bm.shape
+        if shadow:
+            sh_y0, sh_x0 = max(0, cy + 1), max(0, sx0 + 1)
+            sh_y1, sh_x1 = min(ch_fb, cy + 1 + bh), min(cw_fb, sx0 + 1 + bw)
+            if sh_y1 > sh_y0 and sh_x1 > sh_x0:
+                sub_bm = bm[sh_y0 - (cy + 1):sh_y1 - (cy + 1), sh_x0 - (sx0 + 1):sh_x1 - (sx0 + 1)]
+                self.rgb_fb[sh_y0:sh_y1, sh_x0:sh_x1][sub_bm] = (24, 24, 28)
+        dy0, dx0 = max(0, cy), max(0, sx0)
+        dy1, dx1 = min(ch_fb, cy + bh), min(cw_fb, sx0 + bw)
+        if dy1 > dy0 and dx1 > dx0:
+            sub_bm = bm[dy0 - cy:dy1 - cy, dx0 - sx0:dx1 - sx0]
+            self.rgb_fb[dy0:dy1, dx0:dx1][sub_bm] = rgb
+
+    def _mc_bg(self, pa: float, mode: int, tint: int) -> None:
+        self.color_mode = True
+        self._ensure_minecraft_pack()
+        self._mc_tod = float(pa) % 1.0
+        self.cfb.fill(1)
+
+    def _mc_raycast(self, map_id: int, zb_id: int, _px: float, _pz: float, _yaw: float, anim: int) -> None:
+        self.color_mode = True
+        mc = self._ensure_minecraft_pack()
+        np = self._np
+        if map_id >= len(self.prog.arrays) or zb_id >= len(self.prog.arrays):
+            return
+        wi = self.prog.arrays[map_id]
+        vi = self.prog.arrays[zb_id]
+        if wi.size < 32 * 32 * 14 or vi.size < 40:
+            return
+
+        w3 = np.asarray(self.ary_pool[wi.base:wi.base + 14336], dtype=np.int32).reshape((14, 32, 32))
+        v = self.ary_pool[vi.base:vi.base + 48]
+
+        px, py, pz = float(v[0]), float(v[1]), float(v[2])
+        yaw, pitch = float(v[3]), max(-1.46, min(1.46, float(v[4])))
+        eye_h = float(v[5]) if float(v[5]) > 0.4 else 1.62
+        tod = float(v[6]) % 1.0
+        hit_ok = int(round(float(v[7])))
+        hx, hy, hz = int(round(float(v[8]))), int(round(float(v[9]))), int(round(float(v[10])))
+        break_prog = max(0.0, min(1.0, float(v[15])))
+        in_water = int(round(float(v[30])))
+        sprinting = int(round(float(v[32])))
+        view3p = int(round(float(v[34])))
+
+        cy_a, sy_a = math.cos(yaw), math.sin(yaw)
+        cp_a, sp_a = math.cos(pitch), math.sin(pitch)
+        fwd_x, fwd_y, fwd_z = cy_a * cp_a, sp_a, sy_a * cp_a
+        rig_x, rig_y, rig_z = -sy_a, 0.0, cy_a
+        up_x, up_y, up_z = -cy_a * sp_a, cp_a, -sy_a * sp_a
+
+        ox, oy, oz = px, py + eye_h, pz
+        if view3p == 1:
+            back = 0.0
+            for step_b in range(1, 14):
+                tb = step_b * 0.2
+                cx_t = px - fwd_x * tb
+                cy_t = py + eye_h - fwd_y * tb
+                cz_t = pz - fwd_z * tb
+                ix_t, iy_t, iz_t = int(math.floor(cx_t)), int(math.floor(cy_t)), int(math.floor(cz_t))
+                if 0 <= ix_t < 32 and 0 <= iy_t < 14 and 0 <= iz_t < 32 and w3[iy_t, iz_t, ix_t] not in (0, 10, 11, 24, 25):
+                    break
+                back = tb
+            ox -= fwd_x * back
+            oy -= fwd_y * back
+            oz -= fwd_z * back
+
+        self._mc_cam = (ox, oy, oz, fwd_x, fwd_y, fwd_z, rig_x, rig_y, rig_z, up_x, up_y, up_z, tod, in_water, view3p, px, py, pz)
+
+        mw, mh = self._mc_mw, self._mc_mh
+        n_pix = mw * mh
+        tan_hf = np.float32(0.78 if sprinting else 0.70)
+        uu = self._mc_u * tan_hf
+        vv = self._mc_v * tan_hf
+
+        dx = self._mc_dx
+        dy = self._mc_dy
+        dz = self._mc_dz
+        np.copyto(dx, fwd_x + uu * rig_x + vv * up_x)
+        np.copyto(dy, fwd_y + uu * rig_y + vv * up_y)
+        np.copyto(dz, fwd_z + uu * rig_z + vv * up_z)
+
+        blocks_tex = mc["blocks"]
+        x64_fn = getattr(self, "_mc_x64_fn", None)
+        if x64_fn is not None and isinstance(self.ary_pool, np.ndarray) and self.ary_pool.dtype == np.float32:
+            import ctypes
+            if self._mc_x64_ctx is None:
+                self._mc_x64_ctx = (ctypes.c_uint8 * 160)()
+                ctx_b = self._mc_x64_ctx
+                ad = ctypes.addressof(ctx_b)
+                if not blocks_tex.flags["C_CONTIGUOUS"]:
+                    blocks_tex = np.ascontiguousarray(blocks_tex)
+                    mc["blocks"] = blocks_tex
+                ctypes.c_uint64.from_address(ad + 0x08).value = int(blocks_tex.ctypes.data)
+                ctypes.c_uint64.from_address(ad + 0x10).value = int(dx.ctypes.data)
+                ctypes.c_uint64.from_address(ad + 0x18).value = int(dy.ctypes.data)
+                ctypes.c_uint64.from_address(ad + 0x20).value = int(dz.ctypes.data)
+                ctypes.c_uint64.from_address(ad + 0x28).value = int(self._mc_out_id.ctypes.data)
+                ctypes.c_uint64.from_address(ad + 0x30).value = int(self._mc_out_t.ctypes.data)
+                ctypes.c_uint64.from_address(ad + 0x38).value = int(self._mc_out_pack.ctypes.data)
+                ctypes.c_uint64.from_address(ad + 0x40).value = int(self._mc_out_wat_t.ctypes.data)
+                ctypes.c_uint64.from_address(ad + 0x48).value = int(self._mc_out_wat_uv.ctypes.data)
+                ctypes.c_int32.from_address(ad + 0x50).value = int(n_pix)
+                for off_c, fval in (
+                    (0x64, 1e12), (0x68, 1e-6), (0x6C, 32.0), (0x70, 16.0),
+                    (0x74, 0.0), (0x78, 1.0), (0x7C, 0.0001), (0x80, 31.999),
+                    (0x84, 13.999), (0x88, 0.9999), (0x8C, 0.001),
+                ):
+                    ctypes.c_float.from_address(ad + off_c).value = float(fval)
+            ctx_b = self._mc_x64_ctx
+            ad = ctypes.addressof(ctx_b)
+            ctypes.c_uint64.from_address(ad + 0x00).value = int(self.ary_pool.ctypes.data) + wi.base * 4
+            ctypes.c_int32.from_address(ad + 0x54).value = int(in_water)
+            ctypes.c_float.from_address(ad + 0x58).value = float(ox)
+            ctypes.c_float.from_address(ad + 0x5C).value = float(oy)
+            ctypes.c_float.from_address(ad + 0x60).value = float(oz)
+            x64_fn(ad)
+
+            hit_id = self._mc_out_id
+            hit_t = self._mc_out_t
+            pk = self._mc_out_pack
+            hit_face = ((pk >> 28) & 3).astype(np.int32)
+            hit_u = ((pk >> 24) & 15).astype(np.int32)
+            hit_v = ((pk >> 20) & 15).astype(np.int32)
+            hit_vy = ((pk >> 12) & 31).astype(np.int32)
+            hit_vz = ((pk >> 6) & 63).astype(np.int32)
+            hit_vx = (pk & 63).astype(np.int32)
+            wuv = self._mc_out_wat_uv
+            water_hit = (wuv & 0x100) != 0
+            water_t = self._mc_out_wat_t
+            water_u = ((wuv >> 4) & 15).astype(np.int32)
+            water_v = (wuv & 15).astype(np.int32)
+        else:
+            inv_dx = np.where(np.abs(dx) > 1e-6, 1.0 / np.where(np.abs(dx) > 1e-6, dx, 1e-6), 1e12).astype(np.float32)
+            inv_dy = np.where(np.abs(dy) > 1e-6, 1.0 / np.where(np.abs(dy) > 1e-6, dy, 1e-6), 1e12).astype(np.float32)
+            inv_dz = np.where(np.abs(dz) > 1e-6, 1.0 / np.where(np.abs(dz) > 1e-6, dz, 1e-6), 1e12).astype(np.float32)
+            tdx = np.abs(inv_dx)
+            tdy = np.abs(inv_dy)
+            tdz = np.abs(inv_dz)
+
+            sx_o = np.full(n_pix, ox, dtype=np.float32)
+            sy_o = np.full(n_pix, oy, dtype=np.float32)
+            sz_o = np.full(n_pix, oz, dtype=np.float32)
+            t_off = np.zeros(n_pix, dtype=np.float32)
+            active_mask = np.ones(n_pix, dtype=bool)
+            if oy >= 14.0 or oy < 0.0 or ox < 0.0 or ox >= 32.0 or oz < 0.0 or oz >= 32.0:
+                tx0, tx1 = (0.001 - ox) * inv_dx, (31.999 - ox) * inv_dx
+                ty0, ty1 = (0.001 - oy) * inv_dy, (13.999 - oy) * inv_dy
+                tz0, tz1 = (0.001 - oz) * inv_dz, (31.999 - oz) * inv_dz
+                t_min = np.maximum(np.maximum(np.minimum(tx0, tx1), np.minimum(ty0, ty1)), np.minimum(tz0, tz1))
+                t_max = np.minimum(np.minimum(np.maximum(tx0, tx1), np.maximum(ty0, ty1)), np.maximum(tz0, tz1))
+                t_ent = np.maximum(0.0, t_min + 1e-4)
+                active_mask = (t_max > t_ent) & (t_ent < 32.0)
+                sx_o = np.where(active_mask, ox + t_ent * dx, sx_o)
+                sy_o = np.where(active_mask, oy + t_ent * dy, sy_o)
+                sz_o = np.where(active_mask, oz + t_ent * dz, sz_o)
+                t_off = np.where(active_mask, t_ent, t_off)
+
+            vx = np.clip(np.floor(sx_o).astype(np.int32), 0, 31)
+            vy = np.clip(np.floor(sy_o).astype(np.int32), 0, 13)
+            vz = np.clip(np.floor(sz_o).astype(np.int32), 0, 31)
+            step_x = np.where(dx >= 0.0, 1, -1).astype(np.int32)
+            step_y = np.where(dy >= 0.0, 1, -1).astype(np.int32)
+            step_z = np.where(dz >= 0.0, 1, -1).astype(np.int32)
+            tmx = np.where(dx >= 0.0, (vx + 1.0 - sx_o) * inv_dx, (sx_o - vx) * (-inv_dx)).astype(np.float32) + t_off
+            tmy = np.where(dy >= 0.0, (vy + 1.0 - sy_o) * inv_dy, (sy_o - vy) * (-inv_dy)).astype(np.float32) + t_off
+            tmz = np.where(dz >= 0.0, (vz + 1.0 - sz_o) * inv_dz, (sz_o - vz) * (-inv_dz)).astype(np.float32) + t_off
+
+            hit_id = np.zeros(n_pix, dtype=np.int32)
+            hit_t = np.full(n_pix, 34.0, dtype=np.float32)
+            hit_vx = np.zeros(n_pix, dtype=np.int32)
+            hit_vy = np.zeros(n_pix, dtype=np.int32)
+            hit_vz = np.zeros(n_pix, dtype=np.int32)
+            hit_face = np.zeros(n_pix, dtype=np.int32)
+            hit_u = np.zeros(n_pix, dtype=np.int32)
+            hit_v = np.zeros(n_pix, dtype=np.int32)
+            water_hit = np.zeros(n_pix, dtype=bool)
+            water_t = np.full(n_pix, 34.0, dtype=np.float32)
+            water_u = np.zeros(n_pix, dtype=np.int32)
+            water_v = np.zeros(n_pix, dtype=np.int32)
+            act = np.flatnonzero(active_mask)
+
+            for _ in range(44):
+                if not len(act):
+                    break
+                txa, tya, tza = tmx[act], tmy[act], tmz[act]
+                go_x = (txa <= tya) & (txa <= tza)
+                go_y = (~go_x) & (tya <= tza)
+                go_z = (~go_x) & (~go_y)
+                t_cur = np.where(go_x, txa, np.where(go_y, tya, tza))
+                sd = np.where(go_x, 0, np.where(go_y, 1, 2))
+                tmx[act] = np.where(go_x, txa + tdx[act], txa)
+                tmy[act] = np.where(go_y, tya + tdy[act], tya)
+                tmz[act] = np.where(go_z, tza + tdz[act], tza)
+                vx[act] += np.where(go_x, step_x[act], 0)
+                vy[act] += np.where(go_y, step_y[act], 0)
+                vz[act] += np.where(go_z, step_z[act], 0)
+                nvx, nvy, nvz = vx[act], vy[act], vz[act]
+                in_b = (nvx >= 0) & (nvx < 32) & (nvy >= 0) & (nvy < 14) & (nvz >= 0) & (nvz < 32) & (t_cur < 32.0)
+                if not np.any(in_b):
+                    break
+                act = act[in_b]; t_cur = t_cur[in_b]; sd = sd[in_b]; nvx = nvx[in_b]; nvy = nvy[in_b]; nvz = nvz[in_b]
+                cid = w3[nvy, nvz, nvx]
+                non_air = cid > 0
+                if not np.any(non_air):
+                    continue
+                ha, hc, ht, hs = act[non_air], cid[non_air], t_cur[non_air], sd[non_air]
+                hvx, hvy, hvz = nvx[non_air], nvy[non_air], nvz[non_air]
+                px_h = np.clip((ox + ht * dx[ha]) - hvx, 0.0, 0.9999)
+                py_h = np.clip((oy + ht * dy[ha]) - hvy, 0.0, 0.9999)
+                pz_h = np.clip((oz + ht * dz[ha]) - hvz, 0.0, 0.9999)
+                uf = np.where(hs == 0, pz_h, px_h)
+                vf = np.where(hs == 1, pz_h, 1.0 - py_h)
+                ui = (uf * 16.0).astype(np.int32) & 15
+                vi_t = (vf * 16.0).astype(np.int32) & 15
+                is_wat = (hc == 10)
+                if np.any(is_wat):
+                    if in_water == 0:
+                        nw_m = is_wat & (~water_hit[ha])
+                        if np.any(nw_m):
+                            wa = ha[nw_m]
+                            water_hit[wa] = True; water_t[wa] = ht[nw_m]; water_u[wa] = ui[nw_m]; water_v[wa] = vi_t[nw_m]
+                    non_wat = ~is_wat
+                    ha, hc, ht, hs = ha[non_wat], hc[non_wat], ht[non_wat], hs[non_wat]
+                    hvx, hvy, hvz, ui, vi_t = hvx[non_wat], hvy[non_wat], hvz[non_wat], ui[non_wat], vi_t[non_wat]
+                    if not len(ha):
+                        continue
+                f_idx = np.where(hs == 1, np.where(dy[ha] < 0.0, 0, 2), 1)
+                is_cut = (hc == 11) | (hc == 24) | (hc == 25)
+                solid_stop = np.ones(len(ha), dtype=bool)
+                if np.any(is_cut):
+                    solid_stop[is_cut] = blocks_tex[hc[is_cut], f_idx[is_cut], vi_t[is_cut], ui[is_cut], 3] >= 100
+                if np.any(solid_stop):
+                    sa = ha[solid_stop]
+                    hit_id[sa] = hc[solid_stop]; hit_t[sa] = ht[solid_stop]
+                    hit_vx[sa] = hvx[solid_stop]; hit_vy[sa] = hvy[solid_stop]; hit_vz[sa] = hvz[solid_stop]
+                    hit_face[sa] = np.where(hs[solid_stop] == 1, np.where(dy[sa] < 0.0, 0, 3), np.where(hs[solid_stop] == 0, 1, 2))
+                    hit_u[sa] = ui[solid_stop]; hit_v[sa] = vi_t[solid_stop]
+                    stopped_map = np.zeros(n_pix, dtype=bool); stopped_map[sa] = True
+                    act = act[~stopped_map[act]]
+
+        # Day / Sunset / Night light & sky calculation
+        sun_a = tod * 2.0 * math.pi
+        sun_x, sun_y, sun_z = math.cos(sun_a), math.sin(sun_a), 0.24
+        s_norm = math.sqrt(sun_x * sun_x + sun_y * sun_y + sun_z * sun_z)
+        sun_x, sun_y, sun_z = sun_x / s_norm, sun_y / s_norm, sun_z / s_norm
+
+        day_f = max(0.0, min(1.0, (sun_y + 0.16) / 0.44))
+        sunset_f = max(0.0, 1.0 - abs(sun_y) / 0.28)
+        ambient = 0.22 + 0.78 * day_f
+
+        sky_zen = np.array([
+            9.0 * (1.0 - day_f) + 108.0 * day_f,
+            13.0 * (1.0 - day_f) + 166.0 * day_f,
+            30.0 * (1.0 - day_f) + 255.0 * day_f,
+        ], dtype=np.float32)
+        sky_hor = np.array([
+            16.0 * (1.0 - day_f) + 174.0 * day_f + 65.0 * sunset_f,
+            24.0 * (1.0 - day_f) + 212.0 * day_f - 45.0 * sunset_f,
+            52.0 * (1.0 - day_f) + 255.0 * day_f - 105.0 * sunset_f,
+        ], dtype=np.float32)
+        sky_hor = np.clip(sky_hor, 8.0, 255.0)
+
+        out_rgb = np.zeros((n_pix, 3), dtype=np.float32)
+
+        # 1) Sky + Sun/Moon + Drifting Clouds
+        sky_m = (hit_id == 0)
+        if np.any(sky_m):
+            si = np.flatnonzero(sky_m)
+            inv_n = 1.0 / np.sqrt(dx[si] ** 2 + dy[si] ** 2 + dz[si] ** 2)
+            udx, udy, udz = dx[si] * inv_n, dy[si] * inv_n, dz[si] * inv_n
+            st_g = np.clip(udy * 1.65, 0.0, 1.0)[:, None]
+            sky_col = sky_hor[None, :] * (1.0 - st_g) + sky_zen[None, :] * st_g
+
+            # Blocky clouds at Y = 13.8
+            cld_m = (udy > 0.04) & (oy < 13.6)
+            if np.any(cld_m):
+                tc = (13.8 - oy) / np.where(cld_m, udy, 1.0)
+                cb = cld_m & (tc > 0.0) & (tc < 52.0)
+                if np.any(cb):
+                    cx_c = np.floor((ox + tc[cb] * udx[cb]) * 0.25 + tod * 24.0).astype(np.int32)
+                    cz_c = np.floor((oz + tc[cb] * udz[cb]) * 0.25).astype(np.int32)
+                    chash = ((cx_c * 73856093) ^ (cz_c * 19349663)) & 7
+                    is_cl = (chash <= 2)
+                    if np.any(is_cl):
+                        ci_idx = np.flatnonzero(cb)[is_cl]
+                        cloud_c = np.array([250.0, 250.0, 255.0], dtype=np.float32) * (0.30 + 0.70 * day_f)
+                        cf_w = np.clip(1.0 - tc[ci_idx] / 52.0, 0.0, 0.85)[:, None]
+                        sky_col[ci_idx] = sky_col[ci_idx] * (1.0 - cf_w) + cloud_c[None, :] * cf_w
+
+            # Sun & Moon discs
+            s_dot = udx * sun_x + udy * sun_y + udz * sun_z
+            sun_m = s_dot > 0.96
+            if np.any(sun_m):
+                # Local tangent basis around sun_dir
+                rx_s, ry_s, rz_s = -sun_z, 0.0, sun_x
+                rn_s = math.sqrt(rx_s * rx_s + rz_s * rz_s) + 1e-6
+                rx_s, rz_s = rx_s / rn_s, rz_s / rn_s
+                ux_s = sun_y * rz_s
+                uy_s = sun_z * rx_s - sun_x * rz_s
+                uz_s = -sun_y * rx_s
+                su = ((udx[sun_m] * rx_s + udz[sun_m] * rz_s) * 145.0 + 16.0).astype(np.int32)
+                sv = ((udx[sun_m] * ux_s + udy[sun_m] * uy_s + udz[sun_m] * uz_s) * 145.0 + 16.0).astype(np.int32)
+                in_sun = (su >= 0) & (su < 32) & (sv >= 0) & (sv < 32)
+                if np.any(in_sun):
+                    stex = mc["sun"][np.clip(sv[in_sun], 0, 31), np.clip(su[in_sun], 0, 31)]
+                    sa_m = stex[:, 3] > 30
+                    if np.any(sa_m):
+                        idx_s = np.flatnonzero(sun_m)[in_sun][sa_m]
+                        sky_col[idx_s] = stex[sa_m, :3].astype(np.float32)
+
+            m_dot = -s_dot
+            moon_m = m_dot > 0.965
+            if np.any(moon_m):
+                rx_s, rz_s = sun_z, -sun_x
+                rn_s = math.sqrt(rx_s * rx_s + rz_s * rz_s) + 1e-6
+                rx_s, rz_s = rx_s / rn_s, rz_s / rn_s
+                ux_s = -sun_y * rz_s
+                uy_s = (-sun_z) * rx_s - (-sun_x) * rz_s
+                uz_s = sun_y * rx_s
+                mu = ((udx[moon_m] * rx_s + udz[moon_m] * rz_s) * 165.0 + 16.0).astype(np.int32)
+                mv = ((udx[moon_m] * ux_s + udy[moon_m] * uy_s + udz[moon_m] * uz_s) * 165.0 + 16.0).astype(np.int32)
+                in_mn = (mu >= 0) & (mu < 32) & (mv >= 0) & (mv < 32)
+                if np.any(in_mn):
+                    mtex = mc["moon"][np.clip(mv[in_mn], 0, 31), np.clip(mu[in_mn], 0, 31)]
+                    ma_m = mtex[:, 3] > 30
+                    if np.any(ma_m):
+                        idx_mn = np.flatnonzero(moon_m)[in_mn][ma_m]
+                        sky_col[idx_mn] = mtex[ma_m, :3].astype(np.float32)
+
+            out_rgb[si] = sky_col
+
+        # 2) Solid Textured Voxels + Lighting + Point Torches + Target Cracks & Wireframe
+        blk_m = (hit_id > 0)
+        if np.any(blk_m):
+            bi = np.flatnonzero(blk_m)
+            bids = hit_id[bi]
+            bf = np.where(hit_face[bi] == 0, 0, np.where(hit_face[bi] == 3, 2, 1))
+            tex_cols = blocks_tex[bids, bf, hit_v[bi], hit_u[bi], :3].astype(np.float32)
+
+            # Target block selection outline & mining crack overlay
+            if hit_ok == 1:
+                tgt_m = (hit_vx[bi] == hx) & (hit_vy[bi] == hy) & (hit_vz[bi] == hz)
+                if np.any(tgt_m):
+                    if break_prog > 0.02:
+                        cstage = max(0, min(9, int(break_prog * 9.9)))
+                        ck = mc["cracks"][cstage, hit_v[bi[tgt_m]], hit_u[bi[tgt_m]]].astype(np.float32)
+                        ca = ck[:, 3:4] / 255.0
+                        tex_cols[tgt_m] = tex_cols[tgt_m] * (1.0 - ca) + ck[:, :3] * ca
+                    wire_m = tgt_m & ((hit_u[bi] == 0) | (hit_u[bi] == 15) | (hit_v[bi] == 0) | (hit_v[bi] == 15))
+                    if np.any(wire_m):
+                        tex_cols[wire_m] = tex_cols[wire_m] * 0.25 + np.array([18.0, 18.0, 22.0], dtype=np.float32)
+
+            # Directional shading + O(1) cached Torch/Glowstone point-light lookup
+            face_mul = np.where(hit_face[bi] == 0, 1.0, np.where(hit_face[bi] == 1, 0.82, np.where(hit_face[bi] == 2, 0.70, 0.54))).astype(np.float32)
+            cave_dim = np.where(hit_vy[bi] < 5, np.clip(0.32 + hit_vy[bi] * 0.14, 0.30, 1.0), 1.0).astype(np.float32)
+            sun_lit = np.clip(ambient * cave_dim, 0.12, 1.0)
+
+            lights = np.argwhere((w3 == 20) | (w3 == 24))
+            lkey = tuple(lights.ravel().tolist()) if len(lights) else ()
+            if lkey != getattr(self, "_mc_lmap_key", None):
+                self._mc_lmap_key = lkey
+                if len(lights):
+                    gy, gz, gx = np.mgrid[0:14, 0:32, 0:32]
+                    d2_g = np.full((14, 32, 32), 100.0, dtype=np.float32)
+                    for ly, lz, lx in lights[:24]:
+                        d2_g = np.minimum(d2_g, (gx - lx) ** 2 + (gy - ly) ** 2 + (gz - lz) ** 2)
+                    self._mc_lmap = np.clip(1.0 - np.sqrt(d2_g) / 6.5, 0.0, 1.0).astype(np.float32)
+                else:
+                    self._mc_lmap = None
+
+            if self._mc_lmap is not None:
+                pl = self._mc_lmap[hit_vy[bi], hit_vz[bi], hit_vx[bi]]
+                is_emissive = (bids == 20) | (bids == 24)
+                lt_r = np.where(is_emissive, 1.0, np.clip(sun_lit + pl * 1.05, 0.14, 1.15)) * face_mul
+                lt_g = np.where(is_emissive, 1.0, np.clip(sun_lit + pl * 0.84, 0.14, 1.10)) * face_mul
+                lt_b = np.where(is_emissive, 1.0, np.clip(sun_lit + pl * 0.52, 0.14, 1.05)) * face_mul
+            else:
+                base_lt = np.where((bids == 20) | (bids == 24), 1.0, sun_lit) * face_mul
+                lt_r = lt_g = lt_b = base_lt
+
+            tex_cols[:, 0] *= lt_r
+            tex_cols[:, 1] *= lt_g
+            tex_cols[:, 2] *= lt_b
+            fog_amt = np.clip((hit_t[bi] - 20.0) / 12.0, 0.0, 0.72)[:, None]
+            out_rgb[bi] = np.clip(tex_cols * (1.0 - fog_amt) + sky_hor[None, :] * fog_amt, 0.0, 255.0)
+
+        # 3) Translucent Water composite over riverbed / underwater tint
+        wat_m = water_hit & (water_t < hit_t)
+        if np.any(wat_m):
+            wi_idx = np.flatnonzero(wat_m)
+            wtex = blocks_tex[10, 0, water_v[wi_idx], water_u[wi_idx]].astype(np.float32)
+            wcol = wtex[:, :3] * max(0.28, ambient)
+            wa = np.clip(wtex[:, 3:4] / 255.0, 0.45, 0.78)
+            out_rgb[wi_idx] = out_rgb[wi_idx] * (1.0 - wa) + wcol * wa
+        if in_water == 1:
+            uw_rgb = np.array([28.0, 74.0, 178.0], dtype=np.float32)
+            out_rgb = out_rgb * 0.58 + uw_rgb[None, :] * 0.42
+
+        fb_small = np.clip(out_rgb.reshape((mh, mw, 3)), 0, 255).astype(np.uint8)
+        self._mc_zbuf = hit_t.reshape((mh, mw))
+
+        if mw != self._cw or mh != self._ch:
+            rx_sc = self._cw // mw
+            ry_sc = self._ch // mh
+            self.rgb_fb[:, :] = fb_small.repeat(ry_sc, axis=0).repeat(rx_sc, axis=1)
+        else:
+            self.rgb_fb[:, :] = fb_small
+        self.cfb.fill(1)
+
+    def _mc_sprite3d(self, kind_and_hurt: int, wx: float, wy_and_hurt: float, pz_arg: int) -> None:
+        self.color_mode = True
+        mc = self._ensure_minecraft_pack()
+        cam = getattr(self, "_mc_cam", None)
+        if cam is None or self._mc_zbuf is None:
+            return
+        np = self._np
+        ox, oy, oz, fx, fy, fz, rx, ry, rz, ux, uy, uz, tod, _iw, _v3p, _px, _py, _pz = cam
+
+        # Support Sp(mob_type, wx, wy_packed, wz) or Sp(kind + hurt*16, wx, wy, wz*100)
+        kind = int(kind_and_hurt) & 15
+        hurt = (int(kind_and_hurt) >> 4) & 1
+        wz = float(pz_arg) / 100.0
+        wy = float(wy_and_hurt)
+
+        dx, dy, dz = wx - ox, (wy + 0.9) - oy, wz - oz
+        tz = dx * fx + dy * fy + dz * fz
+        if tz <= 0.35 or tz > 28.0:
+            return
+        tx = dx * rx + dy * ry + dz * rz
+        ty = dx * ux + dy * uy + dz * uz
+
+        mw, mh = self._mc_mw, self._mc_mh
+        cw, ch = self._cw, self._ch
+        tan_hf = 0.70
+        asp = mw / float(max(1, mh))
+        sx_small = int((1.0 + tx / (tz * tan_hf * asp)) * (mw * 0.5))
+        sy_small = int((1.0 - ty / (tz * tan_hf)) * (mh * 0.5))
+
+        mobs = mc["mobs"]
+        m_id = max(0, min(len(mobs) - 1, kind))
+        sarr = mobs[m_id]
+        dh, dw, _ = sarr.shape
+        scale_h = 1.05 if m_id in (0, 1) else 1.75
+        sh_small = int((mh / (tz * 2.0 * tan_hf)) * scale_h)
+        if sh_small < 3:
+            return
+        sw_small = max(2, int(sh_small * (dw / float(dh)) * (1.28 if m_id in (0, 1) else 1.0)))
+
+        scale_x = cw / float(mw)
+        scale_y = ch / float(mh)
+        x0_s = sx_small - (sw_small >> 1)
+        x1_s = x0_s + sw_small
+        y0_s = sy_small - (sh_small >> 1)
+        y1_s = y0_s + sh_small
+        cs0, cs1 = max(0, x0_s), min(mw, x1_s)
+        rs0, rs1 = max(0, y0_s), min(mh, y1_s)
+        if cs1 <= cs0 or rs1 <= rs0:
+            return
+
+        sun_y = math.sin(tod * 2.0 * math.pi)
+        amb = 0.25 + 0.75 * max(0.0, min(1.0, (sun_y + 0.16) / 0.44))
+
+        zb = self._mc_zbuf
+        cols_s = np.arange(cs0, cs1, dtype=np.int32)
+        rows_s = np.arange(rs0, rs1, dtype=np.int32)
+        us = np.clip(((cols_s - x0_s) * dw) // max(1, sw_small), 0, dw - 1)
+        vs = np.clip(((rows_s - y0_s) * dh) // max(1, sh_small), 0, dh - 1)
+        patch = sarr[np.ix_(vs, us)]
+        alpha_m = (patch[:, :, 3] > 64) & (tz < zb[np.ix_(rows_s, cols_s)])
+        if not np.any(alpha_m):
+            return
+        rgb_m = patch[:, :, :3].astype(np.float32) * amb
+        if hurt:
+            rgb_m = np.clip(rgb_m * 0.45 + np.array([220.0, 28.0, 28.0], dtype=np.float32) * 0.55, 0, 255)
+        rgb_u8 = np.clip(rgb_m, 0, 255).astype(np.uint8)
+
+        if scale_x == 2.0 and scale_y == 2.0:
+            r2 = rows_s * 2
+            c2 = cols_s * 2
+            patch2 = rgb_u8.repeat(2, axis=0).repeat(2, axis=1)
+            mask2 = alpha_m.repeat(2, axis=0).repeat(2, axis=1)
+            sub = self.rgb_fb[r2[0]:r2[-1] + 2, c2[0]:c2[-1] + 2]
+            sub[mask2] = patch2[mask2]
+            self.rgb_fb[r2[0]:r2[-1] + 2, c2[0]:c2[-1] + 2] = sub
+        else:
+            sub = self.rgb_fb[np.ix_(rows_s, cols_s)]
+            sub[alpha_m] = rgb_u8[alpha_m]
+            self.rgb_fb[np.ix_(rows_s, cols_s)] = sub
+
+    def _mc_ensure_hud_cache(self):
+        np = self._np
+        cw, ch = self._cw, self._ch
+        c = getattr(self, "_mc_hud_cache", None)
+        if c is not None and c.get("shape") == (cw, ch):
+            return c
+        mc = self._ensure_minecraft_pack()
+        sx_sc, sy_sc = cw / 640.0, ch / 360.0
+
+        def rs(arr, tw, th):
+            tw, th = max(1, int(round(tw * sx_sc))), max(1, int(round(th * sy_sc)))
+            ih, iw = arr.shape[:2]
+            uy = (np.arange(th, dtype=np.int32) * ih) // th
+            ux = (np.arange(tw, dtype=np.int32) * iw) // tw
+            p = arr[np.ix_(uy, ux)]
+            return (p[:, :, :3].copy(), (p[:, :, 3] > 30).copy(), tw, th)
+
+        c = {
+            "shape": (cw, ch),
+            "hotbar": rs(mc["hotbar"], 364, 44),
+            "hotbar_sel": rs(mc["hotbar_sel"], 48, 46),
+            "crosshair": rs(mc["crosshair"], 22, 22),
+            "heart_bg": rs(mc["heart_bg"], 15, 15),
+            "heart_full": rs(mc["heart_full"], 15, 15),
+            "heart_half": rs(mc["heart_half"], 15, 15),
+            "food_bg": rs(mc["food_bg"], 15, 15),
+            "food_full": rs(mc["food_full"], 15, 15),
+            "food_half": rs(mc["food_half"], 15, 15),
+            "items32": [rs(mc["items"][i], 32, 32) for i in range(len(mc["items"]))],
+            "items96": [rs(mc["items"][i], 96, 96) for i in range(len(mc["items"]))],
+        }
+        self._mc_hud_cache = c
+        return c
+
+    def _mc_paste(self, cached, x0: int, y0: int) -> None:
+        rgb, m, tw, th = cached
+        cw, ch = self._cw, self._ch
+        dx0, dy0 = max(0, x0), max(0, y0)
+        dx1, dy1 = min(cw, x0 + tw), min(ch, y0 + th)
+        if dx1 <= dx0 or dy1 <= dy0:
+            return
+        sub_m = m[dy0 - y0:dy1 - y0, dx0 - x0:dx1 - x0]
+        dst = self.rgb_fb[dy0:dy1, dx0:dx1]
+        dst[sub_m] = rgb[dy0 - y0:dy1 - y0, dx0 - x0:dx1 - x0][sub_m]
+
+    def _mc_blit2d(self, iid: int, a0: int, a1: int, a2: int) -> None:
+        self.color_mode = True
+        mc = self._ensure_minecraft_pack()
+        hc = self._mc_ensure_hud_cache()
+        np = self._np
+        cw, ch = self._cw, self._ch
+        sx_sc = cw / 640.0
+        sy_sc = ch / 360.0
+
+        def px(val: float) -> int:
+            return int(round(val * sx_sc))
+
+        def py(val: float) -> int:
+            return int(round(val * sy_sc))
+
+        if iid == 0:
+            # Hotbar + Items + Stack Counts + Survival Hearts & Hunger
+            inv_id, mode, slot = int(a0), int(a1), max(0, min(8, int(a2)))
+            hb_w, hb_h = hc["hotbar"][2], hc["hotbar"][3]
+            hb_x = (cw - hb_w) // 2
+            hb_y = ch - hb_h - py(6)
+            self._mc_paste(hc["hotbar"], hb_x, hb_y)
+            sel_x = hb_x - px(4) + px(slot * 40)
+            self._mc_paste(hc["hotbar_sel"], sel_x, hb_y - py(1))
+
+            if 0 <= inv_id < len(self.prog.arrays):
+                ia = self.prog.arrays[inv_id]
+                inv_slice = self.ary_pool[ia.base:ia.base + min(ia.size, 36)]
+                items32 = hc["items32"]
+                for s_i in range(9):
+                    it_id = int(round(float(inv_slice[s_i]))) if s_i < len(inv_slice) else 0
+                    cnt = int(round(float(inv_slice[9 + s_i]))) if (9 + s_i) < len(inv_slice) else 0
+                    if 1 <= it_id < len(items32) and (mode == 1 or cnt > 0):
+                        ix = hb_x + px(6 + s_i * 40)
+                        iy = hb_y + py(6)
+                        self._mc_paste(items32[it_id], ix, iy)
+                        if mode == 0 and cnt > 1:
+                            self._mc_draw_text(ix + px(16), iy + py(20), str(min(99, cnt)), (255, 255, 255), scale=1)
+                act_id = int(round(float(inv_slice[slot]))) if slot < len(inv_slice) else 0
+                if 1 <= act_id < len(self._MC_ITEM_NAMES):
+                    anm = self._MC_ITEM_NAMES[act_id]
+                    self._mc_draw_text((cw - len(anm) * 6 * (2 if cw >= 480 else 1)) // 2, hb_y - py(38), anm, (255, 245, 190), scale=2 if cw >= 480 else 1)
+
+            if mode == 0 and hasattr(self, "_mc_last_v_id"):
+                va = self.prog.arrays[self._mc_last_v_id]
+                vv = self.ary_pool[va.base:va.base + 24]
+                hp = max(0, min(20, int(round(float(vv[17])))))
+                hung = max(0, min(20, int(round(float(vv[18])))))
+                hy_bar = hb_y - py(20)
+                for hi in range(10):
+                    hx_pos = hb_x + px(hi * 16)
+                    if hp >= (hi + 1) * 2:
+                        self._mc_paste(hc["heart_full"], hx_pos, hy_bar)
+                    elif hp == hi * 2 + 1:
+                        self._mc_paste(hc["heart_half"], hx_pos, hy_bar)
+                    else:
+                        self._mc_paste(hc["heart_bg"], hx_pos, hy_bar)
+
+                    fx_pos = hb_x + hb_w - px(16 + hi * 16)
+                    if hung >= (hi + 1) * 2:
+                        self._mc_paste(hc["food_full"], fx_pos, hy_bar)
+                    elif hung == hi * 2 + 1:
+                        self._mc_paste(hc["food_half"], fx_pos, hy_bar)
+                    else:
+                        self._mc_paste(hc["food_bg"], fx_pos, hy_bar)
+
+        elif iid == 1:
+            # Center Crosshair + Hurt Flash + Held 1st-Person Block/Tool in Bottom-Right Hand
+            held_id, swing_c, bob_c = int(a0), float(a1) / 100.0, float(a2) / 100.0
+            chw, chh = hc["crosshair"][2], hc["crosshair"][3]
+            self._mc_paste(hc["crosshair"], (cw - chw) // 2, (ch - chh) // 2)
+            if bob_c < 0.0:
+                self.rgb_fb[:, :] = np.clip(self.rgb_fb.astype(np.float32) * 0.72 + np.array([210.0, 20.0, 20.0], dtype=np.float32) * 0.28, 0, 255).astype(np.uint8)
+                bob_c = 0.0
+            bob_x = int(math.sin(bob_c) * px(8))
+            bob_y = int(abs(math.cos(bob_c)) * py(7))
+            sw_y = int(math.sin(min(1.0, max(0.0, swing_c)) * math.pi) * py(48))
+            sw_x = int(math.sin(min(1.0, max(0.0, swing_c)) * math.pi) * px(36))
+            items96 = hc["items96"]
+            if 1 <= held_id < len(items96):
+                hx_hand = cw - px(124) - sw_x + bob_x
+                hy_hand = ch - py(122) + bob_y + sw_y
+                self._mc_paste(items96[held_id], hx_hand, hy_hand)
+            else:
+                ax0 = max(0, cw - px(96) - sw_x + bob_x)
+                ay0 = max(0, ch - py(78) + bob_y + sw_y)
+                self.rgb_fb[ay0:min(ch, ay0 + py(84)), ax0:min(cw, ax0 + px(46))] = (196, 146, 118)
+
+        elif iid == 2:
+            # Always-visible crisp FPS counter + full F3 Debug Screen
+            fps_v, v_id, f3_on = max(0, int(a0)), int(a1), int(a2)
+            self._mc_last_v_id = v_id
+            sc = 2 if cw >= 480 else 1
+            if 0 <= v_id < len(self.prog.arrays):
+                va = self.prog.arrays[v_id]
+                vv = self.ary_pool[va.base:va.base + min(va.size, 40)]
+                mode = int(round(float(vv[16])))
+                flying = int(round(float(vv[31])))
+                tag = f"FPS: {fps_v} - {'CREATIVE' if mode else 'SURVIVAL'}{' [FLY]' if flying else ''}"
+                bw, bh = px(8 + len(tag) * 6 * sc), py(10 * sc)
+                self.rgb_fb[py(4):py(4) + bh, px(4):px(4) + bw] = (self.rgb_fb[py(4):py(4) + bh, px(4):px(4) + bw].astype(np.uint16) >> 1).astype(np.uint8)
+                fps_col = (110, 245, 120) if fps_v >= 28 else ((250, 210, 75) if fps_v >= 15 else (255, 100, 100))
+                self._mc_draw_text(px(8), py(7), tag, fps_col, scale=sc)
+
+                if f3_on == 1:
+                    px_f, py_f, pz_f = float(vv[0]), float(vv[1]), float(vv[2])
+                    yaw_d = (math.degrees(float(vv[3])) % 360.0)
+                    pit_d = math.degrees(float(vv[4]))
+                    card = "EAST (+X)" if (yaw_d < 45 or yaw_d >= 315) else ("SOUTH (+Z)" if yaw_d < 135 else ("WEST (-X)" if yaw_d < 225 else "NORTH (-Z)"))
+                    lines_f3 = [
+                        "MINECRAFT 1.20.2-COMPAT (UCAT V7 ENGINE)",
+                        f"{fps_v} FPS / DT: {float(vv[39]):.1f} MS / NATIVE X64",
+                        f"XYZ: {px_f:.2f} / {py_f:.2f} / {pz_f:.2f}",
+                        f"FACING: {card} ({yaw_d:.1f} / {pit_d:.1f})",
+                        f"TARGET: [{int(vv[8])},{int(vv[9])},{int(vv[10])}] ID={int(vv[14])} BRK={int(float(vv[15])*100)}%",
+                        f"WORLD: 32X14X32 / TOD={float(vv[6]):.2f} / MOBS={int(vv[35])}",
+                        "F1=HUD F3=DBG F5=CAM G=MODE F=FLY E=INV C=TIME ESC=PAUSE",
+                    ]
+                    box_h = py(12 + len(lines_f3) * 11)
+                    self.rgb_fb[py(26):py(26) + box_h, px(4):px(425)] = (self.rgb_fb[py(26):py(26) + box_h, px(4):px(425)].astype(np.uint16) * 2 // 5).astype(np.uint8)
+                    for li, lt in enumerate(lines_f3):
+                        self._mc_draw_text(px(8), py(29 + li * 11), lt, (235, 240, 248) if li else (255, 224, 96), scale=1)
+
+        elif iid == 3:
+            # Creative / Block Palette Overlay (E)
+            inv_cursor, slot, inv_id = max(1, min(29, int(a0))), int(a1), int(a2)
+            gx, gy, gw, gh = px(108), py(38), px(424), py(244)
+            self.rgb_fb[gy:gy + gh, gx:gx + gw] = (self.rgb_fb[gy:gy + gh, gx:gx + gw].astype(np.uint16) // 3 + 12).astype(np.uint8)
+            self.rgb_fb[gy:gy + py(2), gx:gx + gw] = (210, 215, 224)
+            self.rgb_fb[gy + gh - py(2):gy + gh, gx:gx + gw] = (210, 215, 224)
+            self.rgb_fb[gy:gy + gh, gx:gx + px(2)] = (210, 215, 224)
+            self.rgb_fb[gy:gy + gh, gx + gw - px(2):gx + gw] = (210, 215, 224)
+            self._mc_draw_text(gx + px(14), gy + py(10), f"INVENTORY & BLOCKS -> SLOT {slot + 1}: {self._MC_ITEM_NAMES[inv_cursor].upper()}", (255, 224, 96), scale=1)
+            self._mc_draw_text(gx + px(14), gy + py(22), "ARROWS=MOVE  ENTER/SPACE=EQUIP  1-9=SLOT  E=CLOSE", (185, 215, 248), scale=1)
+            items_arr = mc["items"]
+            for idx_b in range(1, 30):
+                cell_i = idx_b - 1
+                col_c = cell_i % 8
+                row_r = cell_i // 8
+                bx = gx + px(24 + col_c * 48)
+                by = gy + py(44 + row_r * 46)
+                bg_c = (120, 156, 215) if idx_b == inv_cursor else (64, 68, 76)
+                self.rgb_fb[by:by + py(38), bx:bx + px(38)] = bg_c
+                self._sp_blit_rgba(items_arr[idx_b], bx + px(3), by + py(3), px(32), py(32), 1.0)
+
+        elif iid == 4:
+            # Pause / Respawn Overlay
+            paused, hp, _mode = int(a0), int(a1), int(a2)
+            if hp <= 0:
+                self.rgb_fb[:, :] = (self.rgb_fb.astype(np.uint16) // 3 + np.array([64, 8, 8], dtype=np.uint16)).clip(0, 255).astype(np.uint8)
+                self._mc_draw_text(px(230), py(128), "YOU DIED!", (255, 85, 85), scale=2)
+                self._mc_draw_text(px(190), py(168), "PRESS [R] TO RESPAWN AT SPAWN", (245, 245, 245), scale=1)
+            elif paused == 1:
+                gx, gy, gw, gh = px(110), py(48), px(420), py(224)
+                self.rgb_fb[:, :] = (self.rgb_fb.astype(np.uint16) // 2).astype(np.uint8)
+                self.rgb_fb[gy:gy + gh, gx:gx + gw] = (28, 32, 42)
+                self._mc_draw_text(px(230), py(66), "MINECRAFT PAUSED", (255, 224, 96), scale=2)
+                help_lns = [
+                    "WASD: MOVE   CTRL: SPRINT   SHIFT: SNEAK",
+                    "SPACE: JUMP / 2X FLY   MOUSE / ARROWS: LOOK",
+                    "L-CLICK: BREAK / ATTACK   R-CLICK: PLACE / EAT",
+                    "1-9 / WHEEL: HOTBAR   B / M-CLICK: PICK BLOCK",
+                    "E: BLOCK PALETTE   G: SURVIVAL/CREATIVE   F: FLY",
+                    "Q: DROP   C: TIME   F1: HUD   F3: DEBUG   F5: 3RD-P",
+                    "PRESS [ESC] TO RESUME   [R] RESET POS",
+                ]
+                for hi, hl in enumerate(help_lns):
+                    self._mc_draw_text(gx + px(22), gy + py(52 + hi * 22), hl, (220, 230, 245), scale=1)
+
     def _service_events(self) -> Optional[str]:
         if self.stack:
             return None
@@ -5577,6 +6524,9 @@ class UcatVM:
                     self.display_rgb_fb = None
                     if pid == 1:
                         self._ensure_spooky_pack()
+                        self._init_grid_cache()
+                    elif pid == 2:
+                        self._ensure_minecraft_pack()
                         self._init_grid_cache()
                     self.audio_events.append(("pack", pid))
             elif op == OP_SET_FOG:
@@ -6776,27 +7726,17 @@ class UcatAudioEngine:
         self._sfx_cache: Dict[int, bytes] = {}
         self._meow_cache: Optional[bytes] = None
         self._spooky_pcm_cache: Dict[str, object] = {}
+        self._mc_pcm_cache: Dict[str, object] = {}
         self._mus_stop = threading.Event()
         self._mus_thread: Optional[threading.Thread] = None
         self._cur_track = 0
         self._mixer = _WinmmMixer() if self.enabled else None
 
-    def _load_spooky_pcm(self, key: str):
-        cached = self._spooky_pcm_cache.get(key)
+    def _load_pack_pcm(self, folder: str, cache: Dict[str, object], key: str):
+        cached = cache.get(key)
         if cached is not None:
             return cached
-        wav_path = ""
-        for root_c in (
-            os.getcwd(),
-            os.path.dirname(os.path.abspath(sys.executable)),
-            getattr(sys, "_MEIPASS", ""),
-            os.path.dirname(os.path.abspath(__file__)),
-        ):
-            if root_c:
-                cand = os.path.join(root_c, "assets", "spooky_audio", f"{key}.wav")
-                if os.path.isfile(cand):
-                    wav_path = cand
-                    break
+        wav_path = UcatVM._find_local_asset("assets", folder, f"{key}.wav")
         if not wav_path:
             return None
         try:
@@ -6809,10 +7749,16 @@ class UcatAudioEngine:
                 arr = np.stack([arr, arr], axis=1)
             else:
                 arr = arr.reshape(-1, ch)[:, :2]
-            self._spooky_pcm_cache[key] = arr
+            cache[key] = arr
             return arr
         except Exception:
             return None
+
+    def _load_spooky_pcm(self, key: str):
+        return self._load_pack_pcm("spooky_audio", self._spooky_pcm_cache, key)
+
+    def _load_mc_pcm(self, key: str):
+        return self._load_pack_pcm("minecraft_audio", self._mc_pcm_cache, key)
 
     def _wav_bytes_to_pcm(self, data: bytes):
         try:
@@ -6955,6 +7901,11 @@ class UcatAudioEngine:
             if pcm is not None:
                 self._mixer.add_voice(pcm, vol=0.92)
                 return
+        if self.ppu_pack == 2 and self._mixer is not None:
+            pcm = self._load_mc_pcm(f"sfx_{sid}")
+            if pcm is not None:
+                self._mixer.add_voice(pcm, vol=0.88)
+                return
         self._play_wav_bytes(self.build_sfx(sid))
 
     def play_tone(self, freq: float, ms: float, wave_type: int = 0) -> None:
@@ -7003,6 +7954,12 @@ class UcatAudioEngine:
             if pcm is not None:
                 self._mixer.muted = self.muted
                 self._mixer.set_music(pcm, vol=0.52)
+                return
+        if self.ppu_pack == 2 and self._mixer is not None:
+            pcm = self._load_mc_pcm(f"mus_{tid}")
+            if pcm is not None:
+                self._mixer.muted = self.muted
+                self._mixer.set_music(pcm, vol=0.38)
                 return
         self._mus_stop.clear()
         scales = {

@@ -428,8 +428,9 @@ ALL_DIRECTIVE_SUGGESTIONS: List[Tuple[str, str, int, str]] = [
 ALL_KEY_NAMES = [
     "Up", "Down", "Left", "Right", "Space", "Enter", "Esc", "Back", "Clear", "Del",
     "Shift", "Ctrl", "Alt", "Tab", "Caps", "Ins", "Home", "End", "PgUp", "PgDn",
-    "Click", "RClick", "Any", "2nd", "Alpha", "Mode",
-    "W", "A", "S", "D", "E", "F", "N", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12",
+    "Click", "RClick", "MClick", "WheelUp", "WheelDown", "Any", "2nd", "Alpha", "Mode",
+    "W", "A", "S", "D", "E", "F", "G", "Q", "C", "B", "N", "1", "2", "3", "4", "5", "6", "7", "8", "9",
+    "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12",
 ]
 
 
